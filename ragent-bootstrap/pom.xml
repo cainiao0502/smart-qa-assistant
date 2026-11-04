@@ -61,6 +61,21 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
         </dependency>
+        <!-- 版本化 schema 迁移：替代手工执行 database.sql / 启动期幂等 DDL。
+             Spring Boot 4 把自动配置拆到独立模块，需显式引入 spring-boot-flyway；
+             Flyway 10+ 又按数据库方言拆分，PostgreSQL 需 flyway-database-postgresql。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.pgvector</groupId>
             <artifactId>pgvector</artifactId>

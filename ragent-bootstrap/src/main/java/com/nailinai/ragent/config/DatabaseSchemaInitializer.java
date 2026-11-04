@@ -3,12 +3,21 @@ package com.nailinai.ragent.config;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+/**
+ * 旧版启动期幂等 DDL（历史兼容）。
+ *
+ * <p>schema 现由 Flyway 迁移管理（db/migration/V1、V2…）；本类默认关闭，
+ * 仅作为回退开关保留：{@code app.schema.initializer.enabled=true} 时才会执行。
+ * 保留它的另一个原因是已有库在 baseline 到 V1 后由 V2 补齐缺失列，行为与本类等价。</p>
+ */
 @Configuration
+@ConditionalOnProperty(prefix = "app.schema.initializer", name = "enabled", havingValue = "true")
 public class DatabaseSchemaInitializer {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseSchemaInitializer.class);

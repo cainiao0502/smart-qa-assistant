@@ -17,6 +17,13 @@ spring:
       # 连接建立时设置 pgvector 查询参数；ef_search 越大召回越高、延迟越大。
       # 生产值应按评估集/压测标定（当前默认 40 是 pgvector 默认）。
       connection-init-sql: SET hnsw.ef_search = ${APP_RAG_HNSW_EF_SEARCH:40}
+  flyway:
+    # 版本化 schema 迁移（空库自动建表；已有库 baseline 到 V1 后只跑增量 V2+）
+    enabled: ${APP_FLYWAY_ENABLED:true}
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-on-migrate: true
   data:
     redis:
       host: ${SPRING_REDIS_HOST:127.0.0.1}
@@ -143,6 +150,10 @@ app:
   instance:
     # 多实例部署时每个实例配唯一值；Redis 锁的持有者 token 会带上它
     id: ${APP_INSTANCE_ID:local}
+  schema:
+    initializer:
+      # 旧版启动期幂等 DDL 回退开关；默认关闭，schema 由 Flyway 迁移管理
+      enabled: ${APP_SCHEMA_INITIALIZER_ENABLED:false}
   lock:
     # local（默认，单机 JVM 锁）/ redis（多实例；Redis 故障回退本地）
     mode: ${APP_LOCK_MODE:local}

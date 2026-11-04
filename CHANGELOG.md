@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Added（2026-11 Flyway 数据库迁移）
+
+- **版本化 schema**：引入 `flyway-core` + `flyway-database-postgresql`，
+  `db/migration/V1__baseline.sql`（引入前的基线）与 `V2__phase1_5_schema.sql`
+  （可观测性/反馈/Contextual Retrieval/outbox/RBAC/审计/记忆增量）。
+- **空库自动建表**：应用启动即迁移；已有库通过 `baseline-on-migrate=true` 标记为 V1，
+  随后只执行 V2（全部幂等），不重复建表。
+- **旧初始化器退场**：`DatabaseSchemaInitializer` 默认关闭，保留
+  `APP_SCHEMA_INITIALIZER_ENABLED=true` 作为回退；`APP_FLYWAY_ENABLED=false` 可关闭迁移。
+- **迁移契约测试**：`FlywayMigrationTest`（Testcontainers PG）覆盖空库、二次启动、
+  已有 schema baseline 三条路径。
+
 ### Added（2026-11 可观测性与评估闭环）
 
 - **Actuator + Micrometer + OpenTelemetry**：新增 `GenAiTelemetry` 门面，按 OTel GenAI
