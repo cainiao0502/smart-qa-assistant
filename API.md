@@ -950,3 +950,102 @@ curl -X POST localhost:8080/mcp \
 - `/mcp-tools/**` 是工具回放端点，通常只由 MCP Server 内部调用；直接调用同样需要 API Key。
 - 工具错误以 `{error, code}` 文本返回；springdoc 适配层不会把 HTTP 错误映射为
   MCP `isError`，客户端/模型应按内容判断。
+
+## 14. 管理端 Prompt 配置中心 `/api/admin/prompts`
+
+> 仅管理员可访问（`AsyncSafeSaInterceptor` 对 `/api/admin/**` 做 admin 校验）。
+> 发布/回滚/重置写入 `audit_log`，审计 detail 只包含 key/version/checksum，不落 Prompt 正文。
+> 聊天热路径只读内存缓存，默认 TTL 60s；发布在当前实例立即生效，多实例最多一个 TTL 后一致。
+
+### 14.1 可配置模板
+
+| key | 用途 | 必需占位符 |
+|---|---|---|
+| `chat.rag_system` | RAG 模式 system prompt | 无 |
+| `chat.rag_user` | RAG 模式 user prompt | `question`、`history`、`context`（允许 `document_catalog`） |
+| `chat.general_system` | 未选知识库时的 system prompt | 无 |
+| `chat.direct_user` | 未选知识库时的 user prompt | `question`、`history` |
+| `chat.query_rewrite` | 查询改写 | `question` |
+| `agent.compaction_system` | 上下文压缩 system | 无 |
+| `agent.compaction_user` | 上下文压缩 user | `observations` |
+| `ingest.contextual_enrichment` | 入库上下文补全 | `document_name`、`document`、`chunk` |
+| `memory.extract` | 长期记忆抽取 | `question`、`answer` |
+
+发布时校验：非空、≤ 32,768 字符、必需占位符齐全、不允许未知 `{{...}}`。
+无 ACTIVE 行时使用 classpath / 内置默认模板；DB 异常或运行期读到非法内容时回退
+lastGood → 默认，不会阻断聊天。
+
+### 14.2 列表与详情
+
+```bash
+TOKEN=<sa-token>
+curl -s localhost:8080/api/admin/prompts -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8080/api/admin/prompts/chat.rag_system -H "Authorization: Bearer $TOKEN"
+```
+
+详情响应（节选）：
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "key": "chat.rag_system",
+    "label": "RAG System Prompt",
+    "activeVersion": 2,
+    "customized": true,
+    "content": "You are Mini Ragent...",
+    "defaultContent": "You are Mini Ragent...",
+    "requiredVariables": [],
+    "allowedVariables": [],
+    "updatedAt": "2026-11-04T12:00:00",
+    "versions": [
+      { "version": 2, "status": "ACTIVE", "checksum": "...", "createdAt": "..." },
+      { "version": 1, "status": "ARCHIVED", "checksum": "...", "createdAt": "..." }
+    ]
+  }
+}
+```
+
+### 14.3 发布 / 回滚 / 重置 / 预览
+
+```bash
+# 发布并立即激活新版本
+curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_system/versions \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"content":"You are Mini Ragent...\n\nAnswer in Chinese.","note":"tone tweak"}'
+
+# 回滚到历史版本
+curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_system/versions/1/activate \
+  -H "Authorization: Bearer $TOKEN"
+
+# 归档当前自定义版本，恢复默认模板（幂等）
+curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_system/reset \
+  -H "Authorization: Bearer $TOKEN"
+
+# 预览：不写库，不会改变当前生效模板
+curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_user/preview \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"content":"Q={{question}}\nH={{history}}\nC={{context}}","variables":{"question":"项目支持哪些文档格式？","history":"","context":"[来源: README.md, 片段#0]\n支持 txt/md/pdf"}}'
+```
+
+预览响应：
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "rendered": "Q=项目支持哪些文档格式？\nH=\nC=[来源: README.md, 片段#0]\n支持 txt/md/pdf",
+    "missingVariables": []
+  }
+}
+```
+
+### 14.4 错误与回退
+
+| 场景 | 行为 |
+|---|---|
+| 未知 key | 404 `NOT_FOUND` |
+| 缺少必需占位符 / 未知占位符 / 空内容 / 超长 | 400 `BAD_REQUEST` |
+| 并发发布版本号冲突 | 409 `CONFLICT`，刷新后重试 |
+| DB 异常 / 无 ACTIVE 行 | 聊天使用缓存、lastGood 或默认模板，不返回 5xx |
+| 运维手工写入非法内容 | 运行期校验失败，回退 lastGood/默认并打 error 日志 |

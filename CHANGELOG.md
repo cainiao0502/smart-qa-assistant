@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Added（2026-11 Prompt 配置中心）
+
+- **Prompt 模板配置**：V4 `prompt_template` 表，版本化保存 RAG system/user、通用助手、
+  查询改写、上下文压缩、入库上下文补全、长期记忆抽取共 9 个模板；无 DB 行时使用
+  classpath / 内置默认，升级后行为不变。
+- **热更新与回退**：聊天热路径只读内存缓存（默认 TTL 60s），发布/回滚/重置在本实例
+  立即生效；DB 异常或坏内容使用 lastGood → 默认值，并用 5s 负缓存避免连接超时风暴。
+- **管理 API**：`/api/admin/prompts` 列表/详情/发布/回滚/重置/预览，全部 admin-only；
+  发布与回滚写 `audit_log`，审计 detail 只含 key/version/checksum，不落 Prompt 正文。
+- **管理端 UI**：`ManageView` 新增 Prompt tab，支持编辑、占位符校验、变量预览、
+  版本历史与回滚、恢复默认。
+- **配置**：`APP_CONFIG_PROMPT_CACHE_TTL_SECONDS`、`APP_CONFIG_PROMPT_DEGRADED_TTL_SECONDS`。
+
 ### Added（2026-11 入站 MCP Server）
 
 - **MCP Server 模式**：`APP_MCP_SERVER_ENABLED=true` 时在 `/mcp` 暴露

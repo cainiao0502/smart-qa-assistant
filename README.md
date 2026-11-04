@@ -88,6 +88,8 @@
 - 📊 **用量看板**：`/dashboard` 管理员看运行量/成功率/成本/延迟/反馈，普通用户看个人用量
 - 👥 **知识库共享（RBAC）**：OWNER/EDITOR/VIEWER 三种角色，按用户名分享；
   检索、文档、写操作与删库分别按角色放行
+- ⚙️ **Prompt 配置中心（管理端）**：RAG/查询改写/上下文压缩/记忆抽取等 9 个安全模板
+  可在管理端编辑、预览、发布与回滚；发布即生效，DB 或坏内容自动回落默认模板
 
 ## 🛠️ 技术栈
 
@@ -144,6 +146,7 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
+- ⚙️ `ManageView` 的 **Prompt** tab：模板编辑、预览、版本回滚（管理员）
 - 👤 `LoginView` / `UserCenterView`：登录注册与个人中心
 
 ## 🚀 快速启动
