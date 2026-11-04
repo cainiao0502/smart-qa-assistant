@@ -120,7 +120,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatLineSquare, Connection, Delete, Expand, Fold, Folder, Plus, Reading } from '@element-plus/icons-vue'
+import { ChatLineSquare, Connection, DataAnalysis, Delete, Expand, Fold, Folder, Plus, Reading } from '@element-plus/icons-vue'
 import { chatApi, authApi } from '@/api'
 import { tokenStore } from '@/utils/auth'
 import { clearRecentSessions, listRecentSessions, removeRecentSession, subscribeRecentSessions } from '@/utils/chatSessions'
@@ -149,6 +149,12 @@ const navItems = [
     label: '管理中心',
     description: '知识库、MCP 与 Skill',
     icon: Folder
+  },
+  {
+    path: '/dashboard',
+    label: '用量看板',
+    description: '运行量、成本与反馈',
+    icon: DataAnalysis
   }
 ]
 

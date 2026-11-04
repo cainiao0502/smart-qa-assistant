@@ -21,6 +21,11 @@ const router = createRouter({
       component: () => import('@/views/ManageView.vue')
     },
     {
+      path: '/dashboard',
+      name: 'dashboard',
+      component: () => import('@/views/DashboardView.vue')
+    },
+    {
       path: '/kb',
       redirect: { path: '/manage', query: { tab: 'kb' } }
     },
