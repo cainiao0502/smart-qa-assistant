@@ -92,4 +92,31 @@ class AgentRunStoreTest {
         assertThat(detail.getOwnerUserId()).isNull();
         assertThat(detail.getSessionId()).isEqualTo("sess-legacy");
     }
+
+    @Test
+    @DisplayName("getRunDetail 把 agent_run 的成本列还原为 usage，供轨迹评估读取")
+    void getRunDetail_shouldExposeRunUsage() {
+        AgentRunEntity entity = new AgentRunEntity();
+        entity.setRunId("run_usage");
+        entity.setSessionId("sess-usage");
+        entity.setOwnerUserId(1L);
+        entity.setLlmCalls(3);
+        entity.setInputTokens(1200);
+        entity.setOutputTokens(300);
+        entity.setCachedTokens(800);
+        entity.setReasoningTokens(50);
+        entity.setDurationMs(4567L);
+        when(agentRunMapper.selectByRunId("run_usage")).thenReturn(entity);
+        when(agentStepHistoryService.getSteps("run_usage")).thenReturn(java.util.List.of());
+
+        AgentRunDetailResponse detail = store.getRunDetail("run_usage");
+
+        assertThat(detail.getUsage()).isNotNull();
+        assertThat(detail.getUsage().llmCalls()).isEqualTo(3);
+        assertThat(detail.getUsage().inputTokens()).isEqualTo(1200);
+        assertThat(detail.getUsage().outputTokens()).isEqualTo(300);
+        assertThat(detail.getUsage().cachedTokens()).isEqualTo(800);
+        assertThat(detail.getUsage().reasoningTokens()).isEqualTo(50);
+        assertThat(detail.getUsage().loopDurationMs()).isEqualTo(4567L);
+    }
 }

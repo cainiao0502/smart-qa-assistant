@@ -26,4 +26,6 @@ public class ChatResponse {
     private List<AgentStep> agentSteps;
     /** 本轮运行的成本与耗时（LLM 调用次数 / token 用量 / 循环耗时），用于运行详情展示 */
     private com.nailinai.ragent.agent.dto.RunUsage usage;
+    /** OTel trace id：前端可据此跳转 Grafana/Tempo/Langfuse 查看完整链路 */
+    private String traceId;
 }

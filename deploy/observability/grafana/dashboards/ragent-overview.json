@@ -1,0 +1,66 @@
+{
+  "annotations": {"list": []},
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "title": "LLM token usage by type",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_total[5m]))",
+          "legendFormat": "{{gen_ai_token_type}}"
+        }
+      ]
+    },
+    {
+      "title": "LLM operation avg latency",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_operation_name) (rate(gen_ai_client_operation_duration_seconds_sum[5m])) / sum by (gen_ai_operation_name) (rate(gen_ai_client_operation_duration_seconds_count[5m]))",
+          "legendFormat": "{{gen_ai_operation_name}}"
+        }
+      ]
+    },
+    {
+      "title": "Operation error rate",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_operation_name) (rate(gen_ai_client_operation_errors_total[5m]))",
+          "legendFormat": "{{gen_ai_operation_name}}"
+        }
+      ]
+    },
+    {
+      "title": "Token usage by model",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (gen_ai_request_model) (rate(gen_ai_client_token_usage_total[5m]))",
+          "legendFormat": "{{gen_ai_request_model}}"
+        }
+      ]
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["ragent", "llm"],
+  "templating": {"list": []},
+  "time": {"from": "now-6h", "to": "now"},
+  "timezone": "browser",
+  "title": "RAGent Overview",
+  "uid": "ragent-overview",
+  "version": 1
+}

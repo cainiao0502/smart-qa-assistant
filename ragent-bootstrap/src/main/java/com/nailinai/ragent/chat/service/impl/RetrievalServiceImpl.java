@@ -11,6 +11,7 @@ import com.nailinai.ragent.dto.response.RetrievalResult;
 import com.nailinai.ragent.entity.DocumentChunk;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.infra.router.RoleChatClients;
 import com.nailinai.ragent.chat.service.RetrievalService;
 import com.nailinai.ragent.user.context.UserIdHolder;
@@ -38,6 +39,8 @@ public class RetrievalServiceImpl implements RetrievalService {
     private final Map<String, String> rewriteCache;
     /** 按角色分发：改写走 utility 角色的模型（未配置时回落主模型）。setter 注入保持构造器签名不变 */
     private RoleChatClients roleChatClients;
+    /** 可观测性门面：单测直接 new 时为 null */
+    private GenAiTelemetry telemetry;
 
     public RetrievalServiceImpl(EmbeddingClient embeddingClient,
                                 ChatClient chatClient,
@@ -105,7 +108,10 @@ public class RetrievalServiceImpl implements RetrievalService {
         );
 
         List<ChannelStatus> channelStatuses = new ArrayList<>();
-        List<SearchResult> results = multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses);
+        List<SearchResult> results = telemetry == null
+                ? multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses)
+                : telemetry.traceRetrieval(request.getKbId(), effectiveQuery,
+                        () -> multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses));
         List<String> degradedChannels = channelStatuses.stream()
                 .filter(ChannelStatus::degraded)
                 .map(ChannelStatus::channel)
@@ -139,6 +145,11 @@ public class RetrievalServiceImpl implements RetrievalService {
     @Autowired(required = false)
     public void setRoleChatClients(RoleChatClients roleChatClients) {
         this.roleChatClients = roleChatClients;
+    }
+
+    @Autowired(required = false)
+    public void setTelemetry(GenAiTelemetry telemetry) {
+        this.telemetry = telemetry;
     }
 
     private ChatClient rewriteClient() {

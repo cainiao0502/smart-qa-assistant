@@ -17,4 +17,5 @@ public class AgentStepEntity extends BaseEntity {
     private String observationSummary;
     private String status;
     private Long durationMs;
+    private String idempotencyKey;
 }

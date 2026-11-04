@@ -1,6 +1,8 @@
 package com.nailinai.ragent.agent;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nailinai.ragent.agent.dto.AgentRun;
+import com.nailinai.ragent.agent.dto.AgentRunState;
 import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.agent.dto.RunUsage;
 import com.nailinai.ragent.framework.common.BusinessException;
@@ -13,9 +15,12 @@ import com.nailinai.ragent.mapper.AgentStepMapper;
 import com.nailinai.ragent.framework.util.JsonUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -27,13 +32,27 @@ public class AgentRunStore {
     private final AgentRunMapper agentRunMapper;
     private final AgentStepMapper agentStepMapper;
     private final AgentStepHistoryService agentStepHistoryService;
+    private final ObjectMapper objectMapper;
 
+    /** 单测兼容构造器：不依赖 Spring 的 ObjectMapper（快照读写测试用 4 参构造器） */
     public AgentRunStore(AgentRunMapper agentRunMapper,
                          AgentStepMapper agentStepMapper,
                          AgentStepHistoryService agentStepHistoryService) {
+        this(agentRunMapper, agentStepMapper, agentStepHistoryService,
+                new ObjectMapper().findAndRegisterModules());
+    }
+
+    @Autowired
+    public AgentRunStore(AgentRunMapper agentRunMapper,
+                         AgentStepMapper agentStepMapper,
+                         AgentStepHistoryService agentStepHistoryService,
+                         ObjectMapper objectMapper) {
         this.agentRunMapper = agentRunMapper;
         this.agentStepMapper = agentStepMapper;
         this.agentStepHistoryService = agentStepHistoryService;
+        // 快照里含 LocalDateTime（检索切片时间戳）：在注入实例的副本上显式注册可用模块，
+        // 不依赖调用方是否恰好配置了 JavaTimeModule。
+        this.objectMapper = objectMapper.copy().findAndRegisterModules();
     }
 
     public void createRun(AgentRun run) {
@@ -45,6 +64,8 @@ public class AgentRunStore {
         entity.setStatus(run.getStatus());
         entity.setFinalAnswer(run.getFinalAnswer());
         entity.setOwnerUserId(run.getOwnerUserId());
+        entity.setTraceId(run.getTraceId());
+        entity.setParentRunId(run.getParentRunId());
         agentRunMapper.insert(entity);
     }
 
@@ -59,7 +80,78 @@ public class AgentRunStore {
         entity.setObservationSummary(step.getObservationSummary());
         entity.setStatus(step.getStatus());
         entity.setDurationMs(step.getDurationMs());
+        entity.setIdempotencyKey(step.getIdempotencyKey());
         agentStepMapper.insert(entity);
+    }
+
+    // ------------------------------------------------------------------
+    // checkpoint / resume
+    // ------------------------------------------------------------------
+
+    /**
+     * 写入快照并刷新心跳。
+     *
+     * <p>失败只记日志不抛出：checkpoint 是「让下一次崩溃可恢复」的增强路径，
+     * 不能反过来成为让当前运行失败的故障点。</p>
+     */
+    public void saveCheckpoint(AgentRunState state) {
+        if (state == null || !StringUtils.hasText(state.getRunId())) {
+            return;
+        }
+        try {
+            int updated = agentRunMapper.updateCheckpoint(
+                    state.getRunId(), objectMapper.writeValueAsString(state), LocalDateTime.now());
+            if (updated == 0) {
+                log.warn("saveCheckpoint: no row updated for runId={}", state.getRunId());
+            }
+        } catch (Exception exception) {
+            log.warn("saveCheckpoint failed for runId={}: {}", state.getRunId(), exception.getMessage(), exception);
+        }
+    }
+
+    /** 读取快照；不存在或解析失败返回 null（调用方按「不可恢复」处理）。 */
+    public AgentRunState loadCheckpoint(String runId) {
+        if (!StringUtils.hasText(runId)) {
+            return null;
+        }
+        AgentRunEntity run = agentRunMapper.selectByRunId(runId);
+        if (run == null || !StringUtils.hasText(run.getStateJson())) {
+            return null;
+        }
+        try {
+            AgentRunState state = objectMapper.readValue(run.getStateJson(), AgentRunState.class);
+            if (state == null || state.getVersion() != AgentRunState.CURRENT_VERSION) {
+                log.warn("loadCheckpoint: unsupported state version for runId={}", runId);
+                return null;
+            }
+            return state;
+        } catch (Exception exception) {
+            log.warn("loadCheckpoint failed for runId={}: {}", runId, exception.getMessage());
+            return null;
+        }
+    }
+
+    public AgentRunEntity getRun(String runId) {
+        return agentRunMapper.selectByRunId(runId);
+    }
+
+    public List<AgentStep> getSteps(String runId) {
+        return agentStepHistoryService.getSteps(runId);
+    }
+
+    public void markResumed(String runId) {
+        agentRunMapper.markResumed(runId);
+    }
+
+    /** @return 被标记为 INTERRUPTED 的 run 数量 */
+    public int markStaleRunsInterrupted(Duration staleAfter) {
+        LocalDateTime cutoff = LocalDateTime.now().minus(staleAfter);
+        return agentRunMapper.markStaleInterrupted(cutoff);
+    }
+
+    /** @return 被标记为 INTERRUPTED 的 run 数量 */
+    public int markAllRunningInterrupted() {
+        return agentRunMapper.markAllRunningInterrupted();
     }
 
     public void completeRun(String runId, String status, String finalAnswer) {
@@ -84,6 +176,7 @@ public class AgentRunStore {
             entity.setOutputTokens(usage.outputTokens());
             entity.setCachedTokens(usage.cachedTokens());
             entity.setReasoningTokens(usage.reasoningTokens());
+            entity.setCostUsd(usage.costUsd());
         }
         int updated = agentRunMapper.updateResult(entity);
         if (updated == 0) {
@@ -111,13 +204,44 @@ public class AgentRunStore {
                 .status(run.getStatus())
                 .finalAnswer(run.getFinalAnswer())
                 .ownerUserId(run.getOwnerUserId())
+                .traceId(run.getTraceId())
+                .parentRunId(run.getParentRunId())
                 .agentPlan(plan)
                 .currentActionKey(currentActionKey)
                 .completedTaskKeys(completedTaskKeys)
                 .createdAt(run.getCreatedAt())
                 .updatedAt(run.getUpdatedAt())
                 .steps(steps)
+                .usage(toUsage(run))
                 .build();
+    }
+
+    /** 把 agent_run 的成本列还原为 RunUsage；历史行全 NULL 时返回 EMPTY，避免调用方到处判空。 */
+    private RunUsage toUsage(AgentRunEntity run) {
+        if (run.getLlmCalls() == null
+                && run.getInputTokens() == null
+                && run.getOutputTokens() == null
+                && run.getCachedTokens() == null
+                && run.getReasoningTokens() == null
+                && run.getDurationMs() == null) {
+            return RunUsage.EMPTY;
+        }
+        return new RunUsage(
+                intValue(run.getLlmCalls()),
+                intValue(run.getInputTokens()),
+                intValue(run.getOutputTokens()),
+                intValue(run.getCachedTokens()),
+                intValue(run.getReasoningTokens()),
+                longValue(run.getDurationMs()),
+                run.getCostUsd() == null ? java.math.BigDecimal.ZERO : run.getCostUsd());
+    }
+
+    private int intValue(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    private long longValue(Long value) {
+        return value == null ? 0L : value;
     }
 
     private String toJsonObject(Map<String, Object> arguments) {

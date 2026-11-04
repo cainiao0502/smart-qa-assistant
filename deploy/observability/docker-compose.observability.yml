@@ -1,0 +1,87 @@
+# 可观测性叠加文件：与根目录 docker-compose.yml 一起使用
+#   docker compose -f docker-compose.yml -f deploy/observability/docker-compose.observability.yml up -d
+#
+# 打开后：
+#   Grafana       http://localhost:3000  (admin/admin)
+#   Prometheus    http://localhost:9090
+#   Tempo         OTLP 4318 -> Grafana 数据源
+#   Langfuse      http://localhost:3001（profile=langfuse，可选）
+#
+# 后端通过 APP_OTLP_TRACING_ENABLED=true 把 trace 发到 otel-collector；
+# metric 仍走 /actuator/prometheus 由 Prometheus 直接抓取。
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: ragent-otel-collector
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ragent-prometheus
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  tempo:
+    image: grafana/tempo:latest
+    container_name: ragent-tempo
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
+    ports:
+      - "3200:3200"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ragent-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+      - tempo
+
+  # 可选：Langfuse 自托管依赖较多（clickhouse/redis/postgres），默认不启动。
+  # 需要时用 profile：docker compose ... --profile langfuse up -d
+  # 并把 OTLP 导出地址改为 http://langfuse:3000/api/public/otel（见 README）。
+  langfuse:
+    image: langfuse/langfuse:latest
+    container_name: ragent-langfuse
+    profiles: ["langfuse"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@langfuse-db:5432/langfuse
+      NEXTAUTH_SECRET: change-me
+      SALT: change-me
+      NEXTAUTH_URL: http://localhost:3001
+    ports:
+      - "3001:3000"
+    depends_on:
+      - langfuse-db
+
+  langfuse-db:
+    image: postgres:16-alpine
+    container_name: ragent-langfuse-db
+    profiles: ["langfuse"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: langfuse
+
+  backend:
+    environment:
+      APP_OTLP_TRACING_ENABLED: "true"
+      APP_TRACING_SAMPLING: ${APP_TRACING_SAMPLING:-1.0}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
