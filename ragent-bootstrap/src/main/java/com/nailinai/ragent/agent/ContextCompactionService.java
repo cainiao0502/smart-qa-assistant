@@ -1,10 +1,13 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.config.ContextBudgetProperties;
+import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.LlmRequest;
 import com.nailinai.ragent.infra.router.RoleChatClients;
+import com.nailinai.ragent.util.PromptBudget;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +78,12 @@ public class ContextCompactionService implements AgentTurnHook {
     private final int summaryMaxTokens;
     /** 压缩摘要走 utility 角色的模型（未配置时回落主模型）。setter 注入保持构造器签名不变 */
     private RoleChatClients roleChatClients;
+    /**
+     * 摘要请求的输入预算。此前摘要是全链路唯一「输入无上限」的 LLM 调用：
+     * 早期步骤观察最多可到数万字符，换小窗口模型时第一个 400 就是它。
+     * 可空：单测直接 new 时保持旧行为；Spring 环境下必注入。
+     */
+    private ContextBudgetProperties contextBudgetProperties;
 
     public ContextCompactionService(ChatClient chatClient,
                                     @Value("${app.agent.compaction.trigger-chars:6000}") int triggerChars,
@@ -89,6 +98,11 @@ public class ContextCompactionService implements AgentTurnHook {
     @Autowired(required = false)
     public void setRoleChatClients(RoleChatClients roleChatClients) {
         this.roleChatClients = roleChatClients;
+    }
+
+    @Autowired(required = false)
+    public void setContextBudgetProperties(ContextBudgetProperties contextBudgetProperties) {
+        this.contextBudgetProperties = contextBudgetProperties;
     }
 
     private ChatClient summarizerClient() {
@@ -204,10 +218,17 @@ public class ContextCompactionService implements AgentTurnHook {
             observations.append("观察：").append(blankAs(step.getObservationSummary(), "（无）")).append("\n\n");
         }
 
+        String budgetedObservations = budgetObservations(observations.toString());
+        if (!StringUtils.hasText(budgetedObservations)) {
+            // 预算不足以保留任何观察时，发一个空摘要请求没有意义；交由上层降级为原视图，
+            // Planner 侧还有 PromptBudget 兜底，不会因为这里放弃压缩就直接 400。
+            throw new IllegalStateException("compaction observations were dropped by context budget");
+        }
+
         LlmRequest request = new LlmRequest(
                 List.of(
                         Map.of("role", "system", "content", SUMMARIZATION_SYSTEM_PROMPT),
-                        Map.of("role", "user", "content", SUMMARIZATION_USER_TEMPLATE.formatted(observations.toString()))
+                        Map.of("role", "user", "content", SUMMARIZATION_USER_TEMPLATE.formatted(budgetedObservations))
                 ),
                 List.of(),
                 "auto",
@@ -226,6 +247,29 @@ public class ContextCompactionService implements AgentTurnHook {
             throw new IllegalStateException("Summarization returned empty content");
         }
         return response.content().trim();
+    }
+
+    /**
+     * 把早期步骤观察裁剪到「模型窗口 − 输出预留 − 固定提示词」之内。
+     *
+     * <p>固定提示词（system + user 模板骨架）与摘要输出 maxTokens 都计入预留；
+     * 只有观察正文进入 PromptBudget 的可裁段落集合。裁剪遵循 PromptBudget 的统一留痕：
+     * 被截断时追加「本节因超出上下文预算省略 N 字符」，避免模型把「没看到」当成「不存在」。</p>
+     */
+    private String budgetObservations(String observations) {
+        if (contextBudgetProperties == null || !contextBudgetProperties.isEnabled()) {
+            return observations;
+        }
+        int reservedInputTokens = TokenEstimateUtils.estimate(SUMMARIZATION_SYSTEM_PROMPT)
+                + TokenEstimateUtils.estimate(SUMMARIZATION_USER_TEMPLATE.formatted(""));
+        PromptBudget.Policy policy = contextBudgetProperties.policy(reservedInputTokens);
+        PromptBudget.Result result = PromptBudget.assemble(
+                policy,
+                List.of(PromptBudget.Section.of("step_observations", PromptBudget.P_STEPS, observations)));
+        if (result.degraded()) {
+            log.warn("Compaction input trimmed by context budget: {}", result.summary());
+        }
+        return result.groupText("step_observations");
     }
 
     private String blankAs(String value, String fallback) {
