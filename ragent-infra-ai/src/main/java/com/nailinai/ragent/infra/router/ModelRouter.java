@@ -2,9 +2,11 @@ package com.nailinai.ragent.infra.router;
 
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.LlmRequest;
+import com.nailinai.ragent.infra.chat.LlmRequestTooLongException;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.StreamCallback;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.Assert;
@@ -18,10 +20,19 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
     private final List<ChatClient> chatCandidates;
     private final List<EmbeddingClient> embeddingCandidates;
     private final ModelHealthStore healthStore;
+    /** 可观测性门面；单测/无 Micrometer 环境为 null，调用链退化为直通 */
+    private final GenAiTelemetry telemetry;
 
     public ModelRouter(List<ChatClient> chatCandidates,
                        List<EmbeddingClient> embeddingCandidates,
                        ModelHealthStore healthStore) {
+        this(chatCandidates, embeddingCandidates, healthStore, null);
+    }
+
+    public ModelRouter(List<ChatClient> chatCandidates,
+                       List<EmbeddingClient> embeddingCandidates,
+                       ModelHealthStore healthStore,
+                       GenAiTelemetry telemetry) {
         Assert.notNull(chatCandidates, "chat candidates must not be null");
         Assert.notNull(embeddingCandidates, "embedding candidates must not be null");
         Assert.isTrue(!chatCandidates.isEmpty() || !embeddingCandidates.isEmpty(),
@@ -29,11 +40,17 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         this.chatCandidates = chatCandidates;
         this.embeddingCandidates = embeddingCandidates;
         this.healthStore = healthStore;
+        this.telemetry = telemetry;
     }
 
     @Override
     public String name() {
         return "model-router";
+    }
+
+    @Override
+    public String model() {
+        return "router";
     }
 
     @Override
@@ -47,9 +64,17 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 continue;
             }
             try {
-                ChatResponse response = candidate.chat(request);
+                ChatResponse response = telemetry == null
+                        ? candidate.chat(request)
+                        : telemetry.traceChat(provider, candidate.model(), request, () -> candidate.chat(request));
                 healthStore.markSuccess(provider);
                 return response;
+            } catch (LlmRequestTooLongException ex) {
+                // 请求超长不是供应商故障：换候选同样失败，重试也不会成功，
+                // 更不能记入熔断统计（否则一次超长会把健康供应商误熔断 30 秒）。
+                log.warn("Chat provider {} rejected request as too long, not failing over: {}",
+                        provider, ex.toString());
+                throw ex;
             } catch (RuntimeException ex) {
                 healthStore.markFailure(provider);
                 lastException = new IllegalStateException(
@@ -81,7 +106,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 // 取舍：宁可这一轮流式请求失败（fail fast 交给上层处理），
                 // 也不给用户重复拼接的内容。
                 final boolean[] forwardedContent = {false};
-                candidate.streamChat(request, new StreamCallback() {
+                Runnable streamAction = () -> candidate.streamChat(request, new StreamCallback() {
                     @Override
                     public void onReasoning(String delta) {
                         forwardedContent[0] = true;
@@ -104,6 +129,15 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                     @Override
                     public void onError(Throwable ex) {
                         completed[0] = true;
+                        if (ex instanceof LlmRequestTooLongException tooLong) {
+                            // 超长是请求问题，不是供应商故障：不记熔断、不切候选、直接上抛
+                            lastError.fatal = true;
+                            lastError.error = tooLong;
+                            log.warn("Stream chat provider {} rejected request as too long, not failing over: {}",
+                                    currentProvider, tooLong.toString());
+                            forwardToConsumer(() -> callback.onError(tooLong));
+                            return;
+                        }
                         healthStore.markFailure(currentProvider);
                         if (forwardedContent[0]) {
                             // 已向用户推送过部分内容：不切换候选，直接把错误交给底层，
@@ -120,6 +154,14 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                         log.warn("Stream chat provider {} failed, trying next candidate", currentProvider, ex);
                     }
                 });
+                if (telemetry != null) {
+                    telemetry.traceStreamChat(provider, candidate.model(), request, streamAction);
+                } else {
+                    streamAction.run();
+                }
+                if (lastError.fatal) {
+                    return; // 请求超长：已向消费者上抛，不再尝试其他候选
+                }
                 if (completed[0] && lastError.error != null) {
                     continue; // onError was called, try next candidate
                 }
@@ -129,6 +171,11 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 // 供应商故障：不计熔断统计（否则两次用户断连会把健康供应商误熔断 30 秒）、
                 // 不切换候选、也无需再通知 onError（消费端已无法接收），直接终止本次流。
                 log.warn("Stream chat consumer failed (client disconnected?), aborting without provider penalty", ex);
+                return;
+            } catch (LlmRequestTooLongException ex) {
+                log.warn("Stream chat provider {} threw request-too-long before streaming, not failing over: {}",
+                        provider, ex.toString());
+                callback.onError(ex);
                 return;
             } catch (RuntimeException ex) {
                 healthStore.markFailure(provider);
@@ -153,7 +200,9 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 continue;
             }
             try {
-                List<Float> result = candidate.embed(text);
+                List<Float> result = telemetry == null
+                        ? candidate.embed(text)
+                        : telemetry.traceEmbedding(provider, candidate.model(), 1, () -> candidate.embed(text));
                 healthStore.markSuccess(provider);
                 return result;
             } catch (RuntimeException ex) {
@@ -179,7 +228,10 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 continue;
             }
             try {
-                List<List<Float>> result = candidate.embedBatch(texts);
+                List<List<Float>> result = telemetry == null
+                        ? candidate.embedBatch(texts)
+                        : telemetry.traceEmbedding(provider, candidate.model(), texts.size(),
+                                () -> candidate.embedBatch(texts));
                 healthStore.markSuccess(provider);
                 return result;
             } catch (RuntimeException ex) {
@@ -229,6 +281,8 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         }
     }
     private static class ErrorHolder {
-        volatile IllegalStateException error;
+        volatile RuntimeException error;
+        /** 请求超长等不可 failover 的错误：已上抛消费者，外层不得再尝试其他候选 */
+        volatile boolean fatal;
     }
 }

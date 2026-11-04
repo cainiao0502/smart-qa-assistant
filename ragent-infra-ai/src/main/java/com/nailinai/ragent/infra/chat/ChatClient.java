@@ -12,6 +12,11 @@ public interface ChatClient {
 
     String name();
 
+    /** 实际模型名（可观测性埋点用）；未实现时返回空串，不影响主链路。 */
+    default String model() {
+        return "";
+    }
+
     ChatResponse chat(LlmRequest request);
 
     void streamChat(LlmRequest request, StreamCallback callback);

@@ -6,9 +6,10 @@ import com.nailinai.ragent.infra.chat.OpenAICompatibleChatClient;
 import com.nailinai.ragent.infra.embedding.CachingEmbeddingClient;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
 import com.nailinai.ragent.infra.rerank.RerankClient;
-import com.nailinai.ragent.infra.rerank.SiliconFlowRerankClient;
+import com.nailinai.ragent.infra.rerank.RerankApiClient;
 
 import com.nailinai.ragent.infra.embedding.OpenAICompatibleEmbeddingClient;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.infra.router.ModelHealthStore;
 import com.nailinai.ragent.infra.router.ModelRouter;
 import com.nailinai.ragent.infra.router.RoleChatClients;
@@ -16,6 +17,7 @@ import com.nailinai.ragent.infra.vision.OpenAICompatibleVisionClient;
 import com.nailinai.ragent.infra.vision.VisionClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -31,6 +33,10 @@ import java.util.Map;
 public class InfraAiAutoConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(InfraAiAutoConfiguration.class);
+
+    /** 可观测性门面（可选）：由 bootstrap 的 actuator/tracing 自动装配提供 */
+    @Autowired(required = false)
+    private GenAiTelemetry telemetry;
 
     @Bean
     @ConditionalOnMissingBean
@@ -62,7 +68,7 @@ public class InfraAiAutoConfiguration {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid chat candidate configured under ai.chat.candidates");
         }
-        return new ModelRouter(candidates, List.of(), modelHealthStore());
+        return new ModelRouter(candidates, List.of(), modelHealthStore(), telemetry);
     }
 
     /**
@@ -105,7 +111,7 @@ public class InfraAiAutoConfiguration {
                         role, candidate.getProvider(), candidate.getModel());
             }
             if (!candidates.isEmpty()) {
-                roleClients.put(role, new ModelRouter(candidates, List.of(), modelHealthStore()));
+                roleClients.put(role, new ModelRouter(candidates, List.of(), modelHealthStore(), telemetry));
             }
         }
         return new RoleChatClients(chatClient, roleClients);
@@ -126,7 +132,10 @@ public class InfraAiAutoConfiguration {
                             candidate.getBaseUrl(),
                             candidate.getApiKey(),
                             candidate.getModel(),
-                            objectMapper
+                            objectMapper,
+                            properties.getEmbedding().getBatchSize(),
+                            properties.getEmbedding().getMaxAttempts(),
+                            properties.getEmbedding().getBackoffMs()
                     ), 256
             ));
             log.info("Registered embedding candidate: provider={}, model={}", candidate.getProvider(), candidate.getModel());
@@ -134,7 +143,7 @@ public class InfraAiAutoConfiguration {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid embedding candidate configured under ai.embedding.candidates");
         }
-        return new ModelRouter(List.of(), candidates, modelHealthStore());
+        return new ModelRouter(List.of(), candidates, modelHealthStore(), telemetry);
     }
 
     /**
@@ -184,8 +193,9 @@ public class InfraAiAutoConfiguration {
                     + "Set ai.rerank.* to enable cross-encoder rerank.");
             return RerankClient.unavailable();
         }
-        log.info("Registered rerank model: provider={}, model={}", rerank.getProvider(), rerank.getModel());
-        return new SiliconFlowRerankClient(
+        log.info("Registered rerank model: provider={}, model={}",
+                isBlank(rerank.getProvider()) ? "custom" : rerank.getProvider(), rerank.getModel());
+        return new RerankApiClient(
                 rerank.getBaseUrl(),
                 rerank.getApiKey(),
                 rerank.getModel(),

@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * SiliconFlow 重排序客户端（兼容 Jina/Cohere 风格的 {@code POST /rerank} 协议）。
+ * 通用重排序客户端（兼容 Jina/Cohere 风格的 {@code POST /rerank} 协议）。
  *
  * <p>典型模型：{@code BAAI/bge-reranker-v2-m3}（relevance_score 经 sigmoid 归一到 [0,1]）。
  * 请求/响应形态：
@@ -27,9 +27,9 @@ import java.util.Map;
  * </pre>
  * results 可能乱序返回，按 index 映射回入参下标。
  */
-public class SiliconFlowRerankClient implements RerankClient {
+public class RerankApiClient implements RerankClient {
 
-    private static final Logger log = LoggerFactory.getLogger(SiliconFlowRerankClient.class);
+    private static final Logger log = LoggerFactory.getLogger(RerankApiClient.class);
 
     private final RestClient restClient;
     private final ObjectMapper objectMapper;
@@ -38,7 +38,7 @@ public class SiliconFlowRerankClient implements RerankClient {
     private final String model;
     private final long timeoutMs;
 
-    public SiliconFlowRerankClient(String baseUrl,
+    public RerankApiClient(String baseUrl,
                                    String apiKey,
                                    String model,
                                    long timeoutMs,
@@ -65,7 +65,7 @@ public class SiliconFlowRerankClient implements RerankClient {
 
     @Override
     public String name() {
-        return "siliconflow-rerank:" + model;
+        return "rerank:" + model;
     }
 
     @Override

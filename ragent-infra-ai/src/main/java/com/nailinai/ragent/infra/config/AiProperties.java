@@ -92,6 +92,12 @@ public class AiProperties {
 
     public static class EmbeddingCandidates {
         private List<Candidate> candidates = new ArrayList<>();
+        /** 单次 HTTP 请求的最大文本数（OpenAI 兼容接口常见上限 64/100） */
+        private int batchSize = 64;
+        /** embedding 批请求失败重试次数；仅 429/5xx 等瞬态错误重试 */
+        private int maxAttempts = 3;
+        /** 重试退避基数（毫秒），按 2^(attempt-1) 指数增长 */
+        private long backoffMs = 800;
 
         public List<Candidate> getCandidates() {
             return candidates;
@@ -99,6 +105,30 @@ public class AiProperties {
 
         public void setCandidates(List<Candidate> candidates) {
             this.candidates = candidates;
+        }
+
+        public int getBatchSize() {
+            return batchSize;
+        }
+
+        public void setBatchSize(int batchSize) {
+            this.batchSize = batchSize;
+        }
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public long getBackoffMs() {
+            return backoffMs;
+        }
+
+        public void setBackoffMs(long backoffMs) {
+            this.backoffMs = backoffMs;
         }
     }
 
@@ -162,8 +192,10 @@ public class AiProperties {
      */
     public static class Rerank {
         private boolean enabled = false;
-        private String provider = "siliconflow";
-        private String baseUrl = "https://api.siliconflow.cn/v1";
+        /** 仅作为日志/熔断标识；不绑定任何默认供应商 */
+        private String provider = "";
+        /** 必须显式配置（兼容 POST /rerank 协议的服务），空值表示未配置 */
+        private String baseUrl = "";
         private String apiKey;
         private String model = "BAAI/bge-reranker-v2-m3";
         private long timeoutMs = 10_000;

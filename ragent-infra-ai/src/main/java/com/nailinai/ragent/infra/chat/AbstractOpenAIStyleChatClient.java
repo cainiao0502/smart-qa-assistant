@@ -74,6 +74,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
     }
 
     @Override
+    public String model() {
+        return model;
+    }
+
+    @Override
     public ChatResponse chat(LlmRequest request) {
         IllegalStateException lastException = null;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -100,6 +105,13 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                 }
                 sleepBeforeRetry(attempt);
             } catch (RestClientResponseException ex) {
+                if (ContextLengthErrors.isContextLengthError(ex.getStatusCode().value(), ex.getResponseBodyAsString())) {
+                    // 超长是请求本身的问题：重试/换候选都不可能成功，且会污染熔断统计。
+                    // 直接抛专用异常，由 ModelRouter 原样上抛。
+                    throw new LlmRequestTooLongException(
+                            name(), ex.getStatusCode().value(),
+                            summarizeBody(ex.getResponseBodyAsString()), ex);
+                }
                 lastException = new IllegalStateException(buildHttpErrorMessage(ex), ex);
                 log.warn("LLM HTTP error on attempt {}/{}, provider={}, model={}, status={}, responseBody={}",
                         attempt, maxAttempts, name(), model, ex.getStatusCode().value(), summarizeBody(ex.getResponseBodyAsString()));
@@ -175,6 +187,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                     try (InputStream body = response.body()) {
                         errorBody = new String(body.readAllBytes(), StandardCharsets.UTF_8);
                     }
+                    if (ContextLengthErrors.isContextLengthError(response.statusCode(), errorBody)) {
+                        callback.onError(new LlmRequestTooLongException(
+                                name(), response.statusCode(), summarizeBody(errorBody), null));
+                        return;
+                    }
                     lastException = new IllegalStateException("failed to call chat completion API: HTTP " + response.statusCode());
                     log.warn("LLM stream HTTP error on attempt {}/{}, provider={}, model={}, status={}, responseBody={}",
                             attempt, maxAttempts, name(), model, response.statusCode(), summarizeBody(errorBody));
@@ -244,7 +261,7 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         body.put("temperature", request.temperature() != null ? request.temperature() : 0.2);
         body.put("stream", stream);
         // 说明：此前此处固定下发 MiniMax 私有参数 reasoning_split=true；
-        // 2026-09 起 MiniMax 对未知字段返回 400 UNKNOWN_FIELD，且 DeepSeek / SiliconFlow
+        // 2026-09 起 MiniMax 对未知字段返回 400 UNKNOWN_FIELD，且 DeepSeek 等供应商
         // 等本就原生返回 reasoning_content，无需该参数 —— 故不再下发。
         if (request.maxTokens() != null) {
             body.put("max_tokens", request.maxTokens());

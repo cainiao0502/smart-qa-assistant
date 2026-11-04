@@ -29,6 +29,11 @@ public class CachingEmbeddingClient implements EmbeddingClient {
     }
 
     @Override
+    public String model() {
+        return delegate.model();
+    }
+
+    @Override
     public List<Float> embed(String text) {
         if (text == null || text.isBlank()) {
             return delegate.embed(text);
