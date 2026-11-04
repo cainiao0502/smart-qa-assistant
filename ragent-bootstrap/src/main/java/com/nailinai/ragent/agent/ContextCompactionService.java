@@ -7,6 +7,9 @@ import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.LlmRequest;
 import com.nailinai.ragent.infra.router.RoleChatClients;
+import com.nailinai.ragent.prompt.PromptDefaults;
+import com.nailinai.ragent.prompt.PromptTemplateKeys;
+import com.nailinai.ragent.prompt.PromptTemplateService;
 import com.nailinai.ragent.util.PromptBudget;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,33 +54,14 @@ public class ContextCompactionService implements AgentTurnHook {
     private static final String STEP_TYPE_PLAN = "plan";
     private static final String STEP_TYPE_COMPACTION = "compaction";
 
-    private static final String SUMMARIZATION_SYSTEM_PROMPT = """
-            你是上下文压缩助手。你的任务是阅读一次任务执行过程中的多条工具观察记录，\
-            产出一份结构化摘要，供后续执行步骤的规划参考。\
-            不要续写对话，不要回答用户问题，只输出摘要本身。""";
-
-    private static final String SUMMARIZATION_USER_TEMPLATE = """
-            请将以下早期步骤的观察记录压缩为结构化摘要，严格按此格式输出：
-
-            ## 目标
-            ## 关键发现
-            ## 重要数据
-            ## 待办与注意
-
-            要求：
-            - 文档 ID、文档名、参数、数值等后续步骤可能直接引用的数据，必须原样保留，禁止改写或省略。
-            - 摘要总长度不超过 600 字。
-
-            <observations>
-            %s
-            </observations>""";
-
     private final ChatClient chatClient;
     private final int triggerChars;
     private final int keepRecentSteps;
     private final int summaryMaxTokens;
     /** 压缩摘要走 utility 角色的模型（未配置时回落主模型）。setter 注入保持构造器签名不变 */
     private RoleChatClients roleChatClients;
+    /** Prompt 配置中心；单测直接 new 时为 null，回落到 PromptDefaults */
+    private PromptTemplateService promptTemplateService;
     /**
      * 摘要请求的输入预算。此前摘要是全链路唯一「输入无上限」的 LLM 调用：
      * 早期步骤观察最多可到数万字符，换小窗口模型时第一个 400 就是它。
@@ -103,6 +87,25 @@ public class ContextCompactionService implements AgentTurnHook {
     @Autowired(required = false)
     public void setContextBudgetProperties(ContextBudgetProperties contextBudgetProperties) {
         this.contextBudgetProperties = contextBudgetProperties;
+    }
+
+    @Autowired(required = false)
+    public void setPromptTemplateService(PromptTemplateService promptTemplateService) {
+        this.promptTemplateService = promptTemplateService;
+    }
+
+    private String summarizationSystemPrompt() {
+        return prompt(PromptTemplateKeys.AGENT_COMPACTION_SYSTEM);
+    }
+
+    private String summarizationUserTemplate() {
+        return prompt(PromptTemplateKeys.AGENT_COMPACTION_USER);
+    }
+
+    private String prompt(String key) {
+        return promptTemplateService != null
+                ? promptTemplateService.get(key)
+                : PromptDefaults.get(key);
     }
 
     private ChatClient summarizerClient() {
@@ -227,8 +230,9 @@ public class ContextCompactionService implements AgentTurnHook {
 
         LlmRequest request = new LlmRequest(
                 List.of(
-                        Map.of("role", "system", "content", SUMMARIZATION_SYSTEM_PROMPT),
-                        Map.of("role", "user", "content", SUMMARIZATION_USER_TEMPLATE.formatted(budgetedObservations))
+                        Map.of("role", "system", "content", summarizationSystemPrompt()),
+                        Map.of("role", "user", "content",
+                                summarizationUserTemplate().replace("{{observations}}", budgetedObservations))
                 ),
                 List.of(),
                 "auto",
@@ -260,8 +264,8 @@ public class ContextCompactionService implements AgentTurnHook {
         if (contextBudgetProperties == null || !contextBudgetProperties.isEnabled()) {
             return observations;
         }
-        int reservedInputTokens = TokenEstimateUtils.estimate(SUMMARIZATION_SYSTEM_PROMPT)
-                + TokenEstimateUtils.estimate(SUMMARIZATION_USER_TEMPLATE.formatted(""));
+        int reservedInputTokens = TokenEstimateUtils.estimate(summarizationSystemPrompt())
+                + TokenEstimateUtils.estimate(summarizationUserTemplate().replace("{{observations}}", ""));
         PromptBudget.Policy policy = contextBudgetProperties.policy(reservedInputTokens);
         PromptBudget.Result result = PromptBudget.assemble(
                 policy,

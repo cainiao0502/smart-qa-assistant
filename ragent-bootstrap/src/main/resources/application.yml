@@ -185,6 +185,13 @@ ai:
     default-cache-read-per-1m: ${AI_PRICING_CACHE_READ_PER_1M:0.0}
 
 app:
+  config:
+    prompt:
+      # Prompt 配置中心：热路径只读内存缓存，过期才回源 DB。
+      # 多实例发布只在当前实例立即生效，其余实例最多一个 TTL 的旧内容。
+      cache-ttl-seconds: ${APP_CONFIG_PROMPT_CACHE_TTL_SECONDS:60}
+      # DB 故障/坏内容时使用 lastGood → 默认值，并用短 TTL 负缓存避免每请求撞连接超时
+      degraded-ttl-seconds: ${APP_CONFIG_PROMPT_DEGRADED_TTL_SECONDS:5}
   instance:
     # 多实例部署时每个实例配唯一值；Redis 锁的持有者 token 会带上它
     id: ${APP_INSTANCE_ID:local}

@@ -3,6 +3,9 @@ package com.nailinai.ragent.chat.service.impl;
 import com.nailinai.ragent.chat.service.ContextualEnrichmentService;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.router.RoleChatClients;
+import com.nailinai.ragent.prompt.PromptDefaults;
+import com.nailinai.ragent.prompt.PromptTemplateKeys;
+import com.nailinai.ragent.prompt.PromptTemplateService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,24 +30,6 @@ public class ContextualEnrichmentServiceImpl implements ContextualEnrichmentServ
 
     private static final Logger log = LoggerFactory.getLogger(ContextualEnrichmentServiceImpl.class);
 
-    private static final String PROMPT = """
-            你是 RAG 入库阶段的上下文补全助手。下面是一份完整文档和一个待入库切片。
-            请用 50-100 token 说明该切片在文档中的位置、所属章节、指代对象或关键术语，
-            让这个切片脱离原文后仍然可被语义检索命中。
-            要求：
-            - 只输出上下文，不要复述切片全文，不要回答问题；
-            - 不要编造文档中没有的信息；不确定时只描述章节/位置；
-            - 输出一行纯文本，不要 Markdown、不要编号。
-
-            <document name="%s">
-            %s
-            </document>
-
-            <chunk>
-            %s
-            </chunk>
-            """;
-
     private final ChatClient chatClient;
     private final boolean enabled;
     private final int maxDocChars;
@@ -53,6 +38,8 @@ public class ContextualEnrichmentServiceImpl implements ContextualEnrichmentServ
     private final Map<String, String> cache;
 
     private RoleChatClients roleChatClients;
+    /** Prompt 配置中心；单测直接 new 时为 null，回落到 PromptDefaults */
+    private PromptTemplateService promptTemplateService;
 
     public ContextualEnrichmentServiceImpl(
             ChatClient chatClient,
@@ -78,10 +65,21 @@ public class ContextualEnrichmentServiceImpl implements ContextualEnrichmentServ
         this.roleChatClients = roleChatClients;
     }
 
+    @Autowired(required = false)
+    public void setPromptTemplateService(PromptTemplateService promptTemplateService) {
+        this.promptTemplateService = promptTemplateService;
+    }
+
     private ChatClient utilityClient() {
         return roleChatClients != null
                 ? roleChatClients.forRole(RoleChatClients.ROLE_UTILITY)
                 : chatClient;
+    }
+
+    private String prompt(String key) {
+        return promptTemplateService != null
+                ? promptTemplateService.get(key)
+                : PromptDefaults.get(key);
     }
 
     @Override
@@ -98,10 +96,10 @@ public class ContextualEnrichmentServiceImpl implements ContextualEnrichmentServ
         }
         try {
             String truncatedDoc = truncate(documentText, maxDocChars);
-            String prompt = PROMPT.formatted(
-                    documentName == null ? "" : documentName,
-                    truncatedDoc,
-                    chunkText.trim());
+            String prompt = prompt(PromptTemplateKeys.INGEST_CONTEXTUAL_ENRICHMENT)
+                    .replace("{{document_name}}", documentName == null ? "" : documentName)
+                    .replace("{{document}}", truncatedDoc)
+                    .replace("{{chunk}}", chunkText.trim());
             String context = utilityClient().chat(prompt);
             String normalized = normalize(context);
             if (normalized.isEmpty()) {

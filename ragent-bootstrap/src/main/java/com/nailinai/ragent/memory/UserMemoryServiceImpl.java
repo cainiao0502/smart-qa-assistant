@@ -6,6 +6,9 @@ import com.nailinai.ragent.entity.UserMemory;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.router.RoleChatClients;
 import com.nailinai.ragent.mapper.UserMemoryMapper;
+import com.nailinai.ragent.prompt.PromptDefaults;
+import com.nailinai.ragent.prompt.PromptTemplateKeys;
+import com.nailinai.ragent.prompt.PromptTemplateService;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,15 +33,6 @@ public class UserMemoryServiceImpl implements UserMemoryService {
 
     private static final Logger log = LoggerFactory.getLogger(UserMemoryServiceImpl.class);
 
-    private static final String EXTRACT_PROMPT = """
-            从下面这轮问答中提取最多 3 条「可长期复用」的用户偏好或事实（例如技术栈偏好、项目约束、常用配置）。
-            只提取稳定信息，不要提取一次性问题细节，不要编造。
-            输出 JSON 数组，元素为 {"type":"preference|fact","content":"..."}；没有则输出 []。
-
-            <question>%s</question>
-            <answer>%s</answer>
-            """;
-
     private final UserMemoryMapper userMemoryMapper;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
@@ -47,6 +41,8 @@ public class UserMemoryServiceImpl implements UserMemoryService {
     private final int maxPromptChars;
     private final int maxMemories;
     private RoleChatClients roleChatClients;
+    /** Prompt 配置中心；单测直接 new 时为 null，回落到 PromptDefaults */
+    private PromptTemplateService promptTemplateService;
 
     public UserMemoryServiceImpl(UserMemoryMapper userMemoryMapper,
                                  ChatClient chatClient,
@@ -67,6 +63,11 @@ public class UserMemoryServiceImpl implements UserMemoryService {
     @Autowired(required = false)
     public void setRoleChatClients(RoleChatClients roleChatClients) {
         this.roleChatClients = roleChatClients;
+    }
+
+    @Autowired(required = false)
+    public void setPromptTemplateService(PromptTemplateService promptTemplateService) {
+        this.promptTemplateService = promptTemplateService;
     }
 
     @Override
@@ -104,7 +105,10 @@ public class UserMemoryServiceImpl implements UserMemoryService {
             return;
         }
         try {
-            String response = utilityClient().chat(EXTRACT_PROMPT.formatted(question, answer));
+            String prompt = prompt(PromptTemplateKeys.MEMORY_EXTRACT)
+                    .replace("{{question}}", question)
+                    .replace("{{answer}}", answer);
+            String response = utilityClient().chat(prompt);
             List<String> existing = userMemoryMapper.selectRecent(userId, 50).stream()
                     .map(UserMemory::getContent)
                     .toList();
@@ -141,6 +145,12 @@ public class UserMemoryServiceImpl implements UserMemoryService {
         return roleChatClients != null
                 ? roleChatClients.forRole(RoleChatClients.ROLE_UTILITY)
                 : chatClient;
+    }
+
+    private String prompt(String key) {
+        return promptTemplateService != null
+                ? promptTemplateService.get(key)
+                : PromptDefaults.get(key);
     }
 
     private List<JsonNode> parse(String response) {

@@ -13,6 +13,9 @@ import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.infra.router.RoleChatClients;
+import com.nailinai.ragent.prompt.PromptDefaults;
+import com.nailinai.ragent.prompt.PromptTemplateKeys;
+import com.nailinai.ragent.prompt.PromptTemplateService;
 import com.nailinai.ragent.chat.service.RetrievalService;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +44,8 @@ public class RetrievalServiceImpl implements RetrievalService {
     private RoleChatClients roleChatClients;
     /** 可观测性门面：单测直接 new 时为 null */
     private GenAiTelemetry telemetry;
+    /** Prompt 配置中心；单测直接 new 时为 null，回落到 PromptDefaults */
+    private PromptTemplateService promptTemplateService;
 
     public RetrievalServiceImpl(EmbeddingClient embeddingClient,
                                 ChatClient chatClient,
@@ -152,10 +157,21 @@ public class RetrievalServiceImpl implements RetrievalService {
         this.telemetry = telemetry;
     }
 
+    @Autowired(required = false)
+    public void setPromptTemplateService(PromptTemplateService promptTemplateService) {
+        this.promptTemplateService = promptTemplateService;
+    }
+
     private ChatClient rewriteClient() {
         return roleChatClients != null
                 ? roleChatClients.forRole(RoleChatClients.ROLE_UTILITY)
                 : chatClient;
+    }
+
+    private String prompt(String key) {
+        return promptTemplateService != null
+                ? promptTemplateService.get(key)
+                : PromptDefaults.get(key);
     }
 
     private String resolveEffectiveQuery(String originalQuery) {
@@ -169,18 +185,8 @@ public class RetrievalServiceImpl implements RetrievalService {
         }
 
         try {
-            String prompt = """
-                    You are a retrieval query rewriter for a RAG system.
-                    Rewrite the user's question into one concise search query that is better for semantic retrieval.
-                    Rules:
-                    - Keep the original intent unchanged.
-                    - Expand abbreviations or vague wording only when it helps retrieval.
-                    - Return one line only.
-                    - Do not add explanations, numbering, quotes, or markdown.
-
-                    User question:
-                    %s
-                    """.formatted(originalQuery.strip());
+            String prompt = prompt(PromptTemplateKeys.CHAT_QUERY_REWRITE)
+                    .replace("{{question}}", originalQuery.strip());
 
             String rewritten = rewriteClient().chat(prompt);
             if (!StringUtils.hasText(rewritten)) {
