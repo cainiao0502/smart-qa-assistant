@@ -186,6 +186,9 @@ ai:
 
 app:
   config:
+    # 模型候选 API Key 的 AES-GCM 主密钥（Base64 32 字节）。
+    # 未配置时只能使用 env 模型；DB 写密钥/reload 密文返回 503，启动读到 DB 行则 fail-closed。
+    secret: ${APP_CONFIG_SECRET:}
     prompt:
       # Prompt 配置中心：热路径只读内存缓存，过期才回源 DB。
       # 多实例发布只在当前实例立即生效，其余实例最多一个 TTL 的旧内容。
