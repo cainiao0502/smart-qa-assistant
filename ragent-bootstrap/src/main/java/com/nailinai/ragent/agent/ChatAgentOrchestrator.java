@@ -1,6 +1,7 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.dto.AgentPlanItem;
+import com.nailinai.ragent.agent.dto.AgentRunState;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
 import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.dto.request.ChatRequest;
@@ -37,7 +38,7 @@ public class ChatAgentOrchestrator {
                                  AgentRuntimeService agentRuntimeService,
                                  FinalAnswerComposer finalAnswerComposer,
                                  @Value("${app.rag.top-k}") int defaultTopK,
-                                 @Value("${app.rag.reference-distance-threshold:0.4}") double referenceDistanceThreshold) {
+                                 @Value("${app.rag.reference-distance-threshold:0.6}") double referenceDistanceThreshold) {
         this.retrievalService = retrievalService;
         this.agentRuntimeService = agentRuntimeService;
         this.finalAnswerComposer = finalAnswerComposer;
@@ -66,6 +67,27 @@ public class ChatAgentOrchestrator {
                                            AgentRuntimeListener listener,
                                            AtomicBoolean cancelSignal) {
         AgentRuntimeResult runtimeResult = agentRuntimeService.run(request, history, retrievalResult, listener, cancelSignal);
+        return toOrchestrationResult(request, history, runtimeResult);
+    }
+
+    /**
+     * 从 checkpoint 继续一次被中断的运行。
+     *
+     * <p>与 {@link #prepare} 共用同一套结果组装，保证恢复后的最终回答提示词、
+     * 引用与用量口径和首次运行完全一致。</p>
+     */
+    public ToolOrchestrationResult resume(AgentRunState state,
+                                          List<AgentStep> existingSteps,
+                                          List<ChatMessage> history,
+                                          AgentRuntimeListener listener) {
+        AgentRuntimeResult runtimeResult = agentRuntimeService.resume(
+                state, existingSteps, history, listener, new AtomicBoolean(false));
+        return toOrchestrationResult(state.getRequest(), history, runtimeResult);
+    }
+
+    private ToolOrchestrationResult toOrchestrationResult(ChatRequest request,
+                                                          List<ChatMessage> history,
+                                                          AgentRuntimeResult runtimeResult) {
         String finalPrompt = finalAnswerComposer.buildPrompt(request, history, runtimeResult);
         return ToolOrchestrationResult.builder()
                 .runId(runtimeResult.getRun().getRunId())
@@ -80,6 +102,7 @@ public class ChatAgentOrchestrator {
                 .answerMode(runtimeResult.getAnswerMode())
                 .agentSteps(runtimeResult.getSteps())
                 .usage(runtimeResult.getUsage())
+                .traceId(runtimeResult.getRun().getTraceId())
                 .build();
     }
 
@@ -98,5 +121,6 @@ public class ChatAgentOrchestrator {
         String answerMode;
         List<AgentStep> agentSteps;
         com.nailinai.ragent.agent.dto.RunUsage usage;
+        String traceId;
     }
 }
