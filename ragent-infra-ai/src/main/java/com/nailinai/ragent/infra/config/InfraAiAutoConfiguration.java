@@ -2,6 +2,7 @@ package com.nailinai.ragent.infra.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nailinai.ragent.infra.chat.ChatClient;
+import com.nailinai.ragent.infra.chat.ChatClientFactory;
 import com.nailinai.ragent.infra.chat.OpenAICompatibleChatClient;
 import com.nailinai.ragent.infra.embedding.CachingEmbeddingClient;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
@@ -46,23 +47,14 @@ public class InfraAiAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ChatClient chatClient(AiProperties properties, ObjectMapper objectMapper) {
+    public ModelRouter chatClient(AiProperties properties, ObjectMapper objectMapper) {
         List<ChatClient> candidates = new ArrayList<>();
         for (AiProperties.Candidate candidate : properties.getChat().getCandidates()) {
             if (isBlank(candidate.getBaseUrl()) || isBlank(candidate.getApiKey())) {
                 log.warn("Skip chat candidate {} due to missing base-url or api-key", candidate.getProvider());
                 continue;
             }
-            candidates.add(new OpenAICompatibleChatClient(
-                    candidate.getProvider(),
-                    candidate.getBaseUrl(),
-                    candidate.getApiKey(),
-                    candidate.getModel(),
-                    properties.getRetry().getMaxAttempts(),
-                    properties.getRetry().getBackoffMs(),
-                    properties.getTimeout().getStreamTimeoutMs(),
-                    objectMapper
-            ));
+            candidates.add(ChatClientFactory.create(candidate, properties, objectMapper));
             log.info("Registered chat candidate: provider={}, model={}", candidate.getProvider(), candidate.getModel());
         }
         if (candidates.isEmpty()) {
@@ -97,16 +89,7 @@ public class InfraAiAutoConfiguration {
                             role, candidate.getProvider());
                     continue;
                 }
-                candidates.add(new OpenAICompatibleChatClient(
-                        candidate.getProvider(),
-                        candidate.getBaseUrl(),
-                        candidate.getApiKey(),
-                        candidate.getModel(),
-                        properties.getRetry().getMaxAttempts(),
-                        properties.getRetry().getBackoffMs(),
-                        properties.getTimeout().getStreamTimeoutMs(),
-                        objectMapper
-                ));
+                candidates.add(ChatClientFactory.create(candidate, properties, objectMapper));
                 log.info("Registered role '{}' chat candidate: provider={}, model={}",
                         role, candidate.getProvider(), candidate.getModel());
             }

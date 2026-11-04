@@ -38,11 +38,17 @@ public class RoleChatClients {
     private static final Logger log = LoggerFactory.getLogger(RoleChatClients.class);
 
     private final ChatClient primary;
-    private final Map<String, ChatClient> roleClients;
+    /** 可热替换：管理端 reload 时原子换入新的角色路由；在途请求持有旧快照 */
+    private volatile Map<String, ChatClient> roleClients;
 
     public RoleChatClients(ChatClient primary, Map<String, ChatClient> roleClients) {
         this.primary = primary;
         this.roleClients = roleClients == null ? Map.of() : Map.copyOf(roleClients);
+    }
+
+    /** 原子替换角色路由；null 等价于「所有角色回落 primary」。 */
+    public void reload(Map<String, ChatClient> nextRoleClients) {
+        this.roleClients = nextRoleClients == null ? Map.of() : Map.copyOf(nextRoleClients);
     }
 
     /** 供测试与未配置角色场景使用：所有角色都回落主模型 */

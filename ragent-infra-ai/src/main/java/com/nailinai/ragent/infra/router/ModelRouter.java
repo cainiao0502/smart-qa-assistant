@@ -17,7 +17,8 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
 
     private static final Logger log = LoggerFactory.getLogger(ModelRouter.class);
 
-    private final List<ChatClient> chatCandidates;
+    /** 可热替换：管理端 reload 时原子换入新候选；在途请求持有旧快照自然结束 */
+    private volatile List<ChatClient> chatCandidates;
     private final List<EmbeddingClient> embeddingCandidates;
     private final ModelHealthStore healthStore;
     /** 可观测性门面；单测/无 Micrometer 环境为 null，调用链退化为直通 */
@@ -37,10 +38,21 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         Assert.notNull(embeddingCandidates, "embedding candidates must not be null");
         Assert.isTrue(!chatCandidates.isEmpty() || !embeddingCandidates.isEmpty(),
                 "at least one of chat or embedding candidates must be non-empty");
-        this.chatCandidates = chatCandidates;
+        this.chatCandidates = List.copyOf(chatCandidates);
         this.embeddingCandidates = embeddingCandidates;
         this.healthStore = healthStore;
         this.telemetry = telemetry;
+    }
+
+    /**
+     * 原子替换聊天候选列表。由管理端显式 reload 调用；空列表拒绝。
+     * 在途请求持有旧列表快照，不会被换到一半。
+     */
+    public void reloadChatCandidates(List<ChatClient> candidates) {
+        Assert.notNull(candidates, "chat candidates must not be null");
+        Assert.notEmpty(candidates, "chat candidates must not be empty");
+        this.chatCandidates = List.copyOf(candidates);
+        log.info("Chat candidates reloaded: {}", candidates.stream().map(ChatClient::name).toList());
     }
 
     @Override
