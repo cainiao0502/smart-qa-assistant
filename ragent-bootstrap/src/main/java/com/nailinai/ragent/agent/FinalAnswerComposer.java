@@ -12,6 +12,7 @@ import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.chat.service.DocumentService;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.LlmRequest;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.skill.SkillRegistry;
 import com.nailinai.ragent.util.PromptBudget;
 import com.nailinai.ragent.util.PromptBuilder;
@@ -55,6 +56,8 @@ public class FinalAnswerComposer {
     private final ChatClient chatClient;
     private final SkillRegistry skillRegistry;
     private final ContextBudgetProperties contextBudget;
+    /** 可观测性门面：单测直接 new 时为 null */
+    private GenAiTelemetry telemetry;
 
     public FinalAnswerComposer(PromptBuilder promptBuilder,
                                DocumentService documentService,
@@ -145,8 +148,18 @@ public class FinalAnswerComposer {
         return answer;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTelemetry(GenAiTelemetry telemetry) {
+        this.telemetry = telemetry;
+    }
+
     public void streamAnswer(String finalPrompt, Consumer<String> onReasoning, Consumer<String> onChunk) {
-        chatClient.streamChat(finalPrompt, onReasoning, onChunk);
+        if (telemetry == null) {
+            chatClient.streamChat(finalPrompt, onReasoning, onChunk);
+            return;
+        }
+        telemetry.traceStreamChat(chatClient.name(), chatClient.model(), LlmRequest.of(finalPrompt),
+                () -> chatClient.streamChat(finalPrompt, onReasoning, onChunk));
     }
 
     private String buildDocumentCatalog(Long kbId) {
