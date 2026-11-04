@@ -7,7 +7,9 @@ import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.config.McpProperties;
 import com.nailinai.ragent.dto.response.McpProcessStatusResponse;
 import com.nailinai.ragent.chat.service.McpProcessManager;
+import com.nailinai.ragent.mcp.McpSandboxRunner;
 import jakarta.annotation.PreDestroy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -42,9 +44,16 @@ public class McpProcessManagerImpl implements McpProcessManager {
 
     private final ObjectMapper objectMapper;
     private final ConcurrentMap<String, ManagedProcess> processes = new ConcurrentHashMap<>();
+    /** 可选 Docker 沙箱；单测直接 new 时为 null */
+    private McpSandboxRunner sandboxRunner;
 
     public McpProcessManagerImpl(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
+    }
+
+    @Autowired(required = false)
+    public void setSandboxRunner(McpSandboxRunner sandboxRunner) {
+        this.sandboxRunner = sandboxRunner;
     }
 
     @Override
@@ -204,7 +213,10 @@ public class McpProcessManagerImpl implements McpProcessManager {
             }
 
             try {
-                ProcessBuilder builder = new ProcessBuilder(resolveLaunchCommand(server.getLaunchCommand()));
+                List<String> launchCommand = sandboxRunner == null
+                        ? server.getLaunchCommand()
+                        : sandboxRunner.wrap(server.getLaunchCommand(), server.getWorkingDirectory());
+                ProcessBuilder builder = new ProcessBuilder(resolveLaunchCommand(launchCommand));
                 builder.redirectErrorStream(false);
 
                 if (StringUtils.hasText(server.getWorkingDirectory())) {

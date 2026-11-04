@@ -6,6 +6,7 @@ import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.config.McpProperties;
 import com.nailinai.ragent.chat.service.McpProcessManager;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -44,6 +45,8 @@ public class McpClient {
     private final HttpClient httpClient;
     private final McpProcessManager mcpProcessManager;
     private final ConcurrentMap<String, SessionState> sessions = new ConcurrentHashMap<>();
+    /** SSRF 防护：单测直接 new 时为 null，跳过校验 */
+    private SsrfGuard ssrfGuard;
 
     public McpClient(McpProperties properties, ObjectMapper objectMapper, McpProcessManager mcpProcessManager) {
         this.properties = properties;
@@ -52,6 +55,17 @@ public class McpClient {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    @Autowired(required = false)
+    public void setSsrfGuard(SsrfGuard ssrfGuard) {
+        this.ssrfGuard = ssrfGuard;
+    }
+
+    private void assertSafe(String url) {
+        if (ssrfGuard != null) {
+            ssrfGuard.assertSafe(url);
+        }
     }
 
     public boolean isConfigured(String serverId, McpProperties.ServerProperties server) {
@@ -227,6 +241,7 @@ public class McpClient {
                                         SessionState state,
                                         Map<String, Object> body,
                                         boolean includeProtocolHeader) throws IOException, InterruptedException {
+        assertSafe(server.getBaseUrl());
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(server.getBaseUrl()))
                 .timeout(Duration.ofMillis(Math.max(1000, properties.getRequestTimeoutMs())))
@@ -301,6 +316,7 @@ public class McpClient {
         Object requestId = body.get("id");
         boolean isNotification = requestId == null;
 
+        assertSafe(postUrl);
         HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(postUrl))
                 .timeout(Duration.ofMillis(Math.max(1000, properties.getRequestTimeoutMs())))
@@ -356,6 +372,7 @@ public class McpClient {
             sseUrl = sseUrl.replaceAll("/+$", "") + "/sse";
         }
 
+        assertSafe(sseUrl);
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(sseUrl))
                 .timeout(Duration.ofMillis(Math.max(1000, properties.getRequestTimeoutMs())))
