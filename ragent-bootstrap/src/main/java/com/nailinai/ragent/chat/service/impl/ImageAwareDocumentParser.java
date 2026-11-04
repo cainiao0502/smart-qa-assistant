@@ -5,7 +5,6 @@ import com.nailinai.ragent.infra.vision.VisionClient;
 import org.apache.tika.Tika;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -26,7 +25,6 @@ import java.util.Set;
  * 退化为纯文本解析并打日志说明原因，而不是静默失败。
  */
 @Service
-@Primary
 public class ImageAwareDocumentParser implements DocumentParser {
 
     private static final Logger log = LoggerFactory.getLogger(ImageAwareDocumentParser.class);

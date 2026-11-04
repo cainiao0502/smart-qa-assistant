@@ -14,10 +14,12 @@ public interface DocumentChunkMapper {
 
     @Insert("""
             <script>
-            INSERT INTO document_chunk (kb_id, doc_id, chunk_index, chunk_text, chunk_tokens, token_estimate, paragraph_index, embedding)
+            INSERT INTO document_chunk (kb_id, doc_id, chunk_index, chunk_text, chunk_tokens,
+                                         context_header, metadata, token_estimate, paragraph_index, embedding)
             VALUES
             <foreach collection="chunks" item="chunk" separator=",">
                 (#{chunk.kbId}, #{chunk.docId}, #{chunk.chunkIndex}, #{chunk.chunkText}, #{chunk.chunkTokens},
+                 #{chunk.contextHeader}, CAST(#{chunk.metadataJson} AS jsonb),
                  #{chunk.tokenEstimate}, #{chunk.paragraphIndex}, CAST(#{chunk.embeddingLiteral} AS vector))
             </foreach>
             </script>
@@ -29,7 +31,8 @@ public interface DocumentChunkMapper {
 
     @Select("""
             SELECT id, kb_id AS kbId, doc_id AS docId, chunk_index AS chunkIndex,
-                   chunk_text AS chunkText, token_estimate AS tokenEstimate,
+                   chunk_text AS chunkText, context_header AS contextHeader, metadata::text AS metadataJson,
+                   token_estimate AS tokenEstimate,
                    paragraph_index AS paragraphIndex, created_at AS createdAt
             FROM document_chunk
             WHERE doc_id = #{docId}
@@ -40,7 +43,8 @@ public interface DocumentChunkMapper {
     @Select("""
             <script>
             SELECT id, kb_id AS kbId, doc_id AS docId, chunk_index AS chunkIndex,
-                   chunk_text AS chunkText, token_estimate AS tokenEstimate,
+                   chunk_text AS chunkText, context_header AS contextHeader, metadata::text AS metadataJson,
+                   token_estimate AS tokenEstimate,
                    paragraph_index AS paragraphIndex, created_at AS createdAt
             FROM document_chunk
             WHERE kb_id = #{kbId}
@@ -63,6 +67,8 @@ public interface DocumentChunkMapper {
                 d.file_type AS fileType,
                 dc.chunk_index AS chunkIndex,
                 dc.chunk_text AS chunkText,
+                dc.context_header AS contextHeader,
+                dc.metadata::text AS metadataJson,
                 dc.token_estimate AS tokenEstimate,
                 dc.paragraph_index AS paragraphIndex,
                 1 - (dc.embedding &lt;=&gt; CAST(#{embeddingLiteral} AS vector)) AS score,
@@ -75,7 +81,14 @@ public interface DocumentChunkMapper {
                  不再允许 null 跳过过滤——那会把身份传播断链静默降级为跨租户读取 -->
             AND EXISTS (
                 SELECT 1 FROM knowledge_base kb
-                WHERE kb.id = dc.kb_id AND kb.owner_user_id = #{ownerUserId}
+                WHERE kb.id = dc.kb_id
+                  AND (
+                      kb.owner_user_id = #{ownerUserId}
+                      OR EXISTS (
+                          SELECT 1 FROM kb_member m
+                          WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                  )
             )
             <if test="documentIds != null and documentIds.size() > 0">
                 AND dc.doc_id IN
@@ -114,9 +127,11 @@ public interface DocumentChunkMapper {
                 d.file_type AS fileType,
                 dc.chunk_index AS chunkIndex,
                 dc.chunk_text AS chunkText,
+                dc.context_header AS contextHeader,
+                dc.metadata::text AS metadataJson,
                 dc.token_estimate AS tokenEstimate,
                 dc.paragraph_index AS paragraphIndex,
-                ts_rank(dc.tsv, to_tsquery('simple', #{tsQuery})) AS score,
+                ts_rank_cd(dc.tsv, to_tsquery('simple', #{tsQuery})) AS score,
                 dc.created_at AS createdAt
             FROM document_chunk dc
             INNER JOIN document d ON d.id = dc.doc_id
@@ -125,7 +140,14 @@ public interface DocumentChunkMapper {
             <!-- 归属过滤恒生效（fail-closed），同 selectTopKByKbId -->
             AND EXISTS (
                 SELECT 1 FROM knowledge_base kb
-                WHERE kb.id = dc.kb_id AND kb.owner_user_id = #{ownerUserId}
+                WHERE kb.id = dc.kb_id
+                  AND (
+                      kb.owner_user_id = #{ownerUserId}
+                      OR EXISTS (
+                          SELECT 1 FROM kb_member m
+                          WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                  )
             )
             <if test="documentIds != null and documentIds.size() &gt; 0">
                 AND dc.doc_id IN

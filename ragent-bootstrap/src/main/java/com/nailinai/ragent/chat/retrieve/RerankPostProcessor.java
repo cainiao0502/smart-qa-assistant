@@ -9,7 +9,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -28,46 +31,95 @@ public class RerankPostProcessor implements SearchPostProcessor {
     private static final Pattern TOKEN_PATTERN = Pattern.compile("[\\p{IsHan}]|[a-z0-9]+");
     private static final int RRF_K = 60;
 
+    /**
+     * 融合模式。
+     *
+     * <p>旧实现把 RRF 权重隐式定义为 {@code 1 - semantic - lexical}，默认配置下恒为 0，
+     * 于是 {@code rrfWeight} 看起来是个旋钮、实际完全不参与打分——典型安慰剂配置。
+     * 现改为显式模式：</p>
+     * <ul>
+     *   <li>{@code weighted}（默认）：语义 + 词法加权，有 2026-09-27 消融证据；</li>
+     *   <li>{@code rrf}：按通道内排名做 Reciprocal Rank Fusion，分数归一化到 [0,1]，
+     *       语义/词法权重不参与；属于可选实验模式，启用前需重新标定阈值。</li>
+     * </ul>
+     */
+    public enum FusionMode {
+        WEIGHTED,
+        RRF
+    }
+
     private final boolean enabled;
     private final double semanticWeight;
     private final double lexicalWeight;
     private final boolean crossEncoderEnabled;
-
-    /**
-     * RRF 排名分量权重 = 1 - semanticWeight - lexicalWeight，恒 >= 0。
-     * 注意默认配置（0.75 + 0.25）下该权重为 0，RRF 分量不参与打分；
-     * 想启用 RRF 需把 semantic-weight + lexical-weight 配置到小于 1。
-     */
-    private final double rrfWeight;
+    private final FusionMode fusionMode;
     /** 可选的 cross-encoder 客户端：未启用/未配置时为 null，走启发式重排 */
     private RerankClient rerankClient;
+    /** CE 分数缓存：query+chunkId → score，减少重复查询/Agent 二次检索的重排调用 */
+    private final int crossEncoderCacheSize;
+    private final Map<String, Double> crossEncoderCache;
 
     public RerankPostProcessor(@Value("${app.rag.rerank.enabled:true}") boolean enabled,
                                @Value("${app.rag.rerank.semantic-weight:0.75}") double semanticWeight,
                                @Value("${app.rag.rerank.lexical-weight:0.25}") double lexicalWeight) {
-        this(enabled, semanticWeight, lexicalWeight, false);
+        this(enabled, semanticWeight, lexicalWeight, false, "weighted", 0);
+    }
+
+    public RerankPostProcessor(@Value("${app.rag.rerank.enabled:true}") boolean enabled,
+                               @Value("${app.rag.rerank.semantic-weight:0.75}") double semanticWeight,
+                               @Value("${app.rag.rerank.lexical-weight:0.25}") double lexicalWeight,
+                               @Value("${app.rag.rerank.cross-encoder.enabled:false}") boolean crossEncoderEnabled) {
+        this(enabled, semanticWeight, lexicalWeight, crossEncoderEnabled, "weighted", 0);
+    }
+
+    public RerankPostProcessor(boolean enabled,
+                               double semanticWeight,
+                               double lexicalWeight,
+                               boolean crossEncoderEnabled,
+                               String fusionMode) {
+        this(enabled, semanticWeight, lexicalWeight, crossEncoderEnabled, fusionMode, 0);
     }
 
     @Autowired
     public RerankPostProcessor(@Value("${app.rag.rerank.enabled:true}") boolean enabled,
                                @Value("${app.rag.rerank.semantic-weight:0.75}") double semanticWeight,
                                @Value("${app.rag.rerank.lexical-weight:0.25}") double lexicalWeight,
-                               @Value("${app.rag.rerank.cross-encoder.enabled:false}") boolean crossEncoderEnabled) {
+                               @Value("${app.rag.rerank.cross-encoder.enabled:false}") boolean crossEncoderEnabled,
+                               @Value("${app.rag.rerank.fusion-mode:weighted}") String fusionMode,
+                               @Value("${app.rag.rerank.cross-encoder.cache-size:10000}") int cacheSize) {
         this.enabled = enabled;
         this.crossEncoderEnabled = crossEncoderEnabled;
+        this.fusionMode = parseFusionMode(fusionMode);
+        this.crossEncoderCacheSize = Math.max(0, cacheSize);
+        this.crossEncoderCache = java.util.Collections.synchronizedMap(
+                new LinkedHashMap<>(64, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, Double> eldest) {
+                        return size() > crossEncoderCacheSize;
+                    }
+                });
         double semantic = normalizeWeight(semanticWeight);
         double lexical = normalizeWeight(lexicalWeight);
-        // 三路权重之和必须为 1 且每路 >= 0：旧实现只各自 clamp [0,1]，
-        // semantic=0.9 + lexical=0.25 时 RRF 权重为 -0.15，共同命中反而被惩罚。
-        // 超出 1 时按比例归一，保持两路相对重要性不变。
+        // 加权模式的语义 + 词法必须和为 1：旧实现把不足 1 的差额塞给 RRF，
+        // 默认配置下那个差额为 0，才出现了「配置了但不起作用」的假象。
+        // 现在两路按比例归一到 1，行为与默认配置（0.75 + 0.25）完全一致。
         double sum = semantic + lexical;
-        if (sum > 1.0) {
+        if (sum <= 0) {
+            semantic = 0.75;
+            lexical = 0.25;
+        } else {
             semantic = semantic / sum;
             lexical = lexical / sum;
         }
         this.semanticWeight = semantic;
         this.lexicalWeight = lexical;
-        this.rrfWeight = 1.0 - semantic - lexical;
+    }
+
+    private FusionMode parseFusionMode(String value) {
+        if (value != null && "rrf".equalsIgnoreCase(value.trim())) {
+            return FusionMode.RRF;
+        }
+        return FusionMode.WEIGHTED;
     }
 
     /** 注入可选的 cross-encoder 客户端（ai.rerank.* 未配置时该 bean 为 unavailable 实现） */
@@ -124,6 +176,22 @@ public class RerankPostProcessor implements SearchPostProcessor {
         }
 
         List<SearchResult> inputsList = List.copyOf(inputs);
+
+        // RRF 模式：先算所有候选的跨通道 RRF 原始分，再按候选集最大值归一到 [0,1]。
+        // 归一化解决「1/61 ≈ 0.016 与 cosine/CE 的 [0,1] 不可比」的量纲问题；
+        // 归一后最佳候选恒为 1.0，阈值需按该量纲重新标定（配置注释已说明）。
+        Map<String, Map<Long, Integer>> channelRanks = fusionMode == FusionMode.RRF
+                ? buildChannelRanks(inputsList)
+                : Map.of();
+        double[] rawRrf = new double[inputsList.size()];
+        double maxRrf = 0.0;
+        if (fusionMode == FusionMode.RRF) {
+            for (int index = 0; index < inputsList.size(); index++) {
+                rawRrf[index] = computeRrfScore(inputsList.get(index), channelRanks);
+                maxRrf = Math.max(maxRrf, rawRrf[index]);
+            }
+        }
+
         for (int index = 0; index < inputsList.size(); index++) {
             SearchResult result = inputsList.get(index);
             DocumentChunk chunk = result.chunk();
@@ -132,11 +200,13 @@ public class RerankPostProcessor implements SearchPostProcessor {
                     : normalizedSemanticScore(result, semanticStats);
             // 词法分量归一路径：computeLexicalScore 是命中 token 占比，天然 ∈ [0,1]，无需再归一。
             double lexicalScore = computeLexicalScore(queryTokens, chunk);
-            double rrfScore = computeRrfScore(result, inputs);
-            // 三路权重均 >= 0 且和为 1（构造器已保证），RRF 只加不减，不再惩罚共同命中。
-            double rerankScore = semanticScore * semanticWeight
-                    + lexicalScore * lexicalWeight
-                    + rrfScore * rrfWeight;
+            double rerankScore;
+            if (fusionMode == FusionMode.RRF) {
+                rerankScore = maxRrf > 0 ? rawRrf[index] / maxRrf : 0.0;
+            } else {
+                // 加权模式：两路权重已归一到 1，不再有隐式 RRF 分量
+                rerankScore = semanticScore * semanticWeight + lexicalScore * lexicalWeight;
+            }
             chunk.setRerankScore(rerankScore);
             chunk.setHitReason(buildHitReason(chunk, context, lexicalScore, result, crossEncoderScores != null));
         }
@@ -160,6 +230,23 @@ public class RerankPostProcessor implements SearchPostProcessor {
         if (!crossEncoderEnabled || rerankClient == null || !rerankClient.isAvailable() || inputs.size() < 2) {
             return null;
         }
+        Map<Integer, Double> cachedScores = new HashMap<>();
+        if (crossEncoderCacheSize > 0) {
+            boolean allCached = true;
+            for (int index = 0; index < inputs.size(); index++) {
+                Double cached = crossEncoderCache.get(cacheKey(context.effectiveQuery(), inputs.get(index).chunkId()));
+                if (cached == null) {
+                    allCached = false;
+                    break;
+                }
+                cachedScores.put(index, cached);
+            }
+            if (allCached && cachedScores.size() == inputs.size()) {
+                log.info("cross-encoder cache hit: candidates={}, queryLength={}",
+                        inputs.size(), context.effectiveQuery().length());
+                return cachedScores;
+            }
+        }
         List<String> documents = inputs.stream()
                 .map(result -> {
                     DocumentChunk chunk = result.chunk();
@@ -174,6 +261,12 @@ public class RerankPostProcessor implements SearchPostProcessor {
             Map<Integer, Double> scores = new java.util.HashMap<>();
             for (RerankClient.RerankResult result : results) {
                 scores.put(result.index(), result.score());
+                if (crossEncoderCacheSize > 0 && result.index() >= 0 && result.index() < inputs.size()) {
+                    Long chunkId = inputs.get(result.index()).chunkId();
+                    if (chunkId != null) {
+                        crossEncoderCache.put(cacheKey(context.effectiveQuery(), chunkId), result.score());
+                    }
+                }
             }
             log.info("cross-encoder rerank applied: provider={}, candidates={}, took={}ms",
                     rerankClient.name(), inputs.size(), System.currentTimeMillis() - start);
@@ -203,23 +296,53 @@ public class RerankPostProcessor implements SearchPostProcessor {
     }
 
     /**
-     * 真 RRF：对切片的<strong>每个</strong>命中通道求 1/(k + 通道内排名) 再求和——
-     * 跨通道共同命中得到证据叠加（双通道 ≈ 2×单通道），这才符合 Reciprocal Rank Fusion
-     * 的定义。旧实现只在同通道内计排名（去重后同 chunkId 只剩一条，产出恒 ≤1/61），
-     * 是「假 RRF」；且逐目标重算三层嵌套为 O(n³)，这里预聚合为 O(n²)。
-     * 通道内排名与 DedupPostProcessor 同口径：严格大于者 +1（标准竞赛排名）。
+     * 预聚合每个通道内的排名：channel → (chunkId → rank)。
+     *
+     * <p>排名口径与 {@link DedupPostProcessor} 一致：严格大于者 +1（标准竞赛排名）。
+     * 旧实现为每个候选、每个通道各扫一遍全量候选，整体 O(n³)；预聚合后为 O(n²)，
+     * 且同一套排名同时供所有候选使用，避免浮点边界下互相矛盾。</p>
      */
-    private double computeRrfScore(SearchResult target, List<SearchResult> all) {
+    private Map<String, Map<Long, Integer>> buildChannelRanks(List<SearchResult> all) {
+        Map<String, List<Map.Entry<Long, Double>>> byChannel = new HashMap<>();
+        for (SearchResult result : all) {
+            for (Map.Entry<String, Double> hit : result.channelScores().entrySet()) {
+                byChannel.computeIfAbsent(hit.getKey(), key -> new ArrayList<>())
+                        .add(Map.entry(result.chunkId(), hit.getValue()));
+            }
+        }
+        Map<String, Map<Long, Integer>> ranks = new HashMap<>();
+        for (Map.Entry<String, List<Map.Entry<Long, Double>>> entry : byChannel.entrySet()) {
+            List<Map.Entry<Long, Double>> channelHits = entry.getValue();
+            Map<Long, Integer> rankMap = new HashMap<>();
+            for (Map.Entry<Long, Double> hit : channelHits) {
+                int rank = 1;
+                for (Map.Entry<Long, Double> other : channelHits) {
+                    if (other.getValue() > hit.getValue()) {
+                        rank++;
+                    }
+                }
+                rankMap.put(hit.getKey(), rank);
+            }
+            ranks.put(entry.getKey(), rankMap);
+        }
+        return ranks;
+    }
+
+    /**
+     * 真 RRF：对切片的<strong>每个</strong>命中通道求 1/(k + 通道内排名) 再求和——
+     * 跨通道共同命中得到证据叠加（双通道 ≈ 2×单通道），符合 Reciprocal Rank Fusion 的定义。
+     */
+    private String cacheKey(String query, Long chunkId) {
+        return (query == null ? "" : query) + "|" + chunkId;
+    }
+
+    private double computeRrfScore(SearchResult target, Map<String, Map<Long, Integer>> channelRanks) {
         double rrf = 0.0;
         for (Map.Entry<String, Double> hit : target.channelScores().entrySet()) {
-            int rank = 1;
-            for (SearchResult other : all) {
-                Double score = other.scoreFrom(hit.getKey());
-                if (score != null && score > hit.getValue()) {
-                    rank++;
-                }
+            Integer rank = channelRanks.getOrDefault(hit.getKey(), Map.of()).get(target.chunkId());
+            if (rank != null) {
+                rrf += 1.0 / (RRF_K + rank);
             }
-            rrf += 1.0 / (RRF_K + rank);
         }
         return rrf;
     }

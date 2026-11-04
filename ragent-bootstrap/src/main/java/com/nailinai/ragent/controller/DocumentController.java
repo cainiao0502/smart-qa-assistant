@@ -1,5 +1,7 @@
 package com.nailinai.ragent.controller;
 
+import com.nailinai.ragent.framework.common.BusinessException;
+import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.framework.common.Result;
 import com.nailinai.ragent.dto.response.DocumentDetailResponse;
 import com.nailinai.ragent.dto.response.DocumentResponse;
@@ -15,9 +17,19 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
+import org.springframework.http.ResponseEntity;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 
 /**
@@ -30,6 +42,9 @@ public class DocumentController {
 
     private final DocumentService documentService;
     private final DocumentTaskService documentTaskService;
+    /** worker 默认开启：Controller 只创建 PENDING 任务，由 outbox worker 领取；关闭时退回 @Async */
+    @Value("${app.document.worker.enabled:true}")
+    private boolean documentWorkerEnabled;
 
     public DocumentController(DocumentService documentService,
                               DocumentTaskService documentTaskService) {
@@ -67,12 +82,14 @@ public class DocumentController {
     @PostMapping("/documents/{docId}/index")
     public Result<TaskResponse> index(@PathVariable Long docId,
                                       @RequestParam(defaultValue = "false") boolean forceReindex) {
-        // 校验文档存在并获取 kbId
-        Document document = documentService.getById(docId);
+        // 校验文档存在 + 写权限（VIEWER 不能触发重建索引）并获取 kbId
+        Document document = documentService.getWritableById(docId);
         // 创建任务记录，拿到 taskId
         DocumentTask task = documentTaskService.createTask(docId, document.getKbId());
-        // 提交异步执行（不会阻塞当前线程）
-        documentTaskService.executeAsync(task.getId(), docId, forceReindex);
+        // worker 开启时只落 PENDING，由 outbox worker 异步领取；关闭时退回旧 @Async 路径
+        if (!documentWorkerEnabled) {
+            documentTaskService.executeAsync(task.getId(), docId, forceReindex);
+        }
         // 立即返回任务信息，前端据此轮询
         return Result.success(TaskResponse.builder()
                 .id(task.getId())
@@ -91,5 +108,29 @@ public class DocumentController {
     public Result<Void> delete(@PathVariable Long docId) {
         documentService.delete(docId);
         return Result.success();
+    }
+
+    /**
+     * 原文下载/预览：前端 PDF.js 通过带 Authorization 的请求读取，
+     * 归属校验复用 {@link DocumentService#getById(Long)}（越权返回 404）。
+     */
+    @GetMapping("/documents/{docId}/file")
+    public ResponseEntity<Resource> file(@PathVariable Long docId) {
+        Document document = documentService.getById(docId);
+        if (document == null || document.getStoragePath() == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "document file not found");
+        }
+        Path path = Paths.get(document.getStoragePath());
+        if (!Files.exists(path)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "document file not found");
+        }
+        Resource resource = new FileSystemResource(path);
+        MediaType mediaType = MediaTypeFactory.getMediaType(document.getName())
+                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        return ResponseEntity.ok()
+                .contentType(mediaType)
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "inline; filename=\"" + document.getName() + "\"")
+                .body(resource);
     }
 }

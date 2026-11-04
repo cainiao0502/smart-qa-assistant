@@ -12,7 +12,6 @@ import com.nailinai.ragent.enums.TaskStatus;
 import com.nailinai.ragent.mapper.DocumentChunkMapper;
 import com.nailinai.ragent.mapper.DocumentMapper;
 import com.nailinai.ragent.mapper.DocumentTaskMapper;
-import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.chat.service.DocumentService;
 import com.nailinai.ragent.chat.service.FileStorageService;
@@ -32,26 +31,25 @@ public class DocumentServiceImpl implements DocumentService {
     private final DocumentMapper documentMapper;
     private final DocumentChunkMapper documentChunkMapper;
     private final DocumentTaskMapper documentTaskMapper;
-    private final KnowledgeBaseMapper knowledgeBaseMapper;
+    private final com.nailinai.ragent.kb.KnowledgeBaseAccessService accessService;
 
     public DocumentServiceImpl(FileStorageService fileStorageService,
                                DocumentMapper documentMapper,
                                DocumentChunkMapper documentChunkMapper,
                                DocumentTaskMapper documentTaskMapper,
-                               KnowledgeBaseMapper knowledgeBaseMapper) {
+                               com.nailinai.ragent.kb.KnowledgeBaseAccessService accessService) {
         this.fileStorageService = fileStorageService;
         this.documentMapper = documentMapper;
         this.documentChunkMapper = documentChunkMapper;
         this.documentTaskMapper = documentTaskMapper;
-        this.knowledgeBaseMapper = knowledgeBaseMapper;
+        this.accessService = accessService;
     }
 
     @Override
     public DocumentResponse upload(Long kbId, MultipartFile file) {
         Long userId = com.nailinai.ragent.user.context.UserContext.currentUserId();
-        if (knowledgeBaseMapper.selectByIdAndOwner(kbId, userId) == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "knowledge base not found");
-        }
+        // 上传是写操作：owner / editor 可做，viewer 返回 403
+        accessService.requireWritable(kbId, userId);
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "file is required");
         }
@@ -99,6 +97,28 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     @Override
+    public Document getWritableById(Long docId) {
+        Document document = documentMapper.selectById(docId);
+        if (document == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "document not found");
+        }
+        Long userId = UserIdHolder.get();
+        if (userId == null) {
+            // 入库 worker / 知识库级联删除等内部路径
+            return document;
+        }
+        try {
+            accessService.requireWritable(document.getKbId(), userId);
+        } catch (BusinessException exception) {
+            if (exception.getErrorCode() == ErrorCode.FORBIDDEN) {
+                throw exception;
+            }
+            throw new BusinessException(ErrorCode.NOT_FOUND, "document not found");
+        }
+        return document;
+    }
+
+    @Override
     public DocumentDetailResponse getDetail(Long docId) {
         Document document = requireAccessibleDocument(docId);
         if (document == null) {
@@ -111,6 +131,9 @@ public class DocumentServiceImpl implements DocumentService {
                         .chunkText(c.getChunkText())
                         .tokenEstimate(c.getTokenEstimate())
                         .paragraphIndex(c.getParagraphIndex())
+                        .page(com.nailinai.ragent.util.ChunkMetadataUtils.page(c.getMetadataJson()))
+                        .section(com.nailinai.ragent.util.ChunkMetadataUtils.section(c.getMetadataJson()))
+                        .type(com.nailinai.ragent.util.ChunkMetadataUtils.type(c.getMetadataJson()))
                         .build())
                 .toList();
         return DocumentDetailResponse.builder()
@@ -129,7 +152,7 @@ public class DocumentServiceImpl implements DocumentService {
     @Override
     @Transactional
     public void delete(Long docId) {
-        Document document = requireAccessibleDocument(docId);
+        Document document = getWritableById(docId);
         if (document == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "document not found");
         }
@@ -187,7 +210,9 @@ public class DocumentServiceImpl implements DocumentService {
         if (userId == null) {
             return document;
         }
-        if (knowledgeBaseMapper.selectByIdAndOwner(document.getKbId(), userId) == null) {
+        try {
+            accessService.requireReadable(document.getKbId(), userId);
+        } catch (BusinessException exception) {
             // 对外一律返回「不存在」，不暴露「这个文档存在但不属于你」
             throw new BusinessException(ErrorCode.NOT_FOUND, "document not found");
         }
@@ -213,10 +238,8 @@ public class DocumentServiceImpl implements DocumentService {
         if (userId == null) {
             return;
         }
-        if (knowledgeBaseMapper.selectByIdAndOwner(kbId, userId) == null) {
-            // 与文档读接口保持同一口径：不暴露「这个知识库存在但不属于你」
-            throw new BusinessException(ErrorCode.NOT_FOUND, "knowledge base not found");
-        }
+        // 与文档读接口保持同一口径：不暴露「这个知识库存在但不属于你」
+        accessService.requireReadable(kbId, userId);
     }
 
     private String resolveFilename(String filename) {

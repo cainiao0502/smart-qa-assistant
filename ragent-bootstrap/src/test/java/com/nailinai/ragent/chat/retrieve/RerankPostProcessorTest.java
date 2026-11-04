@@ -14,6 +14,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -78,6 +80,26 @@ class RerankPostProcessorTest {
     }
 
     @Test
+    @DisplayName("cross-encoder 缓存：同一 query + chunkId 第二次不再调用重排模型")
+    void crossEncoderCache_shouldAvoidSecondRemoteCall() {
+        List<SearchResult> inputs = List.of(result(1L, 0.9), result(2L, 0.8));
+        RerankClient client = mock(RerankClient.class);
+        when(client.isAvailable()).thenReturn(true);
+        when(client.rerank(anyString(), anyList(), anyInt()))
+                .thenReturn(List.of(
+                        new RerankClient.RerankResult(0, 0.9),
+                        new RerankClient.RerankResult(1, 0.8)));
+
+        RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, true, "weighted", 10);
+        processor.setRerankClient(client);
+
+        processor.process(inputs, context);
+        processor.process(inputs, context);
+
+        verify(client, times(1)).rerank(anyString(), anyList(), anyInt());
+    }
+
+    @Test
     @DisplayName("cross-encoder 关闭：走启发式路径（旧行为保留）")
     void crossEncoderDisabled_shouldUseHeuristic() {
         List<SearchResult> inputs = List.of(result(1L, 0.9), result(2L, 0.8));
@@ -112,29 +134,58 @@ class RerankPostProcessorTest {
     }
 
     @Test
-    @DisplayName("真 RRF（rrfWeight>0）：跨通道共同命中的证据叠加高于单通道命中")
-    void rrf_shouldSumAcrossChannels() {
-        DocumentChunk doubleHitChunk = new DocumentChunk();
-        doubleHitChunk.setId(1L);
-        doubleHitChunk.setChunkText("alpha");
+    @DisplayName("weighted 模式：只算语义+词法加权，不再有隐式 RRF 分量")
+    void weightedMode_shouldNotAddRrf() {
+        SearchResult doubleHit = doubleHit();
+        SearchResult vectorOnly = vectorOnly();
+
+        RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, false);
+        List<SearchResult> output = processor.process(new java.util.ArrayList<>(List.of(doubleHit, vectorOnly)), context);
+
+        // 双通道语义归一 1.0、词法 0 → 0.75；单通道语义归一 0.0、词法 0 → 0.0
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.75, within(1e-9));
+        assertThat(output.get(1).chunk().getRerankScore()).isCloseTo(0.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("rrf 模式：跨通道共同命中高于单通道，且分数归一化到 [0,1]")
+    void rrfMode_shouldRankMultiChannelHigher() {
+        SearchResult doubleHit = doubleHit();
+        SearchResult vectorOnly = vectorOnly();
+
+        RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, false, "rrf");
+        List<SearchResult> output = processor.process(new java.util.ArrayList<>(List.of(doubleHit, vectorOnly)), context);
+
+        // 双通道 raw = 1/61 + 1/61；单通道 raw = 1/62 → 归一后 1.0 与 61/124
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(1.0, within(1e-9));
+        assertThat(output.get(1).chunk().getRerankScore()).isCloseTo(61.0 / 124.0, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("非法 fusion-mode：回落 weighted，不抛异常")
+    void invalidFusionMode_shouldFallbackToWeighted() {
+        RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, false, "not-a-mode");
+        List<SearchResult> output = processor.process(
+                new java.util.ArrayList<>(List.of(doubleHit(), vectorOnly())), context);
+
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.75, within(1e-9));
+    }
+
+    private SearchResult doubleHit() {
+        DocumentChunk chunk = new DocumentChunk();
+        chunk.setId(1L);
+        chunk.setChunkText("alpha");
         LinkedHashMap<String, Double> scores = new LinkedHashMap<>();
         scores.put("vector", 0.9);
         scores.put("keyword", 1.0);
-        SearchResult doubleHit = SearchResult.merged(doubleHitChunk, scores);
+        return SearchResult.merged(chunk, scores);
+    }
 
-        DocumentChunk vectorOnlyChunk = new DocumentChunk();
-        vectorOnlyChunk.setId(2L);
-        vectorOnlyChunk.setChunkText("beta");
-        SearchResult vectorOnly = SearchResult.of("vector", vectorOnlyChunk, 0.8);
-
-        // semantic 0.5 + lexical 0.25 → rrfWeight = 0.25；查询 token 不命中任何正文 → lexical 全 0
-        RerankPostProcessor processor = new RerankPostProcessor(true, 0.5, 0.25, false);
-        List<SearchResult> output = processor.process(new java.util.ArrayList<>(List.of(doubleHit, vectorOnly)), context);
-
-        SearchResult first = output.get(0);
-        // 双通道：语义 0.5×1.0 + RRF (1/61 + 1/61)×0.25 ≈ 0.5082；单通道：RRF (1/62)×0.25 ≈ 0.0040
-        assertThat(first.chunk().getRerankScore()).isCloseTo(0.5082, within(1e-3));
-        assertThat(output.get(1).chunk().getRerankScore()).isCloseTo(0.0040, within(1e-3));
+    private SearchResult vectorOnly() {
+        DocumentChunk chunk = new DocumentChunk();
+        chunk.setId(2L);
+        chunk.setChunkText("beta");
+        return SearchResult.of("vector", chunk, 0.8);
     }
 
     private SearchResult result(Long docId, double score) {

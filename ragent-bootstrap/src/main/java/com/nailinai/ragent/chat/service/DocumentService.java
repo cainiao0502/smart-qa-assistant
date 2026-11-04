@@ -28,6 +28,14 @@ public interface DocumentService {
      */
     Document getById(Long docId);
 
+    /**
+     * 按文档 ID 查询并校验写权限（owner / editor）。
+     *
+     * <p>触发重建索引、删除文档等写操作必须走这里：只读共享成员（VIEWER）能读文档，
+     * 但不能改变入库状态。无登录上下文的内部调用（入库 worker/级联删除）直接放行。</p>
+     */
+    Document getWritableById(Long docId);
+
     /** 查询文档详情，包含原文内容和切片列表 */
     DocumentDetailResponse getDetail(Long docId);
 

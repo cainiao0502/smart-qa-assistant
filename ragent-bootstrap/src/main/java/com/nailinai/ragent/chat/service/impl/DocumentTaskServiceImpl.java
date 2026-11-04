@@ -11,8 +11,11 @@ import com.nailinai.ragent.enums.TaskStatus;
 import com.nailinai.ragent.mapper.DocumentChunkMapper;
 import com.nailinai.ragent.mapper.DocumentMapper;
 import com.nailinai.ragent.mapper.DocumentTaskMapper;
+import com.nailinai.ragent.chat.service.ChunkMetadataMapper;
+import com.nailinai.ragent.chat.service.ContextualEnrichmentService;
 import com.nailinai.ragent.chat.service.DocumentParser;
 import com.nailinai.ragent.chat.service.DocumentTaskService;
+import com.nailinai.ragent.chat.service.ParsedDocument;
 import com.nailinai.ragent.chat.retrieve.KeywordTokenizer;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
 import com.nailinai.ragent.chat.service.TextChunker;
@@ -47,6 +50,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private final DocumentParser documentParser;
     private final TextChunker textChunker;
     private final EmbeddingClient embeddingClient;
+    private final ContextualEnrichmentService contextualEnrichmentService;
+    private final ChunkMetadataMapper chunkMetadataMapper;
     /** 编程式事务模板，用于在异步线程中手动控制事务边界 */
     private final TransactionTemplate transactionTemplate;
     /** 期望的向量维度，对应 document_chunk.embedding 的 VECTOR(维度) 定义 */
@@ -67,6 +72,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
                                    DocumentParser documentParser,
                                    TextChunker textChunker,
                                    EmbeddingClient embeddingClient,
+                                   ContextualEnrichmentService contextualEnrichmentService,
+                                   ChunkMetadataMapper chunkMetadataMapper,
                                    PlatformTransactionManager transactionManager,
                                    @Value("${app.rag.embedding-dim:1024}") int embeddingDim) {
         this.documentTaskMapper = documentTaskMapper;
@@ -75,6 +82,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         this.documentParser = documentParser;
         this.textChunker = textChunker;
         this.embeddingClient = embeddingClient;
+        this.contextualEnrichmentService = contextualEnrichmentService;
+        this.chunkMetadataMapper = chunkMetadataMapper;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.embeddingDim = Math.max(1, embeddingDim);
     }
@@ -119,6 +128,15 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Async("documentTaskExecutor")
     @Override
     public void executeAsync(Long taskId, Long docId, boolean forceReindex) {
+        executeTask(taskId, docId, forceReindex);
+    }
+
+    @Override
+    public void executeSync(Long taskId, Long docId, boolean forceReindex) {
+        executeTask(taskId, docId, forceReindex);
+    }
+
+    private void executeTask(Long taskId, Long docId, boolean forceReindex) {
         // 校验文档存在性
         Document document = documentMapper.selectById(docId);
         if (document == null) {
@@ -145,9 +163,10 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
 
         String content = null;
         try {
-            // 步骤1：用 Tika 解析文档提取纯文本
+            // 步骤1：结构化解析（PDF 按页保留页码；其余格式退化为单页全文）
             long parseStart = System.currentTimeMillis();
-            content = documentParser.parse(new File(document.getStoragePath()));
+            ParsedDocument parsedDocument = documentParser.parseStructured(new File(document.getStoragePath()));
+            content = parsedDocument.text();
             parseDurationMs = System.currentTimeMillis() - parseStart;
             log.info("Document {} parsed, content length: {}, took {}ms", docId, content != null ? content.length() : 0, parseDurationMs);
 
@@ -161,10 +180,27 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             }
             log.info("Document {} chunked into {} pieces, took {}ms", docId, chunks.size(), chunkDurationMs);
 
+            // 步骤2.5（可选）：Contextual Retrieval——为每个切片生成文档级上下文。
+            // 默认关闭；开启后 embedding 与关键词分词都使用「上下文 + 原文」，chunk_text 仍存原文。
+            updateTask(taskId, TaskStatus.RUNNING, TaskProgress.CONTEXTUALIZING, null,
+                    parseDurationMs, chunkDurationMs, null, null);
+            List<String> contextHeaders = new ArrayList<>(chunks.size());
+            List<String> embeddingInputs = new ArrayList<>(chunks.size());
+            long contextualStart = System.currentTimeMillis();
+            for (String chunk : chunks) {
+                String context = contextualEnrichmentService.buildContext(document.getName(), content, chunk);
+                String normalized = context == null ? "" : context.trim();
+                contextHeaders.add(normalized);
+                embeddingInputs.add(normalized.isEmpty() ? chunk : normalized + "\n" + chunk);
+            }
+            log.info("Document {} contextual enrichment finished in {}ms ({} chunks)",
+                    docId, System.currentTimeMillis() - contextualStart, chunks.size());
+            List<String> metadataJson = chunkMetadataMapper.map(parsedDocument, chunks);
+
             // 步骤3：调用 embedding 模型为每个 chunk 生成向量（最耗时步骤）
             updateTask(taskId, TaskStatus.RUNNING, TaskProgress.EMBEDDING, null, parseDurationMs, chunkDurationMs, null, null);
             long embedStart = System.currentTimeMillis();
-            List<List<Float>> embeddings = embeddingClient.embedBatch(chunks);
+            List<List<Float>> embeddings = embeddingClient.embedBatch(embeddingInputs);
             embedDurationMs = System.currentTimeMillis() - embedStart;
             if (embeddings.size() != chunks.size()) {
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "embedding size does not match chunk size");
@@ -187,7 +223,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             String finalContent = content;
             transactionTemplate.executeWithoutResult(status -> {
                 documentChunkMapper.deleteByDocId(docId);
-                documentChunkMapper.batchInsert(buildChunks(document, chunks, embeddings));
+                documentChunkMapper.batchInsert(buildChunks(document, chunks, embeddings, contextHeaders, metadataJson));
                 updateDocumentStatus(document, finalContent, DocumentStatus.INDEXED);
             });
             indexDurationMs = System.currentTimeMillis() - indexStart;
@@ -262,8 +298,10 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         documentMapper.update(document);
     }
 
-    /** 将切分结果和向量组装为 DocumentChunk 列表，用于批量插入 */
-    private List<DocumentChunk> buildChunks(Document document, List<String> chunks, List<List<Float>> embeddings) {
+    /** 将切分结果和向量组装为 DocumentChunk 列表，用于批量插入。包级可见便于单测契约。 */
+    List<DocumentChunk> buildChunks(Document document, List<String> chunks,
+                                            List<List<Float>> embeddings, List<String> contextHeaders,
+                                            List<String> metadataJson) {
         List<DocumentChunk> results = new ArrayList<>();
         int paragraphCounter = 0;
         for (int i = 0; i < chunks.size(); i++) {
@@ -272,8 +310,15 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             chunk.setDocId(document.getId());
             chunk.setChunkIndex(i);
             chunk.setChunkText(chunks.get(i));
-            // 分词契约：与查询侧共用 KeywordTokenizer，tsv 生成列据此建 GIN 索引
-            chunk.setChunkTokens(KeywordTokenizer.toTokenString(chunks.get(i)));
+            String context = contextHeaders != null && i < contextHeaders.size()
+                    ? contextHeaders.get(i) : null;
+            chunk.setContextHeader(context);
+            chunk.setMetadataJson(metadataJson != null && i < metadataJson.size()
+                    ? metadataJson.get(i) : "{\"type\":\"text\"}");
+            // 分词契约：关键词索引使用「上下文 + 原文」；展示仍用 chunk_text 原文
+            String keywordInput = context == null || context.isBlank()
+                    ? chunks.get(i) : context + " " + chunks.get(i);
+            chunk.setChunkTokens(KeywordTokenizer.toTokenString(keywordInput));
             chunk.setTokenEstimate(TokenEstimateUtils.estimate(chunks.get(i)));
             chunk.setParagraphIndex(paragraphCounter);
             chunk.setEmbeddingLiteral(toVectorLiteral(embeddings.get(i)));

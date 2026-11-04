@@ -195,6 +195,13 @@
             <span class="detail-meta-item">{{ (detailData.fileType || 'unknown').toUpperCase() }}</span>
             <span class="detail-meta-item">{{ detailData.chunkCount || 0 }} 个切片</span>
             <span class="detail-meta-item">{{ formatDate(detailData.createdAt) }}</span>
+            <el-button
+              v-if="String(detailData.fileType || '').toLowerCase() === 'pdf'"
+              size="small"
+              @click="openPreview"
+            >
+              预览原文
+            </el-button>
           </div>
 
           <el-tabs v-model="detailActiveTab" class="detail-tabs">
@@ -216,6 +223,8 @@
                 >
                   <div class="detail-chunk-header">
                     <span class="chunk-index">#{{ chunk.chunkIndex }}</span>
+                    <span v-if="chunk.page" class="chunk-para">第 {{ chunk.page }} 页</span>
+                    <span v-if="chunk.section" class="chunk-para" :title="chunk.section">{{ chunk.section }}</span>
                     <span v-if="chunk.paragraphIndex" class="chunk-para">段落 {{ chunk.paragraphIndex }}</span>
                     <span class="chunk-tokens">~{{ chunk.tokenEstimate }} tokens</span>
                   </div>
@@ -230,14 +239,42 @@
         </template>
       </div>
     </el-dialog>
+
+    <el-dialog
+      v-model="previewVisible"
+      title="原文预览"
+      width="80%"
+      top="4vh"
+      destroy-on-close
+      @closed="closePreview"
+    >
+      <div v-loading="previewLoading" class="pdf-preview">
+        <div class="pdf-toolbar">
+          <el-button size="small" :disabled="previewPage <= 1" @click="changePreviewPage(-1)">上一页</el-button>
+          <span class="pdf-page-indicator">{{ previewPage }} / {{ previewTotal || '?' }}</span>
+          <el-button
+            size="small"
+            :disabled="!previewTotal || previewPage >= previewTotal"
+            @click="changePreviewPage(1)"
+          >
+            下一页
+          </el-button>
+        </div>
+        <p v-if="previewError" class="pdf-error">{{ previewError }}</p>
+        <canvas ref="previewCanvas" class="pdf-canvas"></canvas>
+      </div>
+    </el-dialog>
   </section>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { docApi, kbApi, taskApi } from '@/api'
+import { tokenStore } from '@/utils/auth'
+import * as pdfjsLib from 'pdfjs-dist'
+import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import {
   ArrowLeft,
   Delete,
@@ -267,6 +304,16 @@ const showDetailDialog = ref(false)
 const detailLoading = ref(false)
 const detailData = ref(null)
 const detailActiveTab = ref('content')
+
+// PDF.js 原文预览：按页渲染到 canvas，支持上一页/下一页
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker
+const previewVisible = ref(false)
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewPage = ref(1)
+const previewTotal = ref(0)
+const previewCanvas = ref(null)
+let previewDocument = null
 
 const filteredDocuments = computed(() => {
   const keyword = searchQuery.value.trim().toLowerCase()
@@ -354,6 +401,62 @@ async function handleView(docId) {
   } finally {
     detailLoading.value = false
   }
+}
+
+async function openPreview() {
+  if (!detailData.value || String(detailData.value.fileType || '').toLowerCase() !== 'pdf') {
+    ElMessage.info('仅 PDF 文档支持原文预览')
+    return
+  }
+  previewVisible.value = true
+  previewLoading.value = true
+  previewError.value = ''
+  previewPage.value = 1
+  previewTotal.value = 0
+  try {
+    const token = tokenStore.getToken()
+    previewDocument = await pdfjsLib.getDocument({
+      url: `/api/documents/${detailData.value.id}/file`,
+      httpHeaders: token ? { Authorization: `Bearer ${token}` } : {}
+    }).promise
+    previewTotal.value = previewDocument.numPages
+    await nextTick()
+    await renderPreviewPage(1)
+  } catch (error) {
+    previewError.value = error.message || 'PDF 加载失败'
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function renderPreviewPage(pageNumber) {
+  if (!previewDocument) return
+  const page = await previewDocument.getPage(pageNumber)
+  const viewport = page.getViewport({ scale: 1.3 })
+  const canvas = previewCanvas.value
+  if (!canvas) return
+  canvas.width = viewport.width
+  canvas.height = viewport.height
+  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
+  previewPage.value = pageNumber
+}
+
+async function changePreviewPage(delta) {
+  const next = previewPage.value + delta
+  if (next < 1 || next > previewTotal.value) return
+  previewLoading.value = true
+  try {
+    await renderPreviewPage(next)
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+function closePreview() {
+  previewDocument?.destroy()
+  previewDocument = null
+  previewVisible.value = false
+  previewError.value = ''
 }
 
 function handleUpload() {
@@ -991,5 +1094,45 @@ onMounted(async () => {
   .search-input {
     width: 100%;
   }
+}
+
+.pdf-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-height: 75vh;
+  overflow: auto;
+}
+
+.pdf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  background: var(--bg-surface, #fff);
+  padding: 4px 0;
+  z-index: 1;
+}
+
+.pdf-page-indicator {
+  font-size: 13px;
+  color: var(--text-secondary);
+  min-width: 64px;
+  text-align: center;
+}
+
+.pdf-canvas {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid color-mix(in srgb, var(--accent-color, #a63d2a) 18%, transparent);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.pdf-error {
+  color: var(--danger-color, #b42318);
+  font-size: 13px;
 }
 </style>

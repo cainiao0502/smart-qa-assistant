@@ -28,5 +28,11 @@ public class DocumentDetailResponse {
         private String chunkText;
         private Integer tokenEstimate;
         private Integer paragraphIndex;
+        /** 页码（PDF 等分页格式）；非分页格式为 1 / null */
+        private Integer page;
+        /** 章节标题（Markdown/中文章节启发式） */
+        private String section;
+        /** text / table */
+        private String type;
     }
 }

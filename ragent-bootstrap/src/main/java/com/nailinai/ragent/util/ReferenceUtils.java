@@ -23,6 +23,8 @@ public final class ReferenceUtils {
                     .fileType(chunk.getFileType())
                     .chunkIndex(chunk.getChunkIndex())
                     .paragraphIndex(chunk.getParagraphIndex())
+                    .page(ChunkMetadataUtils.page(chunk.getMetadataJson()))
+                    .section(ChunkMetadataUtils.section(chunk.getMetadataJson()))
                     .chunkText(chunk.getChunkText())
                     .score(chunk.getScore())
                     .distance(chunk.getDistance())

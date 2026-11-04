@@ -47,6 +47,11 @@ public interface DocumentTaskService {
     void executeAsync(Long taskId, Long docId, boolean forceReindex);
 
     /**
+     * 同步执行（outbox worker 调用）：不经过 @Async 代理，worker 自己负责线程与租约。
+     */
+    void executeSync(Long taskId, Long docId, boolean forceReindex);
+
+    /**
      * 扫描并重试失败或卡住的任务。
      * 由定时任务调用，每分钟执行一次：
      * 1. FAILED 且 retry_count < MAX_RETRY 的任务自动重试

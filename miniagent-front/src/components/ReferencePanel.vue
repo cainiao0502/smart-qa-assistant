@@ -28,6 +28,10 @@
             </span>
             <span class="item-badges">
               <span v-if="reference.fileType" class="item-badge type">{{ reference.fileType.toUpperCase() }}</span>
+              <span v-if="reference.page" class="item-badge page">P{{ reference.page }}</span>
+              <span v-if="reference.section" class="item-badge section" :title="reference.section">
+                {{ reference.section }}
+              </span>
               <span v-if="reference.score !== undefined && reference.score !== null" class="item-badge score">
                 Score {{ formatScore(reference.score) }}
               </span>

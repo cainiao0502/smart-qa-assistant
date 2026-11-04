@@ -102,6 +102,29 @@ class RetrievalContractPostgresTest {
     }
 
     @Test
+    @DisplayName("RBAC（SQL 层）：kb_member 成员可检索共享库，非成员仍不可见")
+    void retrieval_shouldAllowSharedMembersOnly() {
+        Long kbId = insertKbWithOneChunk("it-shared-kb", 1L, longChunkWithTailTerm());
+        jdbc.update("INSERT INTO kb_member (kb_id, user_id, role) VALUES (?, 3, 'VIEWER')", kbId);
+
+        // 共享成员（VIEWER）两个通道都能检索到
+        assertThat(chunkMapper.selectTopKByKeyword(kbId, KeywordTokenizer.toTsQueryOr("量子退火"),
+                null, null, null, 5, 3L)).hasSize(1);
+        assertThat(chunkMapper.selectTopKByKbId(kbId, embeddingLiteral(),
+                null, null, null, 5, 3L)).hasSize(1);
+
+        // 非成员仍然被 fail-closed 挡住
+        assertThat(chunkMapper.selectTopKByKeyword(kbId, KeywordTokenizer.toTsQueryOr("量子退火"),
+                null, null, null, 5, 4L)).isEmpty();
+        assertThat(chunkMapper.selectTopKByKbId(kbId, embeddingLiteral(),
+                null, null, null, 5, 4L)).isEmpty();
+
+        // owner 不受影响
+        assertThat(chunkMapper.selectTopKByKbId(kbId, embeddingLiteral(),
+                null, null, null, 5, 1L)).hasSize(1);
+    }
+
+    @Test
     @DisplayName("S0-① 查询侧：超长查询先去重再截断，tsquery 合法可执行")
     void querySide_shouldCapTokensAndStillExecute() {
         Long kbId = insertKbWithOneChunk("it-cap-kb", 1L, longChunkWithTailTerm());
