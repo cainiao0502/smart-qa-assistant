@@ -102,6 +102,9 @@ public class ChatServiceImpl implements ChatService {
     /** 知识库读权限校验（owner / editor / viewer）；单测直接 new 时为 null，跳过预校验 */
     private com.nailinai.ragent.kb.KnowledgeBaseAccessService kbAccessService;
 
+    /** SSE 指标；单测直接 new 时为 null，不记录指标 */
+    private com.nailinai.ragent.observability.SseMetrics sseMetrics;
+
     @Autowired(required = false)
     public void setApprovalRegistry(ApprovalRegistry approvalRegistry) {
         this.approvalRegistry = approvalRegistry;
@@ -120,6 +123,11 @@ public class ChatServiceImpl implements ChatService {
     @Autowired(required = false)
     public void setKbAccessService(com.nailinai.ragent.kb.KnowledgeBaseAccessService kbAccessService) {
         this.kbAccessService = kbAccessService;
+    }
+
+    @Autowired(required = false)
+    public void setSseMetrics(com.nailinai.ragent.observability.SseMetrics sseMetrics) {
+        this.sseMetrics = sseMetrics;
     }
 
     @Value("${app.agent.tool-approval.approval-timeout-ms:120000}")
@@ -279,7 +287,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public void streamChat(ChatRequest request, SseEmitter emitter) {
-        streamChat(request, new SseChatStreamSink(emitter));
+        streamChat(request, new SseChatStreamSink(emitter, sseMetrics));
     }
 
     @Override

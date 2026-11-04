@@ -1,5 +1,6 @@
 package com.nailinai.ragent.config;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -37,6 +38,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     /** memory（默认）/ redis：redis 模式下跨实例共享计数 */
     private String backend = "memory";
     private StringRedisTemplate redisTemplate;
+    private MeterRegistry meterRegistry;
 
     public RateLimitInterceptor(
             @Value("${app.ratelimit.chat.max:10}") int maxRequests,
@@ -62,6 +64,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     @Autowired(required = false)
     public void setStringRedisTemplate(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
+    }
+
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
     }
 
     @Value("${app.ratelimit.backend:memory}")
@@ -90,6 +97,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 return true;
             } catch (RuntimeException ex) {
                 // Redis 故障不阻断业务：回退本地计数，跨实例限流在故障窗口内退化为单实例
+                if (meterRegistry != null) {
+                    meterRegistry.counter("ragent.ratelimit.redis_fallback").increment();
+                }
                 log.warn("Redis rate limit failed, falling back to memory: {}", ex.getMessage());
             }
         }
@@ -127,6 +137,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     }
 
     private void reject(HttpServletResponse response, String bucket, String key, long count, int max) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("ragent.ratelimit.rejected", "bucket", bucket).increment();
+        }
         response.setStatus(429);
         response.setContentType("application/json;charset=UTF-8");
         try {

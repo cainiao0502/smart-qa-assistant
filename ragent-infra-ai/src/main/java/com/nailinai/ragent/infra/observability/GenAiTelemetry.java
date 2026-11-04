@@ -162,6 +162,16 @@ public class GenAiTelemetry {
         return span == null ? null : span.context().spanId();
     }
 
+    /** 供应商失败后切换到下一候选；provider 是被跳过的故障方。 */
+    public void recordModelFailover(String provider) {
+        meterRegistry.counter("ragent.model.failover.total", "provider", safe(provider)).increment();
+    }
+
+    /** 因熔断打开而跳过候选（未发起调用）。 */
+    public void recordCircuitSkip(String provider) {
+        meterRegistry.counter("ragent.model.circuit.skip.total", "provider", safe(provider)).increment();
+    }
+
     // ------------------------------------------------------------------
     // 内部实现
     // ------------------------------------------------------------------

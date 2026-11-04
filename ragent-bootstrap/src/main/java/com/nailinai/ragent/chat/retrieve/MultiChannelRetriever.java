@@ -1,7 +1,10 @@
 package com.nailinai.ragent.chat.retrieve;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -9,6 +12,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 @Component
@@ -27,6 +31,13 @@ public class MultiChannelRetriever {
     private final List<SearchPostProcessor> postProcessors;
     /** 跨请求累计的各通道连续失败次数：成功一次即清零 */
     private final ConcurrentMap<String, Integer> consecutiveFailures = new ConcurrentHashMap<>();
+    /** 指标为可选依赖：单测/离线评估不装配 Micrometer 时直通 */
+    private MeterRegistry meterRegistry;
+
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
+    }
 
     public MultiChannelRetriever(List<SearchChannel> channels,
                                  List<SearchPostProcessor> postProcessors) {
@@ -54,6 +65,7 @@ public class MultiChannelRetriever {
         List<SearchResult> aggregated = new ArrayList<>();
         for (SearchChannel channel : channels) {
             String channelName = channel.name();
+            long channelStart = System.nanoTime();
             try {
                 List<SearchResult> results = channel.search(request);
                 if (results != null && !results.isEmpty()) {
@@ -63,7 +75,9 @@ public class MultiChannelRetriever {
                 }
                 consecutiveFailures.remove(channelName);
                 reportStatus(statusSink, ChannelStatus.ok(channelName));
+                recordChannel(channelName, "ok", channelStart);
             } catch (RuntimeException ex) {
+                recordChannel(channelName, "degraded", channelStart);
                 int failures = consecutiveFailures.merge(channelName, 1, Integer::sum);
                 if (failures >= ERROR_ESCALATION_THRESHOLD) {
                     log.error("channel {} failed {} consecutive times for kbId={} — "
@@ -79,12 +93,40 @@ public class MultiChannelRetriever {
 
         List<SearchResult> processed = aggregated;
         for (SearchPostProcessor processor : postProcessors) {
+            long processorStart = System.nanoTime();
             processed = processor.process(processed, context);
+            recordProcessor(processor.getClass().getSimpleName(), processorStart);
             if (processed == null || processed.isEmpty()) {
                 return List.of();
             }
         }
         return processed;
+    }
+
+    private void recordChannel(String channel, String status, long startNanos) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Timer.builder("ragent.retrieval.channel.duration")
+                .tag("channel", channel)
+                .tag("status", status)
+                .publishPercentileHistogram()
+                .register(meterRegistry)
+                .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
+        if ("degraded".equals(status)) {
+            meterRegistry.counter("ragent.retrieval.channel.degraded", "channel", channel).increment();
+        }
+    }
+
+    private void recordProcessor(String processor, long startNanos) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Timer.builder("ragent.retrieval.postprocessor.duration")
+                .tag("processor", processor)
+                .publishPercentileHistogram()
+                .register(meterRegistry)
+                .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
     }
 
     private void reportStatus(List<ChannelStatus> statusSink, ChannelStatus status) {

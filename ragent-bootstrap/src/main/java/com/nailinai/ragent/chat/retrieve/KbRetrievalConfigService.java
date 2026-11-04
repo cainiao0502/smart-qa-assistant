@@ -7,6 +7,7 @@ import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.mapper.KbRetrievalConfigMapper;
 import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,12 @@ public class KbRetrievalConfigService {
     private final long degradedTtlMillis;
     private final Clock clock;
     private final Map<Long, CachedConfig> cache = new ConcurrentHashMap<>();
+    private MeterRegistry meterRegistry;
+
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
+    }
 
     @Autowired
     public KbRetrievalConfigService(KbRetrievalConfigMapper mapper,
@@ -139,17 +146,26 @@ public class KbRetrievalConfigService {
         long now = clock.millis();
         CachedConfig cached = cache.get(kbId);
         if (cached != null && cached.expiresAtMillis() > now) {
+            countCache("hit");
             return cached.config();
         }
         try {
             KbRetrievalConfig config = mapper.selectByKbId(kbId);
+            countCache(config == null ? "default" : "db");
             cache.put(kbId, new CachedConfig(config, now + cacheTtlMillis));
             return config;
         } catch (RuntimeException ex) {
             log.warn("Failed to load retrieval config for kbId={}, using cached/global: {}", kbId, ex.getMessage());
+            countCache("degraded");
             KbRetrievalConfig last = cached == null ? null : cached.config();
             cache.put(kbId, new CachedConfig(last, now + degradedTtlMillis));
             return last;
+        }
+    }
+
+    private void countCache(String result) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("ragent.config.retrieval.cache", "result", result).increment();
         }
     }
 

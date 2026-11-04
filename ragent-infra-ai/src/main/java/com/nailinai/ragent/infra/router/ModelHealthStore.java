@@ -88,6 +88,26 @@ public class ModelHealthStore {
         }
     }
 
+    /** 当前 OPEN 的 provider 数量（低基数，供 Prometheus gauge 使用）。 */
+    public int openCount() {
+        return countState(CircuitState.OPEN);
+    }
+
+    /** 当前 HALF_OPEN 的 provider 数量。 */
+    public int halfOpenCount() {
+        return countState(CircuitState.HALF_OPEN);
+    }
+
+    private int countState(CircuitState target) {
+        int count = 0;
+        for (HealthState state : states.values()) {
+            if (state.state == target) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     public enum CircuitState {
         CLOSED,
         OPEN,

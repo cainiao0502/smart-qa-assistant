@@ -143,6 +143,18 @@ public interface DocumentTaskMapper {
                       @org.apache.ibatis.annotations.Param("staleThreshold") java.time.LocalDateTime staleThreshold,
                       @org.apache.ibatis.annotations.Param("maxRetry") int maxRetry);
 
+    /** 当前可领取的 outbox 任务数（与 claimNext 的 WHERE 条件保持一致）。 */
+    @Select("""
+            SELECT count(*)
+            FROM document_task
+            WHERE (status IN ('PENDING', 'FAILED')
+                   OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until < CURRENT_TIMESTAMP))
+              AND (next_attempt_at IS NULL OR next_attempt_at <= CURRENT_TIMESTAMP)
+              AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP)
+              AND COALESCE(attempts, 0) < #{maxAttempts}
+            """)
+    int countClaimable(@Param("maxAttempts") int maxAttempts);
+
     /**
      * outbox 领取：SKIP LOCKED 保证多实例下同一任务只被一个 worker 拿到。
      * 可领取状态：PENDING / FAILED（到期重试）/ RUNNING 且租约过期（宕机恢复）。

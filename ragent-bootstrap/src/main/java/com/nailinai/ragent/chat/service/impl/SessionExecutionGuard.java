@@ -1,5 +1,6 @@
 package com.nailinai.ragent.chat.service.impl;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,6 +58,7 @@ public class SessionExecutionGuard {
     private final Map<String, String> heldTokens = new ConcurrentHashMap<>();
 
     private StringRedisTemplate redisTemplate;
+    private MeterRegistry meterRegistry;
     private String mode = "local";
     private long leaseSeconds = 900;
     private String instanceId = "local";
@@ -64,6 +66,11 @@ public class SessionExecutionGuard {
     @Autowired(required = false)
     public void setStringRedisTemplate(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
+    }
+
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
     }
 
     @Value("${app.lock.mode:local}")
@@ -96,9 +103,11 @@ public class SessionExecutionGuard {
                     heldTokens.put(sessionId, token);
                     return true;
                 }
+                countContention();
                 return false;
             } catch (RuntimeException ex) {
                 // Redis 故障回退本地：串行化在故障窗口内退化为单实例保证，不阻断聊天
+                countRedisFallback();
                 log.warn("Redis session lock failed, falling back to local lock: {}", ex.getMessage());
             }
         }
@@ -106,7 +115,11 @@ public class SessionExecutionGuard {
         synchronized (lockGate) {
             lock = locks.computeIfAbsent(sessionId, key -> new ReentrantLock());
         }
-        return lock.tryLock();
+        boolean acquired = lock.tryLock();
+        if (!acquired) {
+            countContention();
+        }
+        return acquired;
     }
 
     /**
@@ -120,6 +133,9 @@ public class SessionExecutionGuard {
                     redisTemplate.execute(RELEASE_SCRIPT, List.of(KEY_PREFIX + sessionId), token);
                     return;
                 } catch (RuntimeException ex) {
+                    if (meterRegistry != null) {
+                        meterRegistry.counter("ragent.lock.redis_unlock_failure").increment();
+                    }
                     log.warn("Redis session unlock failed: {}", ex.getMessage());
                 }
             }
@@ -135,5 +151,17 @@ public class SessionExecutionGuard {
 
     private boolean useRedis() {
         return "redis".equals(mode) && redisTemplate != null;
+    }
+
+    private void countContention() {
+        if (meterRegistry != null) {
+            meterRegistry.counter("ragent.lock.contention").increment();
+        }
+    }
+
+    private void countRedisFallback() {
+        if (meterRegistry != null) {
+            meterRegistry.counter("ragent.lock.redis_fallback").increment();
+        }
     }
 }

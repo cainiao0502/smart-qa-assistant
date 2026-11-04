@@ -53,6 +53,134 @@
           "legendFormat": "{{gen_ai_request_model}}"
         }
       ]
+    },
+    {
+      "title": "SSE active streams",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 16},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "ragent_sse_active",
+          "legendFormat": "active"
+        }
+      ]
+    },
+    {
+      "title": "SSE stream results",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 16},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (result) (rate(ragent_sse_streams_total[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "title": "SSE TTFB p95",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 16},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(ragent_sse_ttfb_seconds_bucket[5m])) by (le))",
+          "legendFormat": "p95"
+        }
+      ]
+    },
+    {
+      "title": "Retrieval channel p95",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(ragent_retrieval_channel_duration_seconds_bucket[5m])) by (le, channel))",
+          "legendFormat": "{{channel}}"
+        }
+      ]
+    },
+    {
+      "title": "Retrieval degraded channels",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (channel) (rate(ragent_retrieval_channel_degraded_total[5m]))",
+          "legendFormat": "{{channel}}"
+        }
+      ]
+    },
+    {
+      "title": "Model failover / circuit",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (provider) (rate(ragent_model_failover_total[5m]))",
+          "legendFormat": "failover {{provider}}"
+        },
+        {
+          "expr": "ragent_model_circuit_open",
+          "legendFormat": "open circuits"
+        },
+        {
+          "expr": "ragent_model_circuit_half_open",
+          "legendFormat": "half-open circuits"
+        }
+      ]
+    },
+    {
+      "title": "Document queue depth",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 32},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "ragent_document_queue_depth",
+          "legendFormat": "claimable tasks"
+        }
+      ]
+    },
+    {
+      "title": "Rate limit / lock fallback",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 40},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum by (bucket) (rate(ragent_ratelimit_rejected_total[5m]))",
+          "legendFormat": "rejected {{bucket}}"
+        },
+        {
+          "expr": "rate(ragent_lock_contention_total[5m])",
+          "legendFormat": "lock contention"
+        },
+        {
+          "expr": "rate(ragent_lock_redis_fallback_total[5m])",
+          "legendFormat": "lock redis fallback"
+        }
+      ]
+    },
+    {
+      "title": "Config cache hit ratio",
+      "type": "timeseries",
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 40},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "expr": "sum(rate(ragent_config_prompt_cache_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(ragent_config_prompt_cache_total[5m])), 0.001)",
+          "legendFormat": "prompt hit ratio"
+        },
+        {
+          "expr": "sum(rate(ragent_config_retrieval_cache_total{result=\"hit\"}[5m])) / clamp_min(sum(rate(ragent_config_retrieval_cache_total[5m])), 0.001)",
+          "legendFormat": "retrieval hit ratio"
+        }
+      ]
     }
   ],
   "schemaVersion": 39,

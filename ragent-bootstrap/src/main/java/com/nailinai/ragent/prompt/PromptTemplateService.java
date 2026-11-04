@@ -5,6 +5,7 @@ import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.mapper.PromptTemplateMapper;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,6 +52,12 @@ public class PromptTemplateService {
     private final long degradedTtlMillis;
     private final Clock clock;
     private final Map<String, CachedTemplate> cache = new ConcurrentHashMap<>();
+    private MeterRegistry meterRegistry;
+
+    @Autowired(required = false)
+    public void setMeterRegistry(MeterRegistry meterRegistry) {
+        this.meterRegistry = meterRegistry;
+    }
 
     @Autowired
     public PromptTemplateService(PromptTemplateMapper mapper,
@@ -78,22 +85,27 @@ public class PromptTemplateService {
         long now = clock.millis();
         CachedTemplate cached = cache.get(key);
         if (cached != null && cached.expiresAtMillis() > now) {
+            countCache("hit");
             return cached.content();
         }
         try {
             PromptTemplate active = mapper.selectActiveByKey(key);
             if (active == null) {
+                countCache("default");
                 return cache(key, PromptDefaults.get(key), 0, "default", now + cacheTtlMillis);
             }
             String invalidReason = validateContent(spec, active.getContent());
             if (invalidReason != null) {
                 log.error("Invalid prompt template in DB: key={}, version={}, reason={}; falling back",
                         key, active.getVersion(), invalidReason);
+                countCache("degraded");
                 return degraded(key, now);
             }
+            countCache("db");
             return cache(key, active.getContent(), active.getVersion(), "db", now + cacheTtlMillis);
         } catch (RuntimeException ex) {
             log.warn("Failed to load prompt template {} from DB, using cached/default: {}", key, ex.getMessage());
+            countCache("degraded");
             return degraded(key, now);
         }
     }
@@ -216,6 +228,12 @@ public class PromptTemplateService {
     }
 
     public record PreviewResult(String rendered, Set<String> missingVariables) {
+    }
+
+    private void countCache(String result) {
+        if (meterRegistry != null) {
+            meterRegistry.counter("ragent.config.prompt.cache", "result", result).increment();
+        }
     }
 
     private String cache(String key, String content, int version, String source, long expiresAtMillis) {
