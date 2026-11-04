@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Added（2026-11 OpenAI 兼容与 OpenAPI）
+
+- **OpenAPI/Swagger**：springdoc 3.2（Boot 4 兼容），`public-v1` 与 `internal-api` 两组，
+  声明 sa-token bearer 与 API Key 两种安全方案；`/swagger-ui.html` 可交互调试。
+- **API Key**：`api_key` 表（V3）+ `/api/api-keys` 自助创建/列表/撤销；只存 SHA-256，
+  原始 `sk-rag-*` 仅创建时返回一次；支持过期时间、scope、`last_used_at` 节流与审计。
+- **OpenAI 兼容**：`GET /v1/models`（`ragent` / `kb:<id>`）、`POST /v1/chat/completions`
+  流式与非流式；`thinking`→`reasoning_content`，`done`→finish+usage+`x_ragent`，
+  最终 `[DONE]`；`/v1` 错误统一 OpenAI envelope，限流独立 `openai` 桶。
+- **流式解耦**：新增 `ChatStreamSink` 抽象，前端 SSE 与 OpenAI chunk 共用事件产生逻辑，
+  现有 SSE 协议保持不变。
+- **安全修复**：会话归属校验改用 `UserIdHolder`，并在写消息前强制校验，
+  修复知道 `sessionId` 即可读写他人会话的隐患。
+
 ### Added（2026-11 Flyway 数据库迁移）
 
 - **版本化 schema**：引入 `flyway-core` + `flyway-database-postgresql`，

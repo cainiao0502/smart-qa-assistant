@@ -753,3 +753,137 @@ GET /api/me/usage?from=...&to=...
 ```
 
 **响应 `data`：** 当前用户的运行次数、token、成本、平均与 P95 耗时（只统计本人发起的 Agent 运行）。
+
+---
+
+## 11. API Key `/api/api-keys`
+
+> 需 sa-token 登录（`Authorization: Bearer <token>`）。原始 key **只在创建响应返回一次**，
+> 服务端只保存 SHA-256；后续列表只返回 `keyPrefix`。
+
+### 11.1 创建
+
+```
+POST /api/api-keys
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "name": "my-script", "expiresAt": "2027-01-01T00:00:00" }
+```
+
+**响应 `data`：**
+
+```json
+{
+  "id": 1,
+  "name": "my-script",
+  "keyPrefix": "sk-rag-abcd1234",
+  "scopes": "chat:write",
+  "apiKey": "sk-rag-...",
+  "expiresAt": "2027-01-01T00:00:00",
+  "createdAt": "2026-11-04T12:00:00"
+}
+```
+
+`expiresAt` 可省略（永不过期）；过去的 `expiresAt` 返回 `BAD_REQUEST`。
+
+### 11.2 列表 / 撤销
+
+```
+GET    /api/api-keys
+DELETE /api/api-keys/{id}
+```
+
+列表不返回原始 key；撤销只能操作本人的 key，重复撤销返回 404。
+
+---
+
+## 12. OpenAI 兼容接口 `/v1`
+
+> 认证：`Authorization: Bearer sk-rag-...`。该路径不经过 sa-token，只认 API Key。
+> 接口文档：`/swagger-ui.html`（`public-v1` 分组）。
+
+### 12.1 模型列表
+
+```
+GET /v1/models
+Authorization: Bearer sk-rag-...
+```
+
+返回：
+
+```json
+{
+  "object": "list",
+  "data": [
+    { "id": "ragent", "object": "model", "owned_by": "ragent" },
+    { "id": "kb:12", "object": "model", "owned_by": "demo-kb" }
+  ]
+}
+```
+
+`kb:<id>` 是当前 key 所属用户可读的知识库别名；`ragent` 使用默认/第一个可读知识库。
+
+### 12.2 Chat Completions
+
+```
+POST /v1/chat/completions
+Authorization: Bearer sk-rag-...
+Content-Type: application/json
+
+{
+  "model": "kb:12",
+  "messages": [{ "role": "user", "content": "项目支持哪些文档格式？" }],
+  "stream": false,
+  "ragent": {
+    "session_id": "openai-7-existing",
+    "top_k": 6,
+    "score_threshold": 0.4,
+    "agent_enabled": true
+  }
+}
+```
+
+**非流式响应：** 标准 `chat.completion`，额外字段：
+
+- `usage`：`prompt_tokens / completion_tokens / total_tokens`；
+- `x_ragent`：`session_id / resolved_model / run_id / trace_id / references`；
+- 响应头 `X-Ragent-Session-Id`。
+
+**流式响应（`stream: true`）：** 标准 `chat.completion.chunk`，最后 `data: [DONE]`。
+`thinking` 事件映射为 `delta.reasoning_content`；`agent_step/tool_result/ping` 等内部事件不输出。
+`stream_options.include_usage=true` 时在最终 chunk 前追加 usage chunk。
+
+```text
+data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"支持 "},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-...","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"x_ragent":{...}}
+
+data: [DONE]
+```
+
+**会话语义：** 只取 `messages` 中最后一条 `user` 消息作为本轮问题；多轮上下文通过
+`ragent.session_id` 复用服务端历史。未传时生成 `openai-<userId>-<uuid>` 并回传；
+传入他人 session ID 返回 404。
+
+**模型解析：** `ragent.kb_id` > `model: kb:<id>` > `APP_OPENAI_DEFAULT_KB_ID` >
+第一个可读知识库；未知 model 别名（如 `gpt-4o-mini`）回落默认 KB，实际值见
+`x_ragent.resolved_model`。
+
+**暂不支持：** `temperature` / `top_p` / `max_tokens` / `tools` 等采样与工具参数会被忽略；
+`messages` 中的图片 part 也会忽略。错误统一为：
+
+```json
+{ "error": { "message": "...", "type": "invalid_request_error", "param": null, "code": "invalid_api_key" } }
+```
+
+| HTTP | 场景 |
+|---|---|
+| 401 | key 缺失/无效/过期/撤销 |
+| 403 | key 缺少 `chat:write` scope |
+| 400 | 请求无效、无可用知识库、上下文超长 |
+| 404 | session 不属于当前用户 / 知识库不可读 |
+| 429 | 超过 `app.ratelimit.openai.*` 限流 |
+| 500 | 服务端/模型异常 |

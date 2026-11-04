@@ -11,10 +11,12 @@ import com.nailinai.ragent.openai.dto.OpenAiChatRequest;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -48,6 +50,10 @@ public class OpenAiChatController {
     private final OpenAiRequestMapper requestMapper;
     private final ExecutorService streamExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
+    /** 可观测性门面（单测直接 new 时为 null） */
+    @Autowired(required = false)
+    private MeterRegistry meterRegistry;
+
     public OpenAiChatController(ChatService chatService, OpenAiRequestMapper requestMapper) {
         this.chatService = chatService;
         this.requestMapper = requestMapper;
@@ -68,6 +74,11 @@ public class OpenAiChatController {
         }
         OpenAiRequestMapper.MappedRequest mapped = requestMapper.map(request, userId);
         String completionId = OpenAiResponseMapper.newCompletionId();
+        if (meterRegistry != null) {
+            meterRegistry.counter("openai.requests.total",
+                    "model", mapped.resolvedModel(),
+                    "stream", String.valueOf(Boolean.TRUE.equals(request.getStream()))).increment();
+        }
 
         if (Boolean.TRUE.equals(request.getStream())) {
             SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);

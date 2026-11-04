@@ -65,6 +65,8 @@
 
 - 🔑 sa-token + BCrypt 注册/登录/登出，Bearer Token，30 天会话
 - 🌐 多模型路由：OpenAI 兼容候选可自行追加，带健康检查、熔断与 3 次重试
+- 🔌 **OpenAI 兼容 API**：`/v1/models` + `/v1/chat/completions`（流式/非流式），
+  任意 OpenAI SDK 改 `base_url` 即可接入；API Key 自助创建/撤销，`/swagger-ui.html` 可交互调试
 
 ### 🧭 6. 生产化能力（2026-11）
 
@@ -158,9 +160,34 @@ docker compose up -d --build
 启动后：
 - 🖥️ 前端：`http://localhost:8081`
 - 🔧 后端 API：`http://localhost:8080`
+- 📘 Swagger UI：`http://localhost:8080/swagger-ui.html`（`APP_OPENAPI_ENABLED=false` 可关闭）
 - 📦 数据持久化在 named volume（pgdata / redisdata / uploads / appdata），`docker compose down` 不丢数据；要彻底重置加 `-v`
 
 > 注意：`.env` 是 compose 的必需文件（含 API key），缺失时 `docker compose up` 会直接报错。
+
+#### 🔌 OpenAI SDK 接入（可选）
+
+1. 登录后创建 API Key（原始 key 只返回一次）：
+
+```bash
+TOKEN=$(curl -s localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"username":"demo","password":"demo12345"}' | python -c 'import sys,json;print(json.load(sys.stdin)["data"]["token"])')
+curl -s localhost:8080/api/api-keys -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name":"sdk-demo"}'
+```
+
+2. 任意 OpenAI SDK 指向 `/v1`：
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://localhost:8080/v1", api_key="sk-rag-...")
+for chunk in client.chat.completions.create(
+        model="kb:1", stream=True,
+        messages=[{"role": "user", "content": "项目支持哪些文档格式？"}]):
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+`model` 可用 `ragent` 或 `kb:<id>`；`ragent.session_id` 可复用服务端多轮历史。完整契约见 `API.md` 第 12 节。
 
 ### 🔧 方式二：本地手工启动
 
