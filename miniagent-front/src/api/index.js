@@ -169,6 +169,15 @@ export const metricsApi = {
   myUsage: (params) => api.get('/me/usage', { params }),
 }
 
+export const modelAdminApi = {
+  list: () => api.get('/admin/models/candidates'),
+  create: (data) => api.post('/admin/models/candidates', data),
+  update: (id, data) => api.put(`/admin/models/candidates/${id}`, data),
+  delete: (id) => api.delete(`/admin/models/candidates/${id}`),
+  reload: () => api.post('/admin/models/reload'),
+  health: () => api.get('/admin/models/health'),
+}
+
 export const kbRetrievalApi = {
   get: (kbId) => api.get(`/admin/kb/${kbId}/retrieval-config`),
   update: (kbId, data) => api.put(`/admin/kb/${kbId}/retrieval-config`, data),
