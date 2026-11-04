@@ -6,11 +6,14 @@ import org.slf4j.Logger;
 import com.nailinai.ragent.user.context.UserIdHolder;
 
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -29,6 +32,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     /** 所有桶里最大的窗口，用于过期清理的保守 cutoff。 */
     private final long maxWindowMs;
     private final Map<String, WindowCounter> counters = new ConcurrentHashMap<>();
+    /** memory（默认）/ redis：redis 模式下跨实例共享计数 */
+    private String backend = "memory";
+    private StringRedisTemplate redisTemplate;
 
     public RateLimitInterceptor(
             @Value("${app.ratelimit.chat.max:10}") int maxRequests,
@@ -46,6 +52,16 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         this.maxWindowMs = Math.max(windowMs, Math.max(authWindowMs, uploadWindowMs));
     }
 
+    @Autowired(required = false)
+    public void setStringRedisTemplate(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
+
+    @Value("${app.ratelimit.backend:memory}")
+    public void setBackend(String backend) {
+        this.backend = backend == null ? "memory" : backend.trim().toLowerCase();
+    }
+
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
@@ -55,6 +71,22 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         String bucket = bucketOf(request.getRequestURI());
         String key = bucket + ":" + resolveKey(request);
         long windowMs = windowFor(bucket);
+        int max = maxFor(bucket);
+
+        if (useRedis()) {
+            try {
+                long count = checkRedis(key, max, windowMs);
+                if (count > max) {
+                    reject(response, bucket, key, count, max);
+                    return false;
+                }
+                return true;
+            } catch (RuntimeException ex) {
+                // Redis 故障不阻断业务：回退本地计数，跨实例限流在故障窗口内退化为单实例
+                log.warn("Redis rate limit failed, falling back to memory: {}", ex.getMessage());
+            }
+        }
+
         long now = System.currentTimeMillis();
         WindowCounter counter = counters.compute(key, (k, existing) -> {
             if (existing == null || now - existing.windowStart > windowMs) {
@@ -64,21 +96,38 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         });
 
         int count = counter.count.incrementAndGet();
-        int max = maxFor(bucket);
         if (count > max) {
-            response.setStatus(429);
-            response.setContentType("application/json;charset=UTF-8");
-            try {
-                response.getWriter().write("{\"code\":429,\"message\":\"请求过于频繁，请稍后再试\"}");
-                response.getWriter().flush();
-            } catch (Exception ignored) {
-            }
-            log.warn("Rate limit exceeded for bucket={}, key={}, count={}/{}", bucket, key, count, max);
+            reject(response, bucket, key, count, max);
             return false;
         }
-
-
         return true;
+    }
+
+    private boolean useRedis() {
+        return "redis".equals(backend) && redisTemplate != null;
+    }
+
+    /** Redis 固定窗口：INCR + 首次 EXPIRE；窗口按 epoch 秒切分，跨实例共享 */
+    private long checkRedis(String key, int max, long windowMs) {
+        long windowSeconds = Math.max(1, windowMs / 1000);
+        long windowIndex = System.currentTimeMillis() / 1000 / windowSeconds;
+        String redisKey = "ragent:ratelimit:" + key + ":" + windowIndex;
+        Long count = redisTemplate.opsForValue().increment(redisKey);
+        if (count != null && count == 1) {
+            redisTemplate.expire(redisKey, Duration.ofSeconds(windowSeconds * 2));
+        }
+        return count == null ? max + 1 : count;
+    }
+
+    private void reject(HttpServletResponse response, String bucket, String key, long count, int max) {
+        response.setStatus(429);
+        response.setContentType("application/json;charset=UTF-8");
+        try {
+            response.getWriter().write("{\"code\":429,\"message\":\"请求过于频繁，请稍后再试\"}");
+            response.getWriter().flush();
+        } catch (Exception ignored) {
+        }
+        log.warn("Rate limit exceeded for bucket={}, key={}, count={}/{}", bucket, key, count, max);
     }
 
     /**
