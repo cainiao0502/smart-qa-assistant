@@ -68,7 +68,7 @@ jobs:
           fi
 
   frontend:
-    name: Frontend build (Node 20)
+    name: Frontend build + unit tests (Node 20)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -85,6 +85,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Unit tests
+        run: npm run test:unit
 
       - name: Build
         run: npm run build
