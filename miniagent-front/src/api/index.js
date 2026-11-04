@@ -169,6 +169,16 @@ export const metricsApi = {
   myUsage: (params) => api.get('/me/usage', { params }),
 }
 
+export const promptAdminApi = {
+  list: () => api.get('/admin/prompts'),
+  get: (key) => api.get(`/admin/prompts/${encodeURIComponent(key)}`),
+  publish: (key, data) => api.post(`/admin/prompts/${encodeURIComponent(key)}/versions`, data),
+  activate: (key, version) =>
+    api.post(`/admin/prompts/${encodeURIComponent(key)}/versions/${version}/activate`),
+  reset: (key) => api.post(`/admin/prompts/${encodeURIComponent(key)}/reset`),
+  preview: (key, data) => api.post(`/admin/prompts/${encodeURIComponent(key)}/preview`, data),
+}
+
 export const mcpApi = {
   overview: () => api.get('/mcp/servers'),
   create: (data) => api.post('/mcp/servers', data),
