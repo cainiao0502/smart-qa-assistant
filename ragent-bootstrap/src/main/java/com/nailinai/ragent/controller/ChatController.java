@@ -17,6 +17,9 @@ import com.nailinai.ragent.chat.service.ChatService;
 import com.nailinai.ragent.chat.service.FeedbackService;
 import com.nailinai.ragent.audit.AuditService;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -39,6 +42,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import jakarta.annotation.PreDestroy;
 
+@Tag(name = "聊天", description = "SSE 流式聊天、会话管理、运行恢复/插话与工具审批")
+@SecurityRequirement(name = "bearerAuth")
 @RestController
 @RequestMapping("/api/chat")
 public class ChatController {
@@ -80,6 +85,8 @@ public class ChatController {
         streamExecutor.shutdownNow();
     }
 
+    @Operation(summary = "SSE 流式聊天",
+            description = "事件协议：thinking/message/agent_step/tool_result/references/done/ping/error 等，详见 API.md")
     @PostMapping(path = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> streamChat(@Valid @RequestBody ChatRequest request) {
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);

@@ -10,6 +10,8 @@ import com.nailinai.ragent.entity.Document;
 import com.nailinai.ragent.entity.DocumentTask;
 import com.nailinai.ragent.chat.service.DocumentService;
 import com.nailinai.ragent.chat.service.DocumentTaskService;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -36,6 +38,8 @@ import java.util.List;
  * 文档管理接口。
  * 提供文档上传、列表查询、异步入库触发和删除功能。
  */
+@Tag(name = "文档", description = "文档上传、列表、异步索引、原文件预览与删除")
+@SecurityRequirement(name = "bearerAuth")
 @RestController
 @RequestMapping("/api")
 public class DocumentController {

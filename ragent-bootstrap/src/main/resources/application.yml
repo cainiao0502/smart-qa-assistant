@@ -24,6 +24,13 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
     validate-on-migrate: true
+  springdoc:
+    api-docs:
+      enabled: ${APP_OPENAPI_ENABLED:true}
+    swagger-ui:
+      enabled: ${APP_OPENAPI_ENABLED:true}
+      path: /swagger-ui.html
+    show-actuator: false
   data:
     redis:
       host: ${SPRING_REDIS_HOST:127.0.0.1}

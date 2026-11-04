@@ -6,6 +6,8 @@ import com.nailinai.ragent.dto.request.ShareKnowledgeBaseRequest;
 import com.nailinai.ragent.dto.response.KbMemberResponse;
 import com.nailinai.ragent.dto.response.KnowledgeBaseResponse;
 import com.nailinai.ragent.chat.service.KnowledgeBaseService;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
+@Tag(name = "知识库", description = "知识库 CRUD 与成员共享（OWNER/EDITOR/VIEWER）")
+@SecurityRequirement(name = "bearerAuth")
 @RestController
 @RequestMapping("/api/kb")
 public class KnowledgeBaseController {
