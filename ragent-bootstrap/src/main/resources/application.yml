@@ -14,6 +14,9 @@ spring:
       connection-timeout: 10000
       idle-timeout: 300000
       max-lifetime: 1200000
+      # 连接建立时设置 pgvector 查询参数；ef_search 越大召回越高、延迟越大。
+      # 生产值应按评估集/压测标定（当前默认 40 是 pgvector 默认）。
+      connection-init-sql: SET hnsw.ef_search = ${APP_RAG_HNSW_EF_SEARCH:40}
   data:
     redis:
       host: ${SPRING_REDIS_HOST:127.0.0.1}
@@ -29,9 +32,45 @@ spring:
     multipart:
       max-file-size: 20MB
       max-request-size: 20MB
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
 server:
   port: 8080
+  shutdown: graceful
+
+# 日志关联：traceId/spanId 由 Micrometer Tracing 写入 MDC，runId/sessionId 由
+# AgentRuntimeService 在运行期间写入；任何一行日志都能回连到一次具体运行。
+logging:
+  pattern:
+    correlation: "[ragent,%X{traceId:-},%X{spanId:-},%X{runId:-},%X{sessionId:-}] "
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ragent
+  tracing:
+    enabled: ${APP_TRACING_ENABLED:true}
+    sampling:
+      probability: ${APP_TRACING_SAMPLING:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+      export:
+        enabled: ${APP_OTLP_TRACING_ENABLED:false}
+    metrics:
+      export:
+        enabled: ${APP_OTLP_METRICS_ENABLED:false}
+        uri: ${OTEL_EXPORTER_OTLP_METRICS_ENDPOINT:http://localhost:4318/v1/metrics}
 
 sa-token:
   token-name: Authorization
@@ -48,36 +87,35 @@ sa-token:
 ai:
   chat:
     candidates:
+      # 默认只有一个候选；需要多候选择优/容灾时，按同样的结构自行追加
+      # （provider 仅作为日志与健康熔断的标识，base-url 必须是 OpenAI 兼容接口）
       - provider: ${APP_LLM_PROVIDER:minimax}
         base-url: ${APP_LLM_BASE_URL:https://api.minimaxi.com/v1}
         api-key: ${APP_LLM_API_KEY:}
         model: ${APP_LLM_CHAT_MODEL:MiniMax-M2.7}
-      - provider: siliconflow
-        base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
-        api-key: ${SILICONFLOW_API_KEY:}
-        # Qwen/Qwen2.5-72B 已于 2026-09 从 SiliconFlow 下架，默认换为在售模型，可用 env 覆盖
-        model: ${SILICONFLOW_CHAT_MODEL:deepseek-ai/DeepSeek-V4-Flash}
   embedding:
+    # 单次 HTTP 请求的最大文本数：大文档按批切分，单批失败只降级该批，
+    # 不再一次 POST 全部切片后整体退化为 N 次串行单条调用
+    batch-size: ${APP_EMBEDDING_BATCH_SIZE:64}
+    max-attempts: ${APP_EMBEDDING_MAX_ATTEMPTS:3}
+    backoff-ms: ${APP_EMBEDDING_BACKOFF_MS:800}
     candidates:
       # 首选：独立 embedding 供应商（Qwen3-Embedding-0.6B，1024 维）
       - provider: elysiver
         base-url: ${EMBEDDING_BASE_URL:https://elysiver.h-e.top/v1}
         api-key: ${EMBEDDING_API_KEY:}
         model: ${EMBEDDING_MODEL:qwen3-embedding-0.6b}
-      - provider: siliconflow
-        base-url: ${SILICONFLOW_BASE_URL:https://api.siliconflow.cn/v1}
-        api-key: ${SILICONFLOW_API_KEY:}
-        model: ${SILICONFLOW_EMBEDDING_MODEL:Qwen/Qwen3-Embedding-0.6B}
       - provider: minimax
         base-url: ${APP_LLM_BASE_URL:https://api.minimaxi.com/v1}
         api-key: ${APP_LLM_API_KEY:}
         model: ${APP_LLM_EMBEDDING_MODEL:embo-01}
   rerank:
     # 重排序模型（可选）：cross-encoder 对「query+候选」成对打分，精排质量显著高于启发式。
-    # 开启需配置 API key（如 SiliconFlow 的 BAAI/bge-reranker-v2-m3）；未配置时自动降级为启发式重排。
+    # 不绑定任何默认供应商：开启时必须显式配置 AI_RERANK_BASE_URL / AI_RERANK_API_KEY / AI_RERANK_MODEL
+    # （任何兼容 POST /rerank 协议的服务均可）；未配置时保持未重排顺序，不退回负收益的启发式。
     enabled: ${AI_RERANK_ENABLED:false}
-    provider: ${AI_RERANK_PROVIDER:siliconflow}
-    base-url: ${AI_RERANK_BASE_URL:https://api.siliconflow.cn/v1}
+    provider: ${AI_RERANK_PROVIDER:}
+    base-url: ${AI_RERANK_BASE_URL:}
     api-key: ${AI_RERANK_API_KEY:}
     model: ${AI_RERANK_MODEL:BAAI/bge-reranker-v2-m3}
     timeout-ms: ${AI_RERANK_TIMEOUT_MS:10000}
@@ -85,15 +123,39 @@ ai:
     # 图片理解（可选）：开启后，图片型文档会先由视觉模型转成文本描述再入库，
     # 从而能被检索到；未开启时图片文档会解析为空文本（启动与上传时均有日志提示）。
     enabled: ${AI_VISION_ENABLED:false}
-    provider: ${AI_VISION_PROVIDER:siliconflow}
-    base-url: ${AI_VISION_BASE_URL:https://api.siliconflow.cn/v1}
+    # 同 rerank：不绑定默认供应商，开启时必须显式配置 base-url / api-key / model
+    provider: ${AI_VISION_PROVIDER:}
+    base-url: ${AI_VISION_BASE_URL:}
     api-key: ${AI_VISION_API_KEY:}
     model: ${AI_VISION_MODEL:Qwen/Qwen2.5-VL-72B-Instruct}
   retry:
     max-attempts: 3
     backoff-ms: 800
+  # 成本估算（每百万 token 单价；默认 0 = 未配置，成本记 0）。
+  # 部署时按供应商最新价格填写，避免代码里写死过时价格。
+  pricing:
+    currency: ${AI_PRICING_CURRENCY:USD}
+    default-input-per-1m: ${AI_PRICING_INPUT_PER_1M:0.0}
+    default-output-per-1m: ${AI_PRICING_OUTPUT_PER_1M:0.0}
+    default-cache-read-per-1m: ${AI_PRICING_CACHE_READ_PER_1M:0.0}
 
 app:
+  instance:
+    # 多实例部署时每个实例配唯一值；Redis 锁的持有者 token 会带上它
+    id: ${APP_INSTANCE_ID:local}
+  lock:
+    # local（默认，单机 JVM 锁）/ redis（多实例；Redis 故障回退本地）
+    mode: ${APP_LOCK_MODE:local}
+    lease-seconds: ${APP_LOCK_LEASE_SECONDS:900}
+  ratelimit:
+    # memory（默认）/ redis：跨实例共享限流计数
+    backend: ${APP_RATELIMIT_BACKEND:memory}
+  memory:
+    # 注入 Planner 为 true；抽取默认关闭（开启后每轮多一次 utility LLM 调用）
+    prompt-enabled: ${APP_MEMORY_PROMPT_ENABLED:true}
+    extraction-enabled: ${APP_MEMORY_EXTRACTION_ENABLED:false}
+    max-prompt-chars: ${APP_MEMORY_MAX_PROMPT_CHARS:1200}
+    max-memories: ${APP_MEMORY_MAX_MEMORIES:10}
   cors:
     # 前端来源白名单（逗号分隔，支持 * 通配）。本地开发端口会漂移
     # （5173 被占用时 vite 自动改用 5174 等），故用通配避免浏览器被判 403。
@@ -131,6 +193,28 @@ app:
     max-guard-blocks: 2
     # 授权兜底：模型反复索要同一权限时收尾，避免把用户拖进反复确认
     max-approval-blocks: 2
+    # checkpoint/resume：每步结束把运行快照写入 agent_run.state_json 并刷新心跳。
+    # 进程被 kill -9 后，重启时由 AgentRunRecoveryRunner 把遗留 RUNNING 标记为 INTERRUPTED，
+    # 用户可通过 POST /api/chat/runs/{runId}/resume 从断点继续（不重放已完成的工具）。
+    checkpoint:
+      enabled: ${APP_AGENT_CHECKPOINT_ENABLED:true}
+      # 多实例模式下的心跳超时阈值（单实例模式不使用）
+      stale-minutes: ${APP_AGENT_CHECKPOINT_STALE_MINUTES:5}
+      # true = 单实例部署（默认）：启动时把所有 RUNNING 标记为 INTERRUPTED，
+      # 保证「重启后立即可恢复」。多实例部署必须设为 false，否则会误伤其他实例在跑的 run。
+      single-instance: ${APP_AGENT_CHECKPOINT_SINGLE_INSTANCE:true}
+    # 运行中插话：用户可在长流程中途补充约束（如「只查 2026 年」），
+    # 消息在下一轮 Planner 决策前作为 steering 步骤进入轨迹。
+    # 单次运行最多排队条数（防止连发淹没模型上下文）。
+    steering:
+      max-messages: ${APP_AGENT_STEERING_MAX_MESSAGES:5}
+    # 子代理（spawn_subagent）：默认关闭——它会增加模型可见的工具与额外成本，
+    # 需要按场景评估后再启用。开启后子 run 以 parent_run_id 关联父运行，
+    # 独立上下文/步数预算，只把结论回灌父 Agent。
+    subagent:
+      enabled: ${APP_AGENT_SUBAGENT_ENABLED:false}
+      max-depth: ${APP_AGENT_SUBAGENT_MAX_DEPTH:2}
+      max-steps: ${APP_AGENT_SUBAGENT_MAX_STEPS:3}
     # 工具审批（ToolApprovalGate）：对 MCP 工具中「有副作用或会外联」的调用要求人工确认。
     # 判定依据是 MCP 协议自带的 annotations（readOnlyHint / destructiveHint / openWorldHint），
     # 未声明时按最保守档位处理——服务端不表态不等于安全。内置工具（自研、只读）不在管辖范围。
@@ -160,15 +244,32 @@ app:
   document:
     # 单份文档解析后的文本上限（字符）。超出部分不入库索引，避免超大文档撑爆内存与切片量。
     max-parse-chars: ${APP_DOCUMENT_MAX_PARSE_CHARS:200000}
+    # 入库 outbox worker：数据库租约领取（SKIP LOCKED）+ 指数重试。
+    # 关闭后退回旧 @Async + DocumentTaskScheduler 路径。
+    worker:
+      enabled: ${APP_DOCUMENT_WORKER_ENABLED:true}
+      concurrency: ${APP_DOCUMENT_WORKER_CONCURRENCY:2}
+      lease-seconds: ${APP_DOCUMENT_WORKER_LEASE_SECONDS:600}
+      max-attempts: ${APP_DOCUMENT_WORKER_MAX_ATTEMPTS:3}
+      backoff-base-seconds: ${APP_DOCUMENT_WORKER_BACKOFF_BASE_SECONDS:30}
+      poll-interval-ms: ${APP_DOCUMENT_WORKER_POLL_INTERVAL_MS:2000}
+      initial-delay-ms: ${APP_DOCUMENT_WORKER_INITIAL_DELAY_MS:3000}
   storage:
     upload-dir: uploads
   rag:
     top-k: 4
-    # 距离阈值（换算为融合分下限 1-x=0.6），作用于有向量证据的命中。注意量纲：
-    # cross-encoder 开启时融合分是 CE 量纲，需按 rerank 供应商的分数分布重标定
-    # （2026-09-27 线上消融显示 Jina 量纲下 0.6 会把 recall 从 1.000 压到 0.906、
-    # precision 升至 1.000）——用 app.rag.rerank.cross-encoder.min-fused-score 单独覆盖
-    reference-distance-threshold: 0.4
+    # 距离阈值（换算为融合分下限 1-x=0.4），作用于有向量证据的命中。
+    #
+    # 2026-11-04 v2 评估集（12 文档 / 37 切片 / 79 查询，双通道+加权融合、无 CE）消融：
+    #   fused=0.6 (distance 0.4)：recall 0.844 / precision 0.315
+    #   fused=0.4 (distance 0.6)：recall 0.956 / precision 0.386  ← 默认
+    #   fused=0.2 (distance 0.8)：recall 0.978 / precision 0.413
+    # 旧默认 fused=0.6 在新语料上同时损失召回与精度（相关切片和噪声一起被扔掉），
+    # 故默认放宽到 distance=0.6。更高召回诉求可设 0.8；更严的精度诉求需按业务语料重标定。
+    #
+    # 注意量纲：cross-encoder 开启时融合分是 CE 量纲，需按 rerank 供应商的分数分布
+    # 单独标定 app.rag.rerank.cross-encoder.min-fused-score（不要直接套用本值）。
+    reference-distance-threshold: ${APP_RAG_REFERENCE_DISTANCE_THRESHOLD:0.6}
     history-limit: 6
     history-token-budget: 6000
     chunk-size: 500
@@ -178,6 +279,14 @@ app:
     context-expansion:
       enabled: true
       window: 1
+    # Contextual Retrieval（Anthropic 方案，默认关闭）：
+    # 入库时为每个切片生成 50-100 token 的文档级上下文，前置到 embedding 与关键词索引，
+    # 缓解「切片脱离原文后指代不清」。失败自动降级为原文，不阻断入库。
+    contextual:
+      enabled: ${APP_RAG_CONTEXTUAL_ENABLED:false}
+      max-doc-chars: ${APP_RAG_CONTEXTUAL_MAX_DOC_CHARS:100000}
+      max-context-chars: ${APP_RAG_CONTEXTUAL_MAX_CONTEXT_CHARS:600}
+      cache-size: ${APP_RAG_CONTEXTUAL_CACHE_SIZE:5000}
     # chunk_tokens 重建：tsv 是 chunk_tokens 的生成列，本 runner 启动时把 NULL 行与
     # 旧格式行（历史版本错误复用查询侧 24-token 上限，长切片只有头部 ~25 字进 tsv 索引）
     # 重分词为全量结果；重分词与现值相同的行幂等跳过。关闭后旧格式切片在关键词通道
@@ -194,6 +303,9 @@ app:
     channel:
       keyword:
         enabled: true   # 关置 false 即纯向量检索（消融实验用）
+        # 是否按候选集最大值归一：false = ts_rank_cd 绝对分（推荐，阈值可按量纲标定）；
+        # true = 旧口径，归一后「本批最好」恒为 1.0、阈值语义随候选集漂移
+        normalize-by-max: ${APP_RAG_KEYWORD_NORMALIZE_BY_MAX:false}
         # 关键词独有命中的门槛（归一 ts_rank 量纲，与 cosine/CE 量纲不可比）。
         # 0 = 通道 SQL 的真实 tsquery 命中即通过，体量交给排序与 top-k 竞争；
         # 旧实现误用 cosine 量纲的 0.6 一刀切，把关键词通道整体绞杀在阈值处（S0-②）。
@@ -207,20 +319,35 @@ app:
       max-per-doc: ${APP_RAG_DIVERSITY_MAX_PER_DOC:0}
     rerank:
       enabled: true
-      candidate-multiplier: 3   # 各检索通道按 topK×N 召回候选，再进 RRF 融合与加权打分；配 <1 时按 topK 处理
+      candidate-multiplier: 3   # 各检索通道按 topK×N 召回候选，再去重后融合打分；配 <1 时按 topK 处理
+      # 融合模式：
+      #   weighted（默认）——语义 + 词法加权，有 2026-09-27 消融证据；
+      #   rrf——按通道内排名的 Reciprocal Rank Fusion，分数归一化到 [0,1]，
+      #         语义/词法权重不参与。属实验模式，启用前必须重新标定阈值。
+      # 旧实现把 RRF 权重隐式定义为 1-semantic-lexical，默认恒为 0（安慰剂），已移除。
+      fusion-mode: ${APP_RAG_FUSION_MODE:weighted}
       semantic-weight: 0.75
       lexical-weight: 0.25
       # cross-encoder 精排：2026-09-27 线上消融（32 条，kbId=2）：recall 1.000 / precision 0.816，
       # 完胜无重排（0.969/0.721）与启发式重排（0.906/0.707，负收益三度实锤）——
       # 对启发式 +9.4pp，但其中混着「关键词通道 0.25 语义天花板被拆除」的修复效应，
       # 不宜表述为 cross-encoder 提升 3.1%（0.969 是无重排，不是启发式——旧注释配对错误）。
-      # 生产强烈建议开启（需配置 ai.rerank.*，Jina/SiliconFlow 等 /rerank 协议兼容；
+      # 生产强烈建议开启（需显式配置 ai.rerank.*，任何兼容 /rerank 协议的服务均可；
       # cross-encoder 调用失败时自动保持未重排顺序）
       cross-encoder:
-        enabled: ${APP_RAG_CROSS_ENCODER_ENABLED:false}
-        # CE 分数量纲下的融合分阈值（cosine 量纲的 0.6 不可移植，见上）。<=0 = 沿用
-        # reference-distance-threshold 换算的通用阈值；换 rerank 供应商后按消融重标定
-        min-fused-score: ${APP_RAG_CROSS_ENCODER_MIN_FUSED_SCORE:0.0}
+        # 2026-09-27 消融：cross-encoder recall 1.000 / precision 0.816，优于无重排与启发式。
+        # 未配置 rerank key 时自动保持未重排顺序（不退回负收益的启发式）。
+        enabled: ${APP_RAG_CROSS_ENCODER_ENABLED:true}
+        # 重复查询/Agent 二次检索的 CE 分数缓存（按 query+chunkId），减少重排调用
+        cache-size: ${APP_RAG_CROSS_ENCODER_CACHE_SIZE:10000}
+        # CE 分数量纲下的融合分阈值（cosine 量纲的 0.4 不可移植，见上）。<=0 = 沿用
+        # reference-distance-threshold 换算的通用阈值。
+        # 2026-11-04 v2 评估集（Jina jina-reranker-v2-base-multilingual）消融：
+        #   沿用通用阈值 0.4：recall 0.800 / precision 0.298 / MRR 0.854 / NDCG 0.838
+        #   CE 专用阈值 0.1：recall 0.989 / precision 0.401 / MRR 0.966 / NDCG 0.972
+        # 通用阈值在 CE 量纲下会误杀大量相关切片（-18.9pp recall），故默认 0.1；
+        # 换 rerank 供应商后必须用评估集重新标定。
+        min-fused-score: ${APP_RAG_CROSS_ENCODER_MIN_FUSED_SCORE:0.1}
   eval:
     enabled: ${APP_EVAL_ENABLED:false}
     semantic-enabled: ${APP_EVAL_SEMANTIC_ENABLED:false}
@@ -229,11 +356,17 @@ app:
     # chat 供应商不可用/余额耗尽时开启，只跑 noRewrite / minimal / 阈值三列
     skip-rewrite: ${APP_EVAL_SKIP_REWRITE:false}
     # 评估门禁（CI 用）：>0 时基线 recall 低于该值 → 启动失败（非零退出码）。
-    # 基线 2026-09-28 CI 复测 = 1.000（32/32，kbId=2，启发式重排，S0-①②/B1/C2 修复后）；
-    # 修复前 cc09b8f 记录为 0.969（无重排）/ 0.906（启发式）。
-    # ⚠️ CI 侧 vars.APP_EVAL_MIN_RECALL 应设 0.95：设 0.5 等于「召回掉一半也算过」，门禁形同虚设。
-    # 本地标定用 0（默认关闭）。
+    # 基线 2026-11-04 v2 评估集（12 文档 / 37 切片 / 79 查询）：
+    #   未配置 rerank（CI 默认）：recall@4=0.978 / MRR=0.885 / NDCG=0.907（88/90）
+    #   配置 Jina CE（min-fused-score=0.1）：recall@4=0.989 / MRR=0.966 / NDCG=0.972（89/90）
+    # 生产阈值列（distance 0.6 / fused 0.4）：recall=0.956；旧默认 fused=0.6 仅 0.844，
+    # 故默认阈值已放宽（见 app.rag.reference-distance-threshold 注释）。
+    # ⚠️ CI 侧 vars.APP_EVAL_MIN_RECALL 设 0.95（基线余量 2.8pp），MRR/NDCG 可设 0.8/0.85；
+    # 设 0.5 等于「召回掉一半也算过」，门禁形同虚设。本地标定用 0（默认关闭）。
     min-recall: ${APP_EVAL_MIN_RECALL:0.0}
+    # 可选门禁：MRR / NDCG（0 = 不启用）。CI 建议在评估集有区分度后开启。
+    min-mrr: ${APP_EVAL_MIN_MRR:0.0}
+    min-ndcg: ${APP_EVAL_MIN_NDCG:0.0}
     # 评估（含门禁）结束后退出进程——CI 门禁模式必须开，否则应用照常挂起直到任务超时
     exit-after-run: ${APP_EVAL_EXIT_AFTER_RUN:false}
   mcp:
@@ -241,6 +374,17 @@ app:
     request-timeout-ms: ${APP_MCP_REQUEST_TIMEOUT_MS:30000}
     tool-cache-seconds: ${APP_MCP_TOOL_CACHE_SECONDS:300}
     custom-config-path: ${APP_MCP_CUSTOM_CONFIG_PATH:data/mcp/custom-servers.json}
+    # SSRF 防护：HTTP/SSE MCP 地址解析后阻断 loopback/私网/link-local/云元数据；
+    # 内网自建 MCP 可按主机名加入 allowlist（逗号分隔，不做 CIDR）
+    ssrf-allowlist: ${APP_MCP_SSRF_ALLOWLIST:}
+    # stdio MCP 的 Docker 沙箱（默认关闭；开启后 docker 不可用会 fail-closed）
+    sandbox:
+      enabled: ${APP_MCP_SANDBOX_ENABLED:false}
+      image: ${APP_MCP_SANDBOX_IMAGE:ragent-mcp-runner:latest}
+      network: ${APP_MCP_SANDBOX_NETWORK:none}
+      memory: ${APP_MCP_SANDBOX_MEMORY:256m}
+      cpus: ${APP_MCP_SANDBOX_CPUS:0.5}
+      read-only-root: ${APP_MCP_SANDBOX_READ_ONLY_ROOT:true}
   guardrail:
     max-question-length: 2000
     prompt-injection-enabled: true

@@ -24,6 +24,12 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
+        <!-- Java 8 日期时间序列化：Agent checkpoint（agent_run.state_json）里含 LocalDateTime，
+             缺这个模块时快照写入会失败——而且失败是静默降级，只有恢复时才会发现没有快照 -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
@@ -35,6 +41,16 @@
         <dependency>
             <groupId>cn.dev33</groupId>
             <artifactId>sa-token-core</artifactId>
+        </dependency>
+        <!-- 可观测性门面：MeterRegistry + Tracer 由 bootstrap 的 actuator/tracing 自动装配；
+             框架层只依赖 API，不绑定具体 registry/exporter -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing</artifactId>
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>

@@ -192,6 +192,87 @@ public class DatabaseSchemaInitializer {
                         END IF;
                     END $$;
                     """);
+            // Phase 1：可观测性/成本列（PG 支持 ADD COLUMN IF NOT EXISTS，旧库升级幂等）
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)");
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS cost_usd NUMERIC(12,6)");
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS heartbeat_at TIMESTAMP");
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS resume_count INT NOT NULL DEFAULT 0");
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS state_json JSONB");
+            jdbcTemplate.execute("ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS parent_run_id VARCHAR(64)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_agent_run_parent ON agent_run(parent_run_id)");
+            jdbcTemplate.execute("ALTER TABLE agent_step ADD COLUMN IF NOT EXISTS trace_id VARCHAR(64)");
+            jdbcTemplate.execute("ALTER TABLE agent_step ADD COLUMN IF NOT EXISTS span_id VARCHAR(32)");
+            jdbcTemplate.execute("ALTER TABLE agent_step ADD COLUMN IF NOT EXISTS tool_call_id VARCHAR(64)");
+            jdbcTemplate.execute("ALTER TABLE agent_step ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_agent_run_trace ON agent_run(trace_id)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_agent_step_trace ON agent_step(trace_id)");
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS run_feedback (
+                        id BIGSERIAL PRIMARY KEY,
+                        run_id VARCHAR(64) NOT NULL,
+                        user_id BIGINT NOT NULL,
+                        rating SMALLINT NOT NULL,
+                        reason_codes JSONB,
+                        comment TEXT,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        CONSTRAINT uk_run_feedback_user UNIQUE (user_id, run_id)
+                    );
+                    """);
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_run_feedback_run ON run_feedback(run_id)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_run_feedback_created ON run_feedback(created_at)");
+            // Phase 2：Contextual Retrieval 与切片元数据
+            jdbcTemplate.execute("ALTER TABLE document_chunk ADD COLUMN IF NOT EXISTS context_header TEXT");
+            jdbcTemplate.execute("ALTER TABLE document_chunk ADD COLUMN IF NOT EXISTS metadata JSONB");
+            // Phase 3.3：入库 outbox 租约
+            jdbcTemplate.execute("ALTER TABLE document_task ADD COLUMN IF NOT EXISTS lease_owner VARCHAR(128)");
+            jdbcTemplate.execute("ALTER TABLE document_task ADD COLUMN IF NOT EXISTS lease_until TIMESTAMP");
+            jdbcTemplate.execute("ALTER TABLE document_task ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0");
+            jdbcTemplate.execute("ALTER TABLE document_task ADD COLUMN IF NOT EXISTS next_attempt_at TIMESTAMP");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_document_task_claim ON document_task (status, next_attempt_at, id) WHERE status IN ('PENDING', 'FAILED')");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_document_chunk_metadata ON document_chunk USING gin (metadata)");
+            // Phase 4.1：知识库共享（owner 之外按 VIEWER/EDITOR 授权）
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS kb_member (
+                        kb_id BIGINT NOT NULL REFERENCES knowledge_base(id),
+                        user_id BIGINT NOT NULL,
+                        role VARCHAR(16) NOT NULL DEFAULT 'VIEWER',
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (kb_id, user_id)
+                    );
+                    """);
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_kb_member_user ON kb_member(user_id)");
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS audit_log (
+                        id BIGSERIAL PRIMARY KEY,
+                        actor_user_id BIGINT,
+                        action VARCHAR(64) NOT NULL,
+                        resource_type VARCHAR(64),
+                        resource_id VARCHAR(128),
+                        args_hash VARCHAR(64),
+                        result_status VARCHAR(32),
+                        trace_id VARCHAR(64),
+                        detail JSONB,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    """);
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_audit_actor_time ON audit_log(actor_user_id, created_at DESC)");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_audit_action_time ON audit_log(action, created_at DESC)");
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS user_memory (
+                        id BIGSERIAL PRIMARY KEY,
+                        user_id BIGINT NOT NULL,
+                        memory_type VARCHAR(32) NOT NULL DEFAULT 'fact',
+                        content TEXT NOT NULL,
+                        confidence NUMERIC(3,2) NOT NULL DEFAULT 0.80,
+                        source_run_id VARCHAR(64),
+                        last_used_at TIMESTAMP,
+                        expires_at TIMESTAMP,
+                        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    );
+                    """);
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_user_memory_user ON user_memory(user_id, created_at DESC)");
             log.info("Database schema check completed for chat_message and agent_run persistence compatibility");
         };
     }
