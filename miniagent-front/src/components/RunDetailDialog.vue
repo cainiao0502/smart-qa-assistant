@@ -33,6 +33,31 @@
           <span class="run-detail-label">知识库</span>
           <span>{{ detail.kbId }}</span>
         </div>
+        <div v-if="detail.parentRunId" class="run-detail-meta-row">
+          <span class="run-detail-label">父运行（子代理）</span>
+          <div class="run-detail-code-row">
+            <code class="run-detail-code">{{ detail.parentRunId }}</code>
+            <button type="button" class="mini-copy-btn" @click="copyRunId(detail.parentRunId)">复制</button>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="String(detail.status || '').toUpperCase() === 'INTERRUPTED'"
+        class="run-detail-resume-banner"
+      >
+        <span class="run-detail-resume-copy">
+          该运行在进程中断时停在半途，可从最近的 checkpoint 继续；已完成的步骤不会重跑，
+          中断时正在执行的工具也不会自动重放。
+        </span>
+        <el-button
+          type="primary"
+          size="small"
+          :loading="resuming"
+          @click="emit('resume', detail.runId)"
+        >
+          继续运行
+        </el-button>
       </div>
 
       <div class="run-detail-section">
@@ -224,10 +249,11 @@ import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 const props = defineProps({
   visible: Boolean,
   loading: Boolean,
+  resuming: Boolean,
   detail: { type: Object, default: null }
 })
 
-const emit = defineEmits(['update:visible'])
+const emit = defineEmits(['update:visible', 'resume'])
 
 const visible = computed({
   get: () => props.visible,
@@ -259,3 +285,26 @@ async function copyRunId(runId) {
   ElMessage.success('Run ID 已复制')
 }
 </script>
+
+<style scoped>
+.run-detail-resume-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 247, 237, 0.96);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.run-detail-resume-copy {
+  color: var(--text-secondary, #475569);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.run-detail-resume-banner :deep(.el-button) {
+  flex-shrink: 0;
+}
+</style>

@@ -6,11 +6,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import com.nailinai.ragent.dto.request.ApprovalDecisionRequest;
 import com.nailinai.ragent.dto.request.ChatRequest;
+import com.nailinai.ragent.dto.request.FeedbackRequest;
+import com.nailinai.ragent.dto.request.SteeringRequest;
 import com.nailinai.ragent.dto.response.AgentRunDetailResponse;
 import com.nailinai.ragent.dto.response.ChatResponse;
+import com.nailinai.ragent.dto.response.FeedbackResponse;
 import com.nailinai.ragent.dto.response.SessionSummaryResponse;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.chat.service.ChatService;
+import com.nailinai.ragent.chat.service.FeedbackService;
+import com.nailinai.ragent.audit.AuditService;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -41,9 +46,13 @@ public class ChatController {
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
     private final ChatService chatService;
+    private final FeedbackService feedbackService;
+    private final AuditService auditService;
 
-    public ChatController(ChatService chatService) {
+    public ChatController(ChatService chatService, FeedbackService feedbackService, AuditService auditService) {
         this.chatService = chatService;
+        this.feedbackService = feedbackService;
+        this.auditService = auditService;
     }
 
     @PostMapping
@@ -118,6 +127,29 @@ public class ChatController {
         return Result.success(chatService.getRunDetail(runId));
     }
 
+    /**
+     * 从 checkpoint 继续一次被中断的运行。
+     *
+     * <p>仅 run 所有者可调用，且只接受 INTERRUPTED 状态（RUNNING 说明可能有实例仍在执行，
+     * 已完成/失败则没有继续的语义）。恢复是同步的：调用返回时，最终回答已生成并落库。</p>
+     */
+    @PostMapping("/runs/{runId}/resume")
+    public Result<ChatResponse> resumeRun(@PathVariable String runId) {
+        return Result.success(chatService.resumeRun(runId));
+    }
+
+    /**
+     * 向正在运行的 Agent 插话（如补充约束、纠正方向）。
+     *
+     * <p>消息在下一轮 Planner 决策前进入轨迹；不改变系统提示、不绕过工具审批。</p>
+     */
+    @PostMapping("/runs/{runId}/steer")
+    public Result<Void> steerRun(@PathVariable String runId,
+                                 @Valid @RequestBody SteeringRequest request) {
+        chatService.steerRun(runId, request.getMessage());
+        return Result.success(null);
+    }
+
     @GetMapping("/sessions")
     public Result<List<SessionSummaryResponse>> listSessions() {
         return Result.success(chatService.listSessions());
@@ -141,10 +173,26 @@ public class ChatController {
     @PostMapping("/approvals/{approvalId}")
     public Result<Void> decideApproval(@PathVariable String approvalId,
                                        @Valid @RequestBody ApprovalDecisionRequest request) {
-        boolean accepted = chatService.decideApproval(approvalId, Boolean.TRUE.equals(request.getApproved()));
+        boolean approved = Boolean.TRUE.equals(request.getApproved());
+        boolean accepted = chatService.decideApproval(approvalId, approved);
+        auditService.record("approval.decide", "approval", approvalId,
+                accepted ? (approved ? "APPROVED" : "REJECTED") : "NOT_FOUND", null);
         if (!accepted) {
             return Result.failure(ErrorCode.NOT_FOUND, "approval request not found or already settled");
         }
         return Result.success(null);
+    }
+
+    /** 提交回答反馈（赞/踩 + 原因）；同一用户对同一 run 重复提交按 upsert 处理。 */
+    @PostMapping("/runs/{runId}/feedback")
+    public Result<FeedbackResponse> submitFeedback(@PathVariable String runId,
+                                                   @Valid @RequestBody FeedbackRequest request) {
+        return Result.success(feedbackService.submit(runId, request));
+    }
+
+    /** 查询当前用户对某个 run 的反馈；未评价时 data 为 null。 */
+    @GetMapping("/runs/{runId}/feedback")
+    public Result<FeedbackResponse> getFeedback(@PathVariable String runId) {
+        return Result.success(feedbackService.get(runId));
     }
 }

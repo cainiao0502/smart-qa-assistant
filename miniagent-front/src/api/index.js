@@ -65,6 +65,10 @@ export const kbApi = {
   list: () => api.get('/kb'),
   create: (data) => api.post('/kb', data),
   delete: (kbId) => api.delete(`/kb/${kbId}`),
+  // 知识库共享：owner 管理成员，读权限即可查看成员列表
+  listMembers: (kbId) => api.get(`/kb/${kbId}/members`),
+  addMember: (kbId, data) => api.post(`/kb/${kbId}/members`, data),
+  removeMember: (kbId, userId) => api.delete(`/kb/${kbId}/members/${userId}`),
 }
 
 export const skillApi = {
@@ -144,10 +148,25 @@ export const chatApi = {
   },
   getMessages: (sessionId) => api.get(`/chat/sessions/${sessionId}/messages`),
   getRunDetail: (runId) => api.get(`/chat/runs/${runId}`),
+  // 从 checkpoint 继续被中断的运行（仅 run 所有者；返回恢复后的完整回答）
+  resumeRun: (runId) => api.post(`/chat/runs/${runId}/resume`),
+  // 运行中插话：消息在下一轮 Planner 决策前进入轨迹
+  steerRun: (runId, message) => api.post(`/chat/runs/${runId}/steer`, { message }),
   listSessions: () => api.get('/chat/sessions'),
   deleteSession: (sessionId) => api.delete(`/chat/sessions/${sessionId}`),
   // 提交工具审批决定。SSE 是单向的，所以结论必须走独立请求送回服务端。
   decideApproval: (approvalId, approved) => api.post(`/chat/approvals/${approvalId}`, { approved }),
+  // 回答反馈（赞/踩 + 原因），按 runId 落库
+  submitFeedback: (runId, data) => api.post(`/chat/runs/${runId}/feedback`, data),
+  getFeedback: (runId) => api.get(`/chat/runs/${runId}/feedback`),
+}
+
+export const metricsApi = {
+  // 管理员看板（/api/admin/** 由服务端 admin 校验）
+  overview: (params) => api.get('/admin/metrics/overview', { params }),
+  timeseries: (params) => api.get('/admin/metrics/timeseries', { params }),
+  // 普通用户自己的用量
+  myUsage: (params) => api.get('/me/usage', { params }),
 }
 
 export const mcpApi = {

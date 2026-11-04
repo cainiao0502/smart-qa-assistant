@@ -15,4 +15,10 @@ public class ToolContext {
     private ChatRequest request;
     private List<ChatMessage> history;
     private List<DocumentChunk> retrievedChunks;
+    /** 当前 run 的 id（子代理据此建立 parent_run_id 关联） */
+    private String parentRunId;
+    /** 最顶层 run 的 id（跨层共享，便于把整棵子代理树归到同一会话/预算） */
+    private String rootRunId;
+    /** 0 = 顶层运行；子代理每深一层 +1，用于抑制无限递归 */
+    private int depth;
 }

@@ -47,6 +47,15 @@ public interface AgentRuntimeListener {
     }
 
     /**
+     * 运行中收到并采纳了一条用户插话。
+     *
+     * <p>插话同时会落成一条 steering 步骤进入轨迹，因此即使前端错过该事件，
+     * 也能在运行详情/步骤列表里看到。</p>
+     */
+    default void onSteering(String runId, String message) {
+    }
+
+    /**
      * 当前监听器是否具备人工确认能力。
      *
      * <p>必须与 {@link #requestApproval} 保持一致：默认实现两者都是「不支持」。

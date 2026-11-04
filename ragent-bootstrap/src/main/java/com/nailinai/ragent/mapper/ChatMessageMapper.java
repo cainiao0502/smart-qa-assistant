@@ -79,4 +79,26 @@ public interface ChatMessageMapper {
             WHERE session_id = #{sessionId}
             """)
     int deleteBySessionId(String sessionId);
+
+    /**
+     * 查询某个 run 已落库的助手消息：run 恢复时用它做幂等判断——
+     * 若上一次进程在「保存回答之后、写终态之前」挂掉，恢复不应再生成一遍回答。
+     */
+    @Select("""
+            SELECT id,
+                   session_id AS sessionId,
+                   kb_id AS kbId,
+                   run_id AS runId,
+                   role,
+                   content,
+                   references_json::text AS referencesJson,
+                   tool_calls_json::text AS toolCallsJson,
+                   owner_user_id AS ownerUserId,
+                   created_at AS createdAt
+            FROM chat_message
+            WHERE run_id = #{runId} AND role = 'ASSISTANT'
+            ORDER BY id DESC
+            LIMIT 1
+            """)
+    ChatMessage selectAssistantByRunId(String runId);
 }

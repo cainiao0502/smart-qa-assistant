@@ -426,6 +426,24 @@
                     <el-icon><CopyDocument /></el-icon>
                     复制
                   </button>
+                  <button
+                    v-if="message.runId"
+                    type="button"
+                    class="action-btn"
+                    :class="{ active: feedbackRating(message) === 1 }"
+                    @click="submitFeedback(message, 1)"
+                  >
+                    有帮助
+                  </button>
+                  <button
+                    v-if="message.runId"
+                    type="button"
+                    class="action-btn"
+                    :class="{ active: feedbackRating(message) === -1 }"
+                    @click="submitFeedback(message, -1)"
+                  >
+                    没帮助
+                  </button>
                 </div>
               </div>
 
@@ -477,6 +495,27 @@
         </button>
       </main>
 
+      <div v-if="isLoading && activeRunId" class="steering-bar">
+        <span class="steering-bar-label">运行中插话</span>
+        <input
+          v-model="steeringDraft"
+          class="steering-bar-input"
+          type="text"
+          maxlength="500"
+          placeholder="补充约束或纠正方向，例如：只查 2026 年的数据"
+          :disabled="steeringSending"
+          @keyup.enter="sendSteering"
+        />
+        <button
+          type="button"
+          class="steering-bar-btn"
+          :disabled="steeringSending || !steeringDraft.trim()"
+          @click="sendSteering"
+        >
+          {{ steeringSending ? '发送中…' : '插话' }}
+        </button>
+      </div>
+
       <ChatInput
         :question="question"
         @update:question="question = $event"
@@ -495,7 +534,9 @@
     <RunDetailDialog
       v-model:visible="runDetailDialogVisible"
       :loading="runDetailLoading"
+      :resuming="runDetailResuming"
       :detail="runDetail"
+      @resume="resumeRunFromDetail"
     />
   </section>
 </template>
@@ -542,6 +583,8 @@ const availableSkills = ref([])
 const knowledgeBases = ref([])
 const availableDocuments = ref([])
 const messages = ref([])
+// runId -> 1 / -1：回答反馈的本地状态，刷新后从后端回填
+const feedbackByRunId = ref({})
 const sessionId = ref('')
 const messagesContainer = ref(null)
 const messagesEndRef = ref(null)
@@ -552,7 +595,11 @@ const showRetrievalSettings = ref(false)
 const retrievalOptions = ref(DEFAULT_RETRIEVAL_OPTIONS())
 const runDetailDialogVisible = ref(false)
 const runDetailLoading = ref(false)
+const runDetailResuming = ref(false)
 const runDetail = ref(null)
+const activeRunId = ref('')
+const steeringDraft = ref('')
+const steeringSending = ref(false)
 
 const {
   buildExecutionTasks,
@@ -757,6 +804,12 @@ function applyRunStatus(message, payload) {
   }
   if (payload.status) {
     message.runStatus = payload.status
+    const normalized = String(payload.status).toUpperCase()
+    if (['SUCCESS', 'PARTIAL', 'FAILED', 'CANCELLED', 'INTERRUPTED'].includes(normalized)) {
+      activeRunId.value = ''
+    } else if (payload.runId) {
+      activeRunId.value = payload.runId
+    }
   }
 }
 
@@ -961,6 +1014,8 @@ async function loadSessionMessages(targetSessionId) {
   const historyMessages = (response.data || []).map(normalizeMessage)
   messages.value = historyMessages
   sessionId.value = targetSessionId
+  feedbackByRunId.value = {}
+  loadFeedbackForMessages(historyMessages)
 
   const matchedKbId = response.data?.[0]?.kbId
   selectedKbId.value = matchedKbId ?? null
@@ -1042,6 +1097,29 @@ async function openRunDetailById(runId) {
     runDetailDialogVisible.value = false
   } finally {
     runDetailLoading.value = false
+  }
+}
+
+// 从 checkpoint 继续被中断的运行：恢复是同步接口，返回时最终回答已生成并落库。
+async function resumeRunFromDetail(runId) {
+  if (!runId || runDetailResuming.value) {
+    return
+  }
+
+  runDetailResuming.value = true
+  try {
+    const response = await chatApi.resumeRun(runId)
+    if (response?.data?.answer) {
+      ElMessage.success('运行已恢复')
+    }
+    if (sessionId.value) {
+      await loadSessionMessages(sessionId.value)
+    }
+    await openRunDetailById(runId)
+  } catch (error) {
+    ElMessage.error(error.message || '恢复运行失败')
+  } finally {
+    runDetailResuming.value = false
   }
 }
 
@@ -1152,6 +1230,9 @@ async function consumeStreamResponse(response, handlers) {
         break
       case 'run_status':
         handlers.onRunStatus?.(payload)
+        break
+      case 'steering':
+        handlers.onSteering?.(payload)
         break
       case 'tool_calls':
         handlers.onToolCalls?.(payload)
@@ -1353,6 +1434,13 @@ async function sendMessage() {
         resetStreamTimer()
         applyRunStatus(assistantMessage, streamPayload)
       },
+      onSteering(streamPayload) {
+        hasReceivedStreamEvent = true
+        resetStreamTimer()
+        if (streamPayload?.message) {
+          ElMessage.success('插话已送达，Agent 将在下一轮决策中采纳')
+        }
+      },
       onToolCalls(streamPayload) {
         hasReceivedStreamEvent = true
         resetStreamTimer()
@@ -1448,6 +1536,8 @@ async function sendMessage() {
     isLoading.value = false
     isSendingFirstMessage.value = false
     streamingMessage.value = null
+    activeRunId.value = ''
+    steeringDraft.value = ''
     await scrollToBottom()
   }
 }
@@ -1478,6 +1568,23 @@ function stopGenerating() {
   currentAbortController.value?.abort(new DOMException('user-stop', 'AbortError'))
 }
 
+// 运行中插话：只投递到服务端队列，由下一轮 Planner 决策前统一采纳
+async function sendSteering() {
+  const message = steeringDraft.value.trim()
+  if (!message || !activeRunId.value || steeringSending.value) {
+    return
+  }
+  steeringSending.value = true
+  try {
+    await chatApi.steerRun(activeRunId.value, message)
+    steeringDraft.value = ''
+  } catch (error) {
+    ElMessage.error(error.message || '插话失败')
+  } finally {
+    steeringSending.value = false
+  }
+}
+
 async function scrollToBottom(force = false) {
   await nextTick()
   if (force) {
@@ -1490,6 +1597,44 @@ async function scrollToBottom(force = false) {
 async function copyMessage(content) {
   await navigator.clipboard.writeText(content)
   ElMessage.success('已复制到剪贴板')
+}
+
+function feedbackRating(message) {
+  return feedbackByRunId.value[message?.runId] || 0
+}
+
+async function submitFeedback(message, rating) {
+  if (!message?.runId) return
+  const runId = message.runId
+  const previous = feedbackByRunId.value[runId] || 0
+  feedbackByRunId.value = { ...feedbackByRunId.value, [runId]: rating }
+  try {
+    await chatApi.submitFeedback(runId, {
+      rating,
+      reasonCodes: rating === 1 ? ['helpful'] : ['not_helpful']
+    })
+    ElMessage.success(rating === 1 ? '感谢反馈' : '已记录，我们会改进')
+  } catch (error) {
+    feedbackByRunId.value = { ...feedbackByRunId.value, [runId]: previous }
+    ElMessage.error(error.message || '反馈提交失败')
+  }
+}
+
+async function loadFeedbackForMessages(list) {
+  const runIds = [...new Set((list || [])
+    .filter(message => message.role === 'assistant' && message.runId)
+    .map(message => message.runId))]
+  if (!runIds.length) return
+  const next = { ...feedbackByRunId.value }
+  await Promise.all(runIds.map(async runId => {
+    try {
+      const response = await chatApi.getFeedback(runId)
+      if (response.data?.rating) next[runId] = response.data.rating
+    } catch {
+      // 反馈查询失败不影响聊天主链路
+    }
+  }))
+  feedbackByRunId.value = next
 }
 
 function formatDateTime(value) {
@@ -3669,5 +3814,56 @@ onBeforeUnmount(() => {
   .run-detail-meta {
     grid-template-columns: 1fr;
   }
+}
+
+.steering-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(100%, 920px);
+  margin: 0 auto 8px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(255, 251, 235, 0.96);
+}
+
+.steering-bar-label {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #b45309;
+}
+
+.steering-bar-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.steering-bar-btn {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: none;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.steering-bar-btn:disabled {
+  background: rgba(245, 158, 11, 0.4);
+  cursor: not-allowed;
+}
+
+.steering-bar-btn:not(:disabled):hover {
+  background: #d97706;
 }
 </style>

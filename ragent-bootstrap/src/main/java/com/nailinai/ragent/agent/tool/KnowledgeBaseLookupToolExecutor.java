@@ -26,7 +26,7 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
 
     public KnowledgeBaseLookupToolExecutor(RetrievalService retrievalService,
                                            @Value("${app.rag.top-k}") int defaultTopK,
-                                           @Value("${app.rag.reference-distance-threshold:0.4}") double referenceDistanceThreshold) {
+                                           @Value("${app.rag.reference-distance-threshold:0.6}") double referenceDistanceThreshold) {
         this.retrievalService = retrievalService;
         this.defaultTopK = defaultTopK;
         this.defaultScoreThreshold = Math.max(0.0, Math.min(1.0, 1 - referenceDistanceThreshold));

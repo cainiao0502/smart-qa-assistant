@@ -6,6 +6,11 @@ import com.nailinai.ragent.agent.AgentRunStore;
 import com.nailinai.ragent.agent.AgentRuntimeListener;
 import com.nailinai.ragent.agent.ApprovalOutcome;
 import com.nailinai.ragent.agent.ApprovalRegistry;
+import com.nailinai.ragent.agent.dto.AgentRunState;
+import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.agent.dto.RunUsage;
+import com.nailinai.ragent.audit.AuditService;
+import com.nailinai.ragent.entity.AgentRunEntity;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.chat.guardrail.GuardrailManager;
 import com.nailinai.ragent.chat.guardrail.GuardrailResult;
@@ -27,6 +32,7 @@ import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.chat.service.ChatService;
 import com.nailinai.ragent.chat.service.ChunkOptimizer;
 import com.nailinai.ragent.infra.chat.ChatClient;
+import com.nailinai.ragent.infra.chat.LlmRequestTooLongException;
 import com.nailinai.ragent.chat.service.MemoryService;
 import com.nailinai.ragent.framework.util.JsonUtils;
 import com.nailinai.ragent.util.CitationValidator;
@@ -41,6 +47,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -85,9 +92,33 @@ public class ChatServiceImpl implements ChatService {
     /** 人工确认的等待上限；超时按未授权处理，绝不放行 */
     private long toolApprovalTimeoutMs = 120000L;
 
+    /** 审计：run 恢复等运维操作旁路记录；单测直接 new 时为 null */
+    private AuditService auditService;
+
+    /** 运行中插话队列；单测直接 new 时为 null（steerRun 返回 false） */
+    private com.nailinai.ragent.agent.AgentSteeringQueue steeringQueue;
+
+    /** 知识库读权限校验（owner / editor / viewer）；单测直接 new 时为 null，跳过预校验 */
+    private com.nailinai.ragent.kb.KnowledgeBaseAccessService kbAccessService;
+
     @Autowired(required = false)
     public void setApprovalRegistry(ApprovalRegistry approvalRegistry) {
         this.approvalRegistry = approvalRegistry;
+    }
+
+    @Autowired(required = false)
+    public void setAuditService(AuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
+    public void setSteeringQueue(com.nailinai.ragent.agent.AgentSteeringQueue steeringQueue) {
+        this.steeringQueue = steeringQueue;
+    }
+
+    @Autowired(required = false)
+    public void setKbAccessService(com.nailinai.ragent.kb.KnowledgeBaseAccessService kbAccessService) {
+        this.kbAccessService = kbAccessService;
     }
 
     @Value("${app.agent.tool-approval.approval-timeout-ms:120000}")
@@ -111,7 +142,7 @@ public class ChatServiceImpl implements ChatService {
                            CitationValidator citationValidator,
                            ScheduledExecutorService sseHeartbeatExecutor,
                            @Value("${app.rag.top-k}") int topK,
-                           @Value("${app.rag.reference-distance-threshold:0.4}") double referenceDistanceThreshold,
+                           @Value("${app.rag.reference-distance-threshold:0.6}") double referenceDistanceThreshold,
                            @Value("${app.rag.history-limit}") int historyLimit,
                            @Value("${app.chat.chunk-optimizer.split-enabled:false}") boolean chunkSplitEnabled) {
         this.memoryService = memoryService;
@@ -141,6 +172,7 @@ public class ChatServiceImpl implements ChatService {
         if (!guardrail.allowed()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, guardrail.reason());
         }
+        assertKnowledgeBaseReadable(request);
         if (!sessionExecutionGuard.tryAcquire(request.getSessionId())) {
             throw new BusinessException(ErrorCode.CONFLICT, "当前会话正在处理中，请稍后再试");
         }
@@ -233,6 +265,8 @@ public class ChatServiceImpl implements ChatService {
                     .currentActionKey(orchestration.getCurrentActionKey())
                     .completedTaskKeys(orchestration.getCompletedTaskKeys())
                     .agentSteps(orchestration.getAgentSteps())
+                    .usage(orchestration.getUsage())
+                    .traceId(orchestration.getTraceId())
                     .build();
         } catch (RuntimeException exception) {
             agentRunStore.completeRun(orchestration.getRunId(), "FAILED", null);
@@ -245,6 +279,14 @@ public class ChatServiceImpl implements ChatService {
         GuardrailResult guardrail = guardrailManager.validate(request);
         if (!guardrail.allowed()) {
             sendEvent(emitter, "error", Map.of("message", guardrail.reason()));
+            emitter.complete();
+            return;
+        }
+        try {
+            assertKnowledgeBaseReadable(request);
+        } catch (BusinessException accessDenied) {
+            // SSE 连接已建立：用 error 事件结束，而不是让异常冒到容器变成断开
+            sendEvent(emitter, "error", Map.of("message", accessDenied.getMessage()));
             emitter.complete();
             return;
         }
@@ -306,10 +348,11 @@ public class ChatServiceImpl implements ChatService {
                     if (streamState.isDisconnected()) {
                         return;
                     }
-                    sendEvent(emitter, "run_status", Map.of(
-                            "runId", run.getRunId(),
-                            "status", run.getStatus()
-                    ));
+                    java.util.Map<String, Object> runPayload = new java.util.LinkedHashMap<>();
+                    runPayload.put("runId", run.getRunId());
+                    runPayload.put("status", run.getStatus());
+                    runPayload.put("traceId", run.getTraceId());
+                    sendEvent(emitter, "run_status", runPayload);
                 }
 
                 @Override
@@ -367,6 +410,17 @@ public class ChatServiceImpl implements ChatService {
                             "runId", run.getRunId(),
                             "status", run.getStatus()
                     ));
+                }
+
+                @Override
+                public void onSteering(String runId, String message) {
+                    if (streamState.isDisconnected()) {
+                        return;
+                    }
+                    java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
+                    payload.put("runId", runId);
+                    payload.put("message", message);
+                    sendEvent(emitter, "steering", payload);
                 }
 
                 @Override
@@ -520,15 +574,19 @@ public class ChatServiceImpl implements ChatService {
                     .completedTaskKeys(orchestration.getCompletedTaskKeys())
                     .agentSteps(orchestration.getAgentSteps())
                     .usage(orchestration.getUsage())
+                    .traceId(orchestration.getTraceId())
                     .build());
             emitter.complete();
         } catch (Exception ex) {
             try {
                 handleStreamingFailure(request, emitter, orchestration, answerBuilder.toString().trim(), ex);
                 if (!isClientDisconnect(ex)) {
-                    sendEvent(emitter, "error", Map.of(
-                            "message", ex.getMessage() == null ? "stream chat failed" : ex.getMessage()
-                    ));
+                    Map<String, Object> errorPayload = new LinkedHashMap<>();
+                    errorPayload.put("message", ex.getMessage() == null ? "stream chat failed" : ex.getMessage());
+                    if (ex instanceof LlmRequestTooLongException) {
+                        errorPayload.put("code", "CONTEXT_TOO_LONG");
+                    }
+                    sendEvent(emitter, "error", errorPayload);
                 }
             } catch (Exception failureHandlingException) {
                 // 兜底：失败处理自身（completeRun/落库/发事件）再出问题也不能跳过 complete，
@@ -604,6 +662,23 @@ public class ChatServiceImpl implements ChatService {
      * 任何登录用户拿到他人 sessionId 都不得读取或删除。
      * 空会话（尚无消息）无数据可泄露，直接放行。
      */
+    /**
+     * 进入 LLM 之前先校验知识库读权限（owner / editor / viewer 均可）。
+     *
+     * <p>检索 SQL 本身也是 fail-closed 的，但提前校验能把「知识库不存在/无权访问」
+     * 变成明确的 404，而不是让 Agent 在空检索结果上继续消耗 token。</p>
+     */
+    private void assertKnowledgeBaseReadable(ChatRequest request) {
+        if (kbAccessService == null || request == null || request.getKbId() == null) {
+            return;
+        }
+        Long userId = UserIdHolder.get();
+        if (userId == null) {
+            return;
+        }
+        kbAccessService.requireReadable(request.getKbId(), userId);
+    }
+
     private void assertSessionOwner(List<ChatMessage> messages) {
         if (messages.isEmpty()) {
             return;
@@ -634,6 +709,191 @@ public class ChatServiceImpl implements ChatService {
         }
         assertSessionOwner(memoryService.getSessionMessages(detail.getSessionId()));
         return detail;
+    }
+
+    @Override
+    public ChatResponse resumeRun(String runId) {
+        if (!StringUtils.hasText(runId)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "runId is required");
+        }
+        AgentRunEntity run = agentRunStore.getRun(runId);
+        if (run == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
+        }
+        assertRunOwner(run);
+        if (!"INTERRUPTED".equalsIgnoreCase(run.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT,
+                    "仅支持恢复处于 INTERRUPTED 状态的运行（当前状态 " + run.getStatus() + "）");
+        }
+        String sessionId = run.getSessionId();
+        if (!StringUtils.hasText(sessionId)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "run is not associated with a session");
+        }
+        if (!sessionExecutionGuard.tryAcquire(sessionId)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "当前会话正在处理中，请稍后再试");
+        }
+        try {
+            return doResumeRun(run);
+        } finally {
+            sessionExecutionGuard.release(sessionId);
+        }
+    }
+
+    private ChatResponse doResumeRun(AgentRunEntity run) {
+        String runId = run.getRunId();
+        AgentRunState state = agentRunStore.loadCheckpoint(runId);
+        List<AgentStep> steps = agentRunStore.getSteps(runId);
+
+        // 幂等分支：上一次进程已经保存过助手消息，只是没来得及写终态。
+        // 此时直接补终态并返回既有回答——再跑一遍模型既浪费钱，也可能给出与已展示内容不同的答案。
+        ChatMessage existingAnswer = chatMessageMapper.selectAssistantByRunId(runId);
+        if (existingAnswer != null) {
+            String status = state == null || !StringUtils.hasText(state.getTerminalStatus())
+                    ? "SUCCESS"
+                    : state.getTerminalStatus();
+            RunUsage usage = toUsage(state);
+            agentRunStore.completeRun(runId, status, existingAnswer.getContent(), usage);
+            if (auditService != null) {
+                auditService.record("run.resume", "agent_run", runId, "ALREADY_COMPLETED", null);
+            }
+            return ChatResponse.builder()
+                    .runId(runId)
+                    .runStatus(status)
+                    .answer(existingAnswer.getContent())
+                    .answerMode(state == null ? "rag" : state.getAnswerMode())
+                    .references(List.of())
+                    .toolCalls(List.of())
+                    .agentPlan(state == null ? List.of() : state.getPlan())
+                    .currentActionKey(state == null ? null : state.getCurrentActionKey())
+                    .completedTaskKeys(state == null ? List.of() : state.getCompletedTaskKeys())
+                    .agentSteps(steps)
+                    .usage(usage)
+                    .traceId(run.getTraceId())
+                    .build();
+        }
+
+        if (state == null || state.getRequest() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "run has no recoverable checkpoint (created before checkpointing or state was lost)");
+        }
+        ChatRequest request = state.getRequest();
+        if (!sessionIdOf(request).equals(run.getSessionId())) {
+            // 快照被篡改或串号时 fail-closed，避免把 A 会话的状态恢复到 B 会话
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "checkpoint session does not match run session");
+        }
+
+        // 归属用户必须在恢复线程内可见：runtime 会把该值带进工具执行线程。
+        // 历史 run 的 owner 可能为 NULL，此时用当前请求用户兜底（此前已通过会话校验）。
+        Long resumeUserId = run.getOwnerUserId() != null ? run.getOwnerUserId() : UserIdHolder.capture();
+        UserIdHolder.set(resumeUserId);
+        try {
+            agentRunStore.markResumed(runId);
+            if (auditService != null) {
+                auditService.record("run.resume", "agent_run", runId, "STARTED", null);
+            }
+            List<ChatMessage> history = contextWindowManager.trimHistory(
+                    memoryService.getRecentMessages(request.getSessionId(), historyLimit), 2);
+
+            ChatAgentOrchestrator.ToolOrchestrationResult orchestration;
+            try {
+                orchestration = chatAgentOrchestrator.resume(state, steps, history, AgentRuntimeListener.NOOP);
+            } catch (RuntimeException exception) {
+                agentRunStore.completeRun(runId, "FAILED", null);
+                throw exception;
+            }
+
+            try {
+                String answer = citationValidator.validateAndFix(
+                        finalAnswerComposer.composeAnswer(orchestration.getFinalPrompt()),
+                        orchestration.getReferences());
+                agentRunStore.completeRun(runId, orchestration.getRunStatus(), answer,
+                        orchestration.getUsage());
+                memoryService.saveAssistantMessage(
+                        request.getSessionId(),
+                        request.getKbId(),
+                        runId,
+                        answer,
+                        JsonUtils.toJson(orchestration.getReferences()),
+                        JsonUtils.toJson(sanitizeToolCalls(orchestration.getToolCalls()))
+                );
+                if (auditService != null) {
+                    auditService.record("run.resume", "agent_run", runId,
+                            orchestration.getRunStatus(), null);
+                }
+                return ChatResponse.builder()
+                        .runId(runId)
+                        .runStatus(orchestration.getRunStatus())
+                        .answer(answer)
+                        .answerMode(orchestration.getAnswerMode())
+                        .retrievalConfig(buildRetrievalConfig(request, orchestration.getRetrievalResult()))
+                        .references(orchestration.getReferences())
+                        .toolCalls(sanitizeToolCalls(orchestration.getToolCalls()))
+                        .agentPlan(orchestration.getAgentPlan())
+                        .currentActionKey(orchestration.getCurrentActionKey())
+                        .completedTaskKeys(orchestration.getCompletedTaskKeys())
+                        .agentSteps(orchestration.getAgentSteps())
+                        .usage(orchestration.getUsage())
+                        .traceId(orchestration.getTraceId())
+                        .build();
+            } catch (RuntimeException exception) {
+                agentRunStore.completeRun(runId, "FAILED", null);
+                throw exception;
+            }
+        } finally {
+            UserIdHolder.clear();
+        }
+    }
+
+    @Override
+    public boolean steerRun(String runId, String message) {
+        if (!StringUtils.hasText(runId) || !StringUtils.hasText(message)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "runId and message are required");
+        }
+        if (steeringQueue == null) {
+            // 没有插话通道（例如单测/同步运行的部署形态）——明确告知而不是静默吞掉
+            return false;
+        }
+        AgentRunEntity run = agentRunStore.getRun(runId);
+        if (run == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
+        }
+        assertRunOwner(run);
+        if (!"RUNNING".equalsIgnoreCase(run.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "运行已结束，无法插话");
+        }
+        boolean accepted = steeringQueue.offer(runId, message);
+        if (!accepted) {
+            throw new BusinessException(ErrorCode.CONFLICT, "插话过多，请等待当前运行消化后再试");
+        }
+        if (auditService != null) {
+            auditService.record("run.steer", "agent_run", runId, "ACCEPTED", null);
+        }
+        return true;
+    }
+
+    private String sessionIdOf(ChatRequest request) {
+        return request == null || request.getSessionId() == null ? "" : request.getSessionId();
+    }
+
+    private RunUsage toUsage(AgentRunState state) {
+        if (state == null) {
+            return null;
+        }
+        return new RunUsage(state.getLlmCalls(), state.getInputTokens(), state.getOutputTokens(),
+                state.getCachedTokens(), state.getReasoningTokens(), state.getAccumulatedDurationMs());
+    }
+
+    /** run 归属校验：优先 owner 列；历史 NULL 行回退会话消息校验，与 getRunDetail 同口径 */
+    private void assertRunOwner(AgentRunEntity run) {
+        Long ownerUserId = run.getOwnerUserId();
+        if (ownerUserId != null) {
+            Long currentUserId = com.nailinai.ragent.user.context.UserContext.currentUserId();
+            if (!ownerUserId.equals(currentUserId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
+            }
+            return;
+        }
+        assertSessionOwner(memoryService.getSessionMessages(run.getSessionId()));
     }
 
     private Map<String, Object> buildRetrievalConfig(ChatRequest request, RetrievalResult retrievalResult) {

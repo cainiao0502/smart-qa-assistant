@@ -1,15 +1,18 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.dto.AgentRun;
+import com.nailinai.ragent.agent.dto.AgentRunState;
 import com.nailinai.ragent.agent.dto.AgentPlanItem;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
 import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.agent.dto.PendingToolCall;
 import com.nailinai.ragent.agent.dto.PlannerDecision;
 import com.nailinai.ragent.agent.dto.RunUsage;
 import com.nailinai.ragent.agent.dto.ToolContext;
 import com.nailinai.ragent.agent.dto.ToolExecutionResult;
 import com.nailinai.ragent.agent.dto.ToolFailureType;
 import com.nailinai.ragent.agent.tool.ToolExecutor;
+import com.nailinai.ragent.audit.AuditService;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.dto.response.ReferenceChunkResponse;
 import com.nailinai.ragent.dto.response.RetrievalResult;
@@ -20,6 +23,8 @@ import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.ToolCall;
 import com.nailinai.ragent.infra.chat.ToolSpec;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.observability.CostCalculator;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.util.ReferenceUtils;
 import org.slf4j.Logger;
@@ -64,6 +69,14 @@ public class AgentRuntimeService {
     private final long toolTimeoutMs;
     /** 轮间钩子（可多个，按 Spring 注入顺序依次生效）。未注册时行为与旧版完全一致。 */
     private List<AgentTurnHook> turnHooks = List.of();
+    /** 可观测性门面：单测直接 new 时为 null，工具 span 退化为直通 */
+    private GenAiTelemetry telemetry;
+    /** 成本估算器：单测直接 new 时为 null，成本记 0 */
+    private CostCalculator costCalculator;
+    /** 审计：工具调用旁路记录；单测直接 new 时为 null */
+    private AuditService auditService;
+    /** 运行中插话队列：单测直接 new 时为 null（无插话通道） */
+    private AgentSteeringQueue steeringQueue;
     /** 连续被守卫拦截多少次后强制收尾；见 {@link #setMaxGuardBlocksPerRun(int)} */
     private int maxGuardBlocksPerRun = 2;
     /** 授权类拦截上限，默认 2；见 {@link #setMaxApprovalBlocksPerRun(int)} */
@@ -107,6 +120,26 @@ public class AgentRuntimeService {
         this.turnHooks = turnHooks == null ? List.of() : List.copyOf(turnHooks);
     }
 
+    @Autowired(required = false)
+    public void setTelemetry(GenAiTelemetry telemetry) {
+        this.telemetry = telemetry;
+    }
+
+    @Autowired(required = false)
+    public void setCostCalculator(CostCalculator costCalculator) {
+        this.costCalculator = costCalculator;
+    }
+
+    @Autowired(required = false)
+    public void setAuditService(AuditService auditService) {
+        this.auditService = auditService;
+    }
+
+    @Autowired(required = false)
+    public void setSteeringQueue(AgentSteeringQueue steeringQueue) {
+        this.steeringQueue = steeringQueue;
+    }
+
     /**
      * 连续被守卫拦截多少次后强制收尾。
      *
@@ -143,57 +176,234 @@ public class AgentRuntimeService {
                                   RetrievalResult retrievalResult,
                                   AgentRuntimeListener listener,
                                   AtomicBoolean cancelSignal) {
+        return run(request, history, retrievalResult, listener, cancelSignal, null);
+    }
+
+    /**
+     * 带运行选项的执行入口（子代理使用）：可限制子 run 的步数，并记录父子关系与层级。
+     *
+     * <p>顶层调用传 {@code null}，等价于默认配置。</p>
+     */
+    public AgentRuntimeResult run(ChatRequest request,
+                                  List<ChatMessage> history,
+                                  RetrievalResult retrievalResult,
+                                  AgentRuntimeListener listener,
+                                  AtomicBoolean cancelSignal,
+                                  RunOptions options) {
+        // agent 根 span：runId 在内部才生成，所以用 startAgentRunSpan 手动管理生命周期；
+        // 这样 run 内所有 planner/tool/retrieval span 都挂在这条 trace 下。
+        GenAiTelemetry.SpanHandle agentSpan = telemetry == null
+                ? null
+                : telemetry.startAgentRunSpan(request.getSessionId(), request.getKbId());
+        try {
+            return runInternal(request, history, retrievalResult, listener, cancelSignal, options, null, null);
+        } finally {
+            if (agentSpan != null) {
+                agentSpan.close();
+            }
+        }
+    }
+
+    /**
+     * 从中断的 checkpoint 继续运行。
+     *
+     * <p>调用方负责：归属校验、会话锁、把 run 置回 RUNNING（{@link AgentRunStore#markResumed}）。
+     * 本方法只负责按快照继续循环，并把新产生的步骤/用量累加进去。</p>
+     *
+     * @param state         从 agent_run.state_json 读出的快照
+     * @param existingSteps 该 run 已落库的步骤（恢复期 Planner 必须看到完整历史）
+     * @param history       当前会话历史（与首次运行同源，用于 Planner/最终回答）
+     */
+    public AgentRuntimeResult resume(AgentRunState state,
+                                     List<AgentStep> existingSteps,
+                                     List<ChatMessage> history,
+                                     AgentRuntimeListener listener,
+                                     AtomicBoolean cancelSignal) {
+        if (state == null || state.getRequest() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "run state is missing or incomplete");
+        }
+        GenAiTelemetry.SpanHandle agentSpan = telemetry == null
+                ? null
+                : telemetry.startAgentRunSpan(state.getRequest().getSessionId(), state.getRequest().getKbId());
+        try {
+            return runInternal(state.getRequest(), history, state.getRetrievalResult(),
+                    listener, cancelSignal, null, state, existingSteps);
+        } finally {
+            if (agentSpan != null) {
+                agentSpan.close();
+            }
+        }
+    }
+
+    private AgentRuntimeResult runInternal(ChatRequest request,
+                                  List<ChatMessage> history,
+                                  RetrievalResult retrievalResult,
+                                  AgentRuntimeListener listener,
+                                  AtomicBoolean cancelSignal,
+                                  RunOptions runOptions,
+                                  AgentRunState resumeState,
+                                  List<AgentStep> existingSteps) {
+        boolean resuming = resumeState != null;
+        // 历史快照可能缺少检索结果（或旧版本未保存）：给一个空结果，
+        // 让恢复仍能继续，而不是在 mergeReferences 上 NPE。
+        // 用新局部变量而非改写参数：后续 lambda 需要 effectively final 的捕获值。
+        RetrievalResult effectiveRetrieval = retrievalResult == null
+                ? RetrievalResult.builder().chunks(List.of()).build()
+                : retrievalResult;
         LocalDateTime now = LocalDateTime.now();
         long loopStartMs = System.currentTimeMillis();
-        int llmCalls = 0;
-        int inputTokens = 0;
-        int outputTokens = 0;
-        int cachedTokens = 0;
-        int reasoningTokens = 0;
+        long accumulatedDurationMs = resuming ? resumeState.getAccumulatedDurationMs() : 0L;
+        int llmCalls = resuming ? resumeState.getLlmCalls() : 0;
+        int inputTokens = resuming ? resumeState.getInputTokens() : 0;
+        int outputTokens = resuming ? resumeState.getOutputTokens() : 0;
+        int cachedTokens = resuming ? resumeState.getCachedTokens() : 0;
+        int reasoningTokens = resuming ? resumeState.getReasoningTokens() : 0;
+        String runId = resuming
+                ? resumeState.getRunId()
+                : "run_" + UUID.randomUUID().toString().replace("-", "");
+        RunOptions effectiveOptions = runOptions == null ? RunOptions.topLevel() : runOptions;
+        // 子代理只能收紧步数，不能借 RunOptions 突破全局上限
+        int effectiveMaxSteps = effectiveOptions.maxSteps() > 0
+                ? Math.min(effectiveOptions.maxSteps(), maxSteps)
+                : maxSteps;
+        String rootRunId = StringUtils.hasText(effectiveOptions.rootRunId())
+                ? effectiveOptions.rootRunId()
+                : runId;
+        // 日志关联：循环内所有日志（含 Planner/工具内部）都带上 runId/sessionId；
+        // traceId/spanId 由 Micrometer Tracing 自己写入 MDC，这里不覆盖。
+        org.slf4j.MDC.put("runId", runId);
+        if (StringUtils.hasText(request.getSessionId())) {
+            org.slf4j.MDC.put("sessionId", request.getSessionId());
+        }
         AgentRun.AgentRunBuilder runBuilder = AgentRun.builder()
-                .runId("run_" + UUID.randomUUID().toString().replace("-", ""))
+                .runId(runId)
                 .sessionId(request.getSessionId())
                 .kbId(request.getKbId())
                 .userGoal(request.getQuestion())
                 // 归属用户：取值走 UserIdHolder——agent 循环可能运行在异步线程，
                 // 直接读 Sa-Token 的 ThreadLocal 会失败（与检索归属过滤同一先例）。
                 // 写 NULL 的历史 run 由 getRunDetail 回退会话消息校验兜底。
-                .ownerUserId(UserIdHolder.get())
+                .ownerUserId(resuming && resumeState.getOwnerUserId() != null
+                        ? resumeState.getOwnerUserId()
+                        : UserIdHolder.get())
+                .traceId(resuming ? resumeState.getTraceId()
+                        : (telemetry == null ? null : telemetry.currentTraceId()))
+                .parentRunId(effectiveOptions.parentRunId())
                 .status("RUNNING")
                 .createdAt(now)
                 .updatedAt(now);
 
         AgentRun initialRun = runBuilder.build();
-        agentRunStore.createRun(initialRun);
-        listener.onRunCreated(initialRun);
+        if (!resuming) {
+            agentRunStore.createRun(initialRun);
+            listener.onRunCreated(initialRun);
+        }
 
-        List<AgentStep> steps = new ArrayList<>();
-        List<AgentPlanItem> plan = List.of();
-        List<ToolCallTraceResponse> toolCalls = new ArrayList<>();
-        List<ReferenceChunkResponse> extraReferences = new ArrayList<>();
-        List<String> supplementalContexts = new ArrayList<>();
+        List<AgentStep> steps = resuming && existingSteps != null
+                ? new ArrayList<>(existingSteps)
+                : new ArrayList<>();
+        List<AgentPlanItem> plan = resuming && resumeState.getPlan() != null
+                ? new ArrayList<>(resumeState.getPlan())
+                : List.of();
+        List<ToolCallTraceResponse> toolCalls = resuming && resumeState.getToolCalls() != null
+                ? new ArrayList<>(resumeState.getToolCalls())
+                : new ArrayList<>();
+        List<ReferenceChunkResponse> extraReferences = resuming && resumeState.getExtraReferences() != null
+                ? new ArrayList<>(resumeState.getExtraReferences())
+                : new ArrayList<>();
+        List<String> supplementalContexts = resuming && resumeState.getSupplementalContexts() != null
+                ? new ArrayList<>(resumeState.getSupplementalContexts())
+                : new ArrayList<>();
 
-        String answerMode = "rag";
-        String finalInstruction = null;
-        String terminalStatus = "SUCCESS";
+        String answerMode = resuming && StringUtils.hasText(resumeState.getAnswerMode())
+                ? resumeState.getAnswerMode()
+                : "rag";
+        String finalInstruction = resuming ? resumeState.getFinalInstruction() : null;
+        String terminalStatus = resuming && StringUtils.hasText(resumeState.getTerminalStatus())
+                ? resumeState.getTerminalStatus()
+                : "SUCCESS";
         // 是否发生过「真实工具执行失败/超时」：循环正常收尾时决定 run 终态是 SUCCESS 还是 PARTIAL。
         // 未知工具与守卫拦截不置位——它们是引导模型自我纠正的信号，不代表本轮答案质量受损。
-        boolean anyHardFailure = false;
-        String currentActionKey = null;
-        Set<String> completedTaskKeys = new LinkedHashSet<>();
+        boolean anyHardFailure = resuming && resumeState.isAnyHardFailure();
+        String currentActionKey = resuming ? resumeState.getCurrentActionKey() : null;
+        Set<String> completedTaskKeys = resuming && resumeState.getCompletedTaskKeys() != null
+                ? new LinkedHashSet<>(resumeState.getCompletedTaskKeys())
+                : new LinkedHashSet<>();
         // 有计划 ≠ 必须逐个执行：信息可能一次检索就被覆盖。跳过是正当行为，但必须留痕，
         // 否则轨迹上无法区分「有意跳过」与「漏做」——见 finish 的 skippedTaskKeys 声明。
-        List<Map<String, Object>> skippedTaskKeys = new ArrayList<>();
-        List<String> unresolvedTaskKeys = new ArrayList<>();
+        List<Map<String, Object>> skippedTaskKeys = resuming && resumeState.getSkippedTaskKeys() != null
+                ? new ArrayList<>(resumeState.getSkippedTaskKeys())
+                : new ArrayList<>();
+        List<String> unresolvedTaskKeys = resuming && resumeState.getUnresolvedTaskKeys() != null
+                ? new ArrayList<>(resumeState.getUnresolvedTaskKeys())
+                : new ArrayList<>();
         // 收敛守卫状态：每个任务已消耗的工具调用次数，以及被守卫拦下的次数
-        Map<String, Integer> toolCallsPerTask = new LinkedHashMap<>();
-        int guardBlockCount = 0;
-        int approvalBlockCount = 0;
+        Map<String, Integer> toolCallsPerTask = resuming && resumeState.getToolCallsPerTask() != null
+                ? new LinkedHashMap<>(resumeState.getToolCallsPerTask())
+                : new LinkedHashMap<>();
+        int guardBlockCount = resuming ? resumeState.getGuardBlockCount() : 0;
+        int approvalBlockCount = resuming ? resumeState.getApprovalBlockCount() : 0;
         // 已用尽检索预算的任务：既不再允许调工具，也不再作为本轮推进目标
-        Set<String> budgetExhaustedTaskKeys = new LinkedHashSet<>();
+        Set<String> budgetExhaustedTaskKeys = resuming && resumeState.getBudgetExhaustedTaskKeys() != null
+                ? new LinkedHashSet<>(resumeState.getBudgetExhaustedTaskKeys())
+                : new LinkedHashSet<>();
+
+        // 快照的静态部分只构建一次；每轮只补可变字段。
+        AgentRunState.AgentRunStateBuilder checkpointBase = AgentRunState.builder()
+                .version(AgentRunState.CURRENT_VERSION)
+                .runId(runId)
+                .ownerUserId(initialRun.getOwnerUserId())
+                .traceId(initialRun.getTraceId())
+                .request(request)
+                .retrievalResult(effectiveRetrieval)
+                .accumulatedDurationMs(accumulatedDurationMs);
+
+        // 恢复：处理「上次进程死在工具执行中间」的待确认调用。
+        // 刻意不自动重放：调用可能已经产生了副作用，重放等于重复执行；
+        // 落一条 INTERRUPTED 步骤把不确定性交给模型核实，比假装成功/失败都安全。
+        if (resuming && resumeState.getPendingToolCall() != null) {
+            PendingToolCall pending = resumeState.getPendingToolCall();
+            boolean completed = steps.stream().anyMatch(step -> pending.getIdempotencyKey() != null
+                    && pending.getIdempotencyKey().equals(step.getIdempotencyKey()));
+            if (!completed) {
+                AgentStep interruptedStep = AgentStep.builder()
+                        .runId(runId)
+                        .stepIndex(pending.getStepIndex())
+                        .stepType("tool_call")
+                        .toolName(pending.getToolName())
+                        .arguments(withTaskKey(
+                                pending.getArguments() == null ? Map.of() : pending.getArguments(),
+                                pending.getTaskKey()))
+                        .reason("Tool call was in flight when the run was interrupted.")
+                        .observationSummary("上一次运行在工具 \"" + pending.getToolName() + "\" 执行期间中断，"
+                                + "该调用结果未知。不要假设它成功或失败；如果它可能产生副作用，请先核实实际状态再决定是否重试。")
+                        .status("INTERRUPTED")
+                        .durationMs(0L)
+                        .idempotencyKey(pending.getIdempotencyKey())
+                        .build();
+                steps.add(interruptedStep);
+                agentRunStore.appendStep(interruptedStep);
+                listener.onStepCompleted(interruptedStep);
+                if (StringUtils.hasText(pending.getTaskKey())) {
+                    toolCallsPerTask.merge(pending.getTaskKey(), 1, Integer::sum);
+                }
+            }
+        }
+
+        // 已收尾的 run（主循环跑完但进程在生成最终回答前挂掉）：不再进循环，直接复用收尾指令。
+        boolean restoringCompletedLoop = resuming && resumeState.isLoopCompleted();
+        int startStepIndex = restoringCompletedLoop ? effectiveMaxSteps + 1
+                : (resuming ? Math.max(0, resumeState.getLastStepIndex()) + 1 : 1);
+        int lastStepIndex = startStepIndex - 1;
 
         try {
-        for (int stepIndex = 1; stepIndex <= maxSteps; stepIndex++) {
+        for (int stepIndex = startStepIndex; stepIndex <= effectiveMaxSteps; stepIndex++) {
+            lastStepIndex = stepIndex;
+            boolean iterationFailed = false;
+            try {
+            // 运行中插话：在每轮 Planner 决策前统一取出，作为 steering 步骤进入本轮视图。
+            // 放在钩子之前，让压缩/守卫看到的是「包含用户最新意图」的轨迹。
+            drainSteeringMessages(initialRun.getRunId(), stepIndex, steps, listener);
             if (isCancelled(cancelSignal, terminalStatus)) {
                 terminalStatus = "CANCELLED";
                 finalInstruction = summaryFrom(finalInstruction, "用户取消了操作，请基于已有结果进行简洁总结。");
@@ -226,7 +436,7 @@ public class AgentRuntimeService {
             PlannerDecision decision = decideNextAction(
                     request,
                     history,
-                    retrievalResult,
+                    effectiveRetrieval,
                     plannerView,
                     plan,
                     completedTaskKeys
@@ -470,6 +680,19 @@ public class AgentRuntimeService {
                 }
 
                 long startTime = System.currentTimeMillis();
+                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":"
+                        + UUID.randomUUID().toString().replace("-", "");
+                // 执行前落快照：进程若死在这个工具调用里，恢复器能知道「哪个调用在飞行中」，
+                // 从而把结果未知如实交给模型，而不是静默当它没发生过。
+                saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys,
+                        skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask, guardBlockCount,
+                        approvalBlockCount, budgetExhaustedTaskKeys, answerMode, finalInstruction,
+                        false, terminalStatus, stepIndex, llmCalls, inputTokens, outputTokens,
+                        cachedTokens, reasoningTokens, anyHardFailure, toolCalls, extraReferences,
+                        supplementalContexts,
+                        new PendingToolCall(executor.getToolName(), new LinkedHashMap<>(normalizedArguments),
+                                currentActionKey, stepIndex, idempotencyKey, System.currentTimeMillis()),
+                        accumulatedDurationMs, loopStartMs);
                 ToolExecutionResult toolResult;
                 String status = "SUCCESS";
                 String observationSummary;
@@ -489,14 +712,22 @@ public class AgentRuntimeService {
 
                 try {
                     toolResult = callWithTimeout(toolTimeoutMs, "tool \"" + executor.getToolName() + "\" execution",
-                            () -> executor.execute(
-                                    normalizedArguments,
-                                    ToolContext.builder()
-                                            .request(request)
-                                            .history(history)
-                                            .retrievedChunks(retrievalResult.getChunks())
-                                            .build()
-                            ));
+                            () -> {
+                                Supplier<ToolExecutionResult> action = () -> executor.execute(
+                                        normalizedArguments,
+                                        ToolContext.builder()
+                                                .request(request)
+                                                .history(history)
+                                                .retrievedChunks(effectiveRetrieval.getChunks())
+                                                .parentRunId(runId)
+                                                .rootRunId(rootRunId)
+                                                .depth(effectiveOptions.depth())
+                                                .build()
+                                );
+                                return telemetry == null
+                                        ? action.get()
+                                        : telemetry.traceTool(executor.getToolName(), executor.getSource(), action);
+                            });
                     observationSummary = summaryFrom(toolResult.getObservation(), toolResult.getSummary());
                     if (toolResult.getTrace() != null) {
                         toolTrace = toolResult.getTrace();
@@ -546,12 +777,22 @@ public class AgentRuntimeService {
                         .observationSummary(observationSummary)
                         .status(status)
                         .durationMs(System.currentTimeMillis() - startTime)
+                        .idempotencyKey(idempotencyKey)
                         .build();
                 steps.add(step);
                 agentRunStore.appendStep(step);
                 listener.onStepCompleted(step);
                 listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
                         List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
+                if (auditService != null) {
+                    Map<String, Object> detail = new LinkedHashMap<>();
+                    detail.put("taskKey", currentActionKey == null ? "" : currentActionKey);
+                    detail.put("durationMs", step.getDurationMs());
+                    if (toolTrace != null && toolTrace.getFailureType() != null) {
+                        detail.put("failureType", toolTrace.getFailureType());
+                    }
+                    auditService.record("tool.call", "tool", executor.getToolName(), status, detail);
+                }
 
                 // 计入本任务的调用预算：失败也算——否则失败重试会把守卫绕过去
                 if (StringUtils.hasText(currentActionKey)) {
@@ -560,6 +801,21 @@ public class AgentRuntimeService {
             }
             if (abortRun) {
                 break;
+            }
+            } catch (RuntimeException | Error iterationException) {
+                iterationFailed = true;
+                throw iterationException;
+            } finally {
+                // 每一轮结束（含 continue/break）都刷新快照：正常路径下这就是「下一步从哪继续」，
+                // 崩溃路径下恢复器据此把损失限制在「最多重做一轮 Planner 决策」。
+                if (!iterationFailed) {
+                    saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys,
+                            skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask, guardBlockCount,
+                            approvalBlockCount, budgetExhaustedTaskKeys, answerMode, finalInstruction,
+                            false, terminalStatus, stepIndex, llmCalls, inputTokens, outputTokens,
+                            cachedTokens, reasoningTokens, anyHardFailure, toolCalls, extraReferences,
+                            supplementalContexts, null, accumulatedDurationMs, loopStartMs);
+                }
             }
         }
 
@@ -573,37 +829,66 @@ public class AgentRuntimeService {
                 throw runtimeException;
             }
             throw new IllegalStateException(loopException);
+        } finally {
+            // 无论正常结束还是异常退出，都不能把插话留在队列里跨运行复用
+            if (steeringQueue != null) {
+                steeringQueue.clear(runId);
+            }
+            // MDC 是线程本地：agent 循环可能跑在请求线程或虚拟线程池线程上，
+            // 不清理会污染后续复用同一线程的任务
+            org.slf4j.MDC.remove("runId");
+            org.slf4j.MDC.remove("sessionId");
         }
 
         // 终态裁决：显式成功收尾（finish / respond_with_gap）时，run 状态只反映真实失败——
         // 否则循环早期一次工具失败会把最终正常收尾的 run 永远钉在 PARTIAL，与事实不符。
         // 非正常收尾路径（步数耗尽、预算/授权兜底、取消）维持循环内已设置的终态不变。
-        boolean finishedCleanly = steps.stream().anyMatch(step ->
-                ("finish".equalsIgnoreCase(step.getStepType())
-                        || "respond_with_gap".equalsIgnoreCase(step.getStepType()))
-                        && "SUCCESS".equalsIgnoreCase(step.getStatus()));
-        if (finishedCleanly) {
-            terminalStatus = anyHardFailure ? "PARTIAL" : "SUCCESS";
-        } else if (anyHardFailure && "SUCCESS".equals(terminalStatus)) {
-            terminalStatus = "PARTIAL";
-        }
-        long executedActionCount = steps.stream()
-                .filter(step -> !"plan".equalsIgnoreCase(step.getStepType()))
-                .count();
-        if (executedActionCount >= maxSteps && steps.stream().noneMatch(step -> "finish".equalsIgnoreCase(step.getStepType()) || "respond_with_gap".equalsIgnoreCase(step.getStepType()))) {
-            finalInstruction = summaryFrom(finalInstruction, "Agent reached the max step limit. Summarize what is known and state remaining uncertainty.");
-            terminalStatus = "PARTIAL";
+        // 恢复「已收尾的循环」时跳过裁决：快照里的终态与收尾指令就是当时的事实，
+        // 不能因为重放判定逻辑把它改写成另一套说法。
+        if (!restoringCompletedLoop) {
+            boolean finishedCleanly = steps.stream().anyMatch(step ->
+                    ("finish".equalsIgnoreCase(step.getStepType())
+                            || "respond_with_gap".equalsIgnoreCase(step.getStepType()))
+                            && "SUCCESS".equalsIgnoreCase(step.getStatus()));
+            if (finishedCleanly) {
+                terminalStatus = anyHardFailure ? "PARTIAL" : "SUCCESS";
+            } else if (anyHardFailure && "SUCCESS".equals(terminalStatus)) {
+                terminalStatus = "PARTIAL";
+            }
+            long executedActionCount = steps.stream()
+                    .filter(step -> !"plan".equalsIgnoreCase(step.getStepType()))
+                    // 插话是用户输入而非 Agent 动作，不能算进步数预算
+                    .filter(step -> !"steering".equalsIgnoreCase(step.getStepType()))
+                    .count();
+            if (executedActionCount >= effectiveMaxSteps && steps.stream().noneMatch(step -> "finish".equalsIgnoreCase(step.getStepType()) || "respond_with_gap".equalsIgnoreCase(step.getStepType()))) {
+                finalInstruction = summaryFrom(finalInstruction, "Agent reached the max step limit. Summarize what is known and state remaining uncertainty.");
+                terminalStatus = "PARTIAL";
+            }
         }
 
-        List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(retrievalResult.getChunks(), extraReferences);
+        // 主循环收尾快照：此刻进程若在生成最终回答前挂掉，重启后可直接复用收尾指令，
+        // 不必重新跑一遍 Planner（也就不会重复消耗 token）。
+        saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys, skippedTaskKeys,
+                unresolvedTaskKeys, toolCallsPerTask, guardBlockCount, approvalBlockCount,
+                budgetExhaustedTaskKeys, answerMode, finalInstruction, true, terminalStatus,
+                lastStepIndex, llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
+                anyHardFailure, toolCalls, extraReferences, supplementalContexts, null,
+                accumulatedDurationMs, loopStartMs);
+
+        List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(effectiveRetrieval.getChunks(), extraReferences);
 
         AgentRun run = runBuilder
                 .status(terminalStatus)
                 .updatedAt(LocalDateTime.now())
                 .build();
 
-        long loopDurationMs = System.currentTimeMillis() - loopStartMs;
-        RunUsage usage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens, loopDurationMs);
+        long loopDurationMs = accumulatedDurationMs + (System.currentTimeMillis() - loopStartMs);
+        RunUsage baseUsage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens, loopDurationMs);
+        java.math.BigDecimal costUsd = costCalculator == null
+                ? java.math.BigDecimal.ZERO
+                : costCalculator.estimate(baseUsage);
+        RunUsage usage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
+                loopDurationMs, costUsd);
         int cacheHitRate = inputTokens > 0 ? Math.round(cachedTokens * 100f / inputTokens) : 0;
         log.info("Agent loop finished: runId={}, status={}, steps={}, llmCalls={}, "
                         + "inputTokens={} (cached={}, hitRate={}%), outputTokens={} (reasoning={}), loopDurationMs={}",
@@ -618,12 +903,44 @@ public class AgentRuntimeService {
                 .steps(steps)
                 .toolCalls(toolCalls)
                 .references(references)
-                .retrievalResult(retrievalResult)
+                .retrievalResult(effectiveRetrieval)
                 .supplementalContexts(List.copyOf(supplementalContexts))
                 .finalInstruction(finalInstruction)
                 .answerMode(answerMode)
                 .usage(usage)
                 .build();
+    }
+
+    /**
+     * 取走并落库当前 run 的全部插话。
+     *
+     * <p>每条插话落成一条 {@code steering} 步骤（status=INFO）：Planner 的
+     * ObservationBuilder 会把 stepType + observationSummary 渲染进下一轮输入，
+     * 从而让模型看到「用户刚补充了什么」。同时通过监听器发 SSE 事件供前端即时展示。</p>
+     */
+    private void drainSteeringMessages(String runId,
+                                        int stepIndex,
+                                        List<AgentStep> steps,
+                                        AgentRuntimeListener listener) {
+        if (steeringQueue == null) {
+            return;
+        }
+        List<AgentSteeringQueue.SteeringMessage> messages = steeringQueue.drain(runId);
+        for (AgentSteeringQueue.SteeringMessage message : messages) {
+            AgentStep step = AgentStep.builder()
+                    .runId(runId)
+                    .stepIndex(stepIndex)
+                    .stepType("steering")
+                    .reason("User sent a steering message while the run was in progress.")
+                    .observationSummary("用户插话（本轮决策必须优先考虑）：" + message.message())
+                    .status("INFO")
+                    .durationMs(0L)
+                    .build();
+            steps.add(step);
+            agentRunStore.appendStep(step);
+            listener.onStepCompleted(step);
+            listener.onSteering(runId, message.message());
+        }
     }
 
     /**
@@ -666,6 +983,77 @@ public class AgentRuntimeService {
                 log.warn("Failed to persist synthetic hook step (runId={}): {}",
                         runId, persistException.getMessage());
             }
+        }
+    }
+
+    /**
+     * 组装并持久化一份运行快照。
+     *
+     * <p>参数看着多，但都是循环内真实的可变状态；集中在一个方法里，
+     * 比在循环各处零散写 UPDATE 更容易保证「字段没有漏存」。</p>
+     *
+     * <p>快照写失败不会中断运行（{@link AgentRunStore#saveCheckpoint} 内部吞掉异常）：
+     * 可恢复性是增强能力，不能反过来成为主链路的故障源。</p>
+     */
+    private void saveCheckpoint(AgentRunState.AgentRunStateBuilder base,
+                                List<AgentPlanItem> plan,
+                                String currentActionKey,
+                                Set<String> completedTaskKeys,
+                                List<Map<String, Object>> skippedTaskKeys,
+                                List<String> unresolvedTaskKeys,
+                                Map<String, Integer> toolCallsPerTask,
+                                int guardBlockCount,
+                                int approvalBlockCount,
+                                Set<String> budgetExhaustedTaskKeys,
+                                String answerMode,
+                                String finalInstruction,
+                                boolean loopCompleted,
+                                String terminalStatus,
+                                int lastStepIndex,
+                                int llmCalls,
+                                int inputTokens,
+                                int outputTokens,
+                                int cachedTokens,
+                                int reasoningTokens,
+                                boolean anyHardFailure,
+                                List<ToolCallTraceResponse> toolCalls,
+                                List<ReferenceChunkResponse> extraReferences,
+                                List<String> supplementalContexts,
+                                PendingToolCall pendingToolCall,
+                                long accumulatedDurationMs,
+                                long loopStartMs) {
+        try {
+            AgentRunState state = base
+                    .plan(plan == null ? List.of() : new ArrayList<>(plan))
+                    .currentActionKey(currentActionKey)
+                    .completedTaskKeys(new ArrayList<>(completedTaskKeys))
+                    .skippedTaskKeys(new ArrayList<>(skippedTaskKeys))
+                    .unresolvedTaskKeys(new ArrayList<>(unresolvedTaskKeys))
+                    .toolCallsPerTask(new LinkedHashMap<>(toolCallsPerTask))
+                    .guardBlockCount(guardBlockCount)
+                    .approvalBlockCount(approvalBlockCount)
+                    .budgetExhaustedTaskKeys(new ArrayList<>(budgetExhaustedTaskKeys))
+                    .answerMode(answerMode)
+                    .finalInstruction(finalInstruction)
+                    .loopCompleted(loopCompleted)
+                    .terminalStatus(terminalStatus)
+                    .lastStepIndex(lastStepIndex)
+                    .llmCalls(llmCalls)
+                    .inputTokens(inputTokens)
+                    .outputTokens(outputTokens)
+                    .cachedTokens(cachedTokens)
+                    .reasoningTokens(reasoningTokens)
+                    .accumulatedDurationMs(accumulatedDurationMs + (System.currentTimeMillis() - loopStartMs))
+                    .anyHardFailure(anyHardFailure)
+                    .toolCalls(new ArrayList<>(toolCalls))
+                    .extraReferences(new ArrayList<>(extraReferences))
+                    .supplementalContexts(new ArrayList<>(supplementalContexts))
+                    .pendingToolCall(pendingToolCall)
+                    .build();
+            agentRunStore.saveCheckpoint(state);
+        } catch (Exception checkpointException) {
+            // 快照组装/写入失败都不能影响主循环：可恢复性是增强能力，不是正确性前提。
+            log.warn("Failed to build checkpoint: {}", checkpointException.getMessage());
         }
     }
 
@@ -1112,5 +1500,20 @@ public class AgentRuntimeService {
 
     /** 一次 Planner 决策内待执行的工具调用（主调用与同响应的附加调用统一表示） */
     private record PlannedToolCall(String toolName, Map<String, Object> arguments) {
+    }
+
+    /**
+     * 单次运行的附加选项。
+     *
+     * @param maxSteps    本 run 的步数上限；<=0 表示沿用全局 app.agent.max-steps（只会收紧，不会被放大）
+     * @param parentRunId 父 run id（顶层为 null）
+     * @param rootRunId   最顶层 run id；为 null 时由运行时用自身 runId 填充
+     * @param depth       层级（顶层 0）；子代理执行器据此阻止无限递归
+     */
+    public record RunOptions(int maxSteps, String parentRunId, String rootRunId, int depth) {
+
+        public static RunOptions topLevel() {
+            return new RunOptions(0, null, null, 0);
+        }
     }
 }

@@ -133,6 +133,7 @@ public class AgentStepHistoryService {
                 .observationSummary(entity.getObservationSummary())
                 .status(entity.getStatus())
                 .durationMs(entity.getDurationMs())
+                .idempotencyKey(entity.getIdempotencyKey())
                 .build();
     }
 

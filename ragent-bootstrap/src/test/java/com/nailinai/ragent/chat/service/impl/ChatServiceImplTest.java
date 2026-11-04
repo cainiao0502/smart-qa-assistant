@@ -1,8 +1,12 @@
 package com.nailinai.ragent.chat.service.impl;
 
 import com.nailinai.ragent.agent.AgentRunStore;
+import com.nailinai.ragent.agent.AgentSteeringQueue;
 import com.nailinai.ragent.agent.ChatAgentOrchestrator;
 import com.nailinai.ragent.agent.FinalAnswerComposer;
+import com.nailinai.ragent.agent.dto.AgentRunState;
+import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.entity.AgentRunEntity;
 import com.nailinai.ragent.chat.guardrail.GuardrailManager;
 import com.nailinai.ragent.chat.guardrail.GuardrailResult;
 import com.nailinai.ragent.chat.intent.IntentClassifier;
@@ -205,6 +209,141 @@ class ChatServiceImplTest {
         assertThatThrownBy(() -> service.chat(buildRequest()))
                 .isInstanceOf(RuntimeException.class);
         verify(sessionExecutionGuard).release(anyString());
+    }
+
+    @Test
+    @DisplayName("恢复：非 INTERRUPTED 状态拒绝，且不占用会话锁")
+    void resumeNotInterrupted_shouldThrowConflictBeforeLock() {
+        AgentRunEntity run = buildRun("SUCCESS");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+
+        assertThatThrownBy(() -> service.resumeRun("run-1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+        verify(sessionExecutionGuard, never()).tryAcquire(anyString());
+    }
+
+    @Test
+    @DisplayName("恢复：上一次已保存助手消息时只补终态，不重复调用模型")
+    void resumeWithExistingAnswer_shouldBeIdempotent() {
+        AgentRunEntity run = buildRun("INTERRUPTED");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(buildResumeState());
+        when(agentRunStore.getSteps("run-1")).thenReturn(List.of());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        ChatMessage saved = new ChatMessage();
+        saved.setContent("进程挂掉前已写入的回答");
+        when(chatMessageMapper.selectAssistantByRunId("run-1")).thenReturn(saved);
+
+        ChatResponse response = service.resumeRun("run-1");
+
+        assertThat(response.getAnswer()).isEqualTo("进程挂掉前已写入的回答");
+        verify(agentRunStore).completeRun(
+                org.mockito.ArgumentMatchers.eq("run-1"),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.eq("进程挂掉前已写入的回答"),
+                any());
+        verify(chatAgentOrchestrator, never()).resume(any(), any(), any(), any());
+        verify(memoryService, never()).saveAssistantMessage(anyString(), any(), anyString(), anyString(), anyString(), anyString());
+        verify(sessionExecutionGuard).release("sess-1");
+    }
+
+    @Test
+    @DisplayName("恢复：正常路径继续循环、落库回答并释放会话锁")
+    void resume_shouldContinueRunAndPersistAnswer() {
+        AgentRunEntity run = buildRun("INTERRUPTED");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(buildResumeState());
+        when(agentRunStore.getSteps("run-1")).thenReturn(List.of(
+                AgentStep.builder().runId("run-1").stepIndex(1).stepType("tool_call").status("SUCCESS").build()));
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        when(chatMessageMapper.selectAssistantByRunId("run-1")).thenReturn(null);
+        when(chatAgentOrchestrator.resume(any(), any(), any(), any())).thenReturn(buildOrchestration());
+        when(finalAnswerComposer.composeAnswer("final prompt")).thenReturn("恢复后的回答");
+
+        ChatResponse response = service.resumeRun("run-1");
+
+        assertThat(response.getAnswer()).isEqualTo("恢复后的回答");
+        assertThat(response.getRunStatus()).isEqualTo("SUCCESS");
+        verify(agentRunStore).markResumed("run-1");
+        verify(agentRunStore).completeRun(
+                org.mockito.ArgumentMatchers.eq("run-1"),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.eq("恢复后的回答"),
+                any());
+        verify(memoryService).saveAssistantMessage(
+                org.mockito.ArgumentMatchers.eq("sess-1"),
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq("run-1"),
+                org.mockito.ArgumentMatchers.eq("恢复后的回答"),
+                anyString(), anyString());
+        verify(sessionExecutionGuard).release("sess-1");
+    }
+
+    @Test
+    @DisplayName("恢复：会话正被其他请求占用时返回 CONFLICT")
+    void resumeSessionBusy_shouldThrowConflict() {
+        AgentRunEntity run = buildRun("INTERRUPTED");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(false);
+
+        assertThatThrownBy(() -> service.resumeRun("run-1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+        verify(agentRunStore, never()).markResumed(anyString());
+    }
+
+    @Test
+    @DisplayName("插话：运行中入队成功；运行已结束返回 CONFLICT")
+    void steerRun_shouldEnqueueOnlyWhileRunning() {
+        AgentSteeringQueue queue = new AgentSteeringQueue(5);
+        service.setSteeringQueue(queue);
+
+        AgentRunEntity running = buildRun("RUNNING");
+        when(agentRunStore.getRun("run-1")).thenReturn(running);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+
+        assertThat(service.steerRun("run-1", "只查 2026 年")).isTrue();
+        assertThat(queue.queueSize("run-1")).isEqualTo(1);
+
+        AgentRunEntity finished = buildRun("SUCCESS");
+        when(agentRunStore.getRun("run-2")).thenReturn(finished);
+        assertThatThrownBy(() -> service.steerRun("run-2", "迟到的插话"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    private AgentRunEntity buildRun(String status) {
+        AgentRunEntity run = new AgentRunEntity();
+        run.setRunId("run-1");
+        run.setSessionId("sess-1");
+        run.setStatus(status);
+        // owner 为 NULL 时走会话消息归属校验；空会话直接放行（与 getRunDetail 同口径）
+        run.setOwnerUserId(null);
+        return run;
+    }
+
+    private AgentRunState buildResumeState() {
+        ChatRequest request = buildRequest();
+        return AgentRunState.builder()
+                .runId("run-1")
+                .request(request)
+                .retrievalResult(RetrievalResult.builder()
+                        .originalQuery("测试问题")
+                        .effectiveQuery("测试问题")
+                        .chunks(List.of())
+                        .build())
+                .plan(List.of())
+                .lastStepIndex(1)
+                .terminalStatus("SUCCESS")
+                .build();
     }
 
     private ChatRequest buildRequest() {
