@@ -28,6 +28,7 @@ import KnowledgeBaseView from '@/views/KnowledgeBaseView.vue'
 import McpView from '@/views/McpView.vue'
 import SkillView from '@/views/SkillView.vue'
 import PromptTemplatePanel from '@/views/manage/PromptTemplatePanel.vue'
+import KbRetrievalConfigPanel from '@/views/manage/KbRetrievalConfigPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -38,7 +39,8 @@ const tabs = [
   { key: 'kb', label: '知识库', component: KnowledgeBaseView, adminOnly: false },
   { key: 'mcp', label: 'MCP 服务', component: McpView, adminOnly: true },
   { key: 'skills', label: 'Skill', component: SkillView, adminOnly: true },
-  { key: 'prompts', label: 'Prompt', component: PromptTemplatePanel, adminOnly: true }
+  { key: 'prompts', label: 'Prompt', component: PromptTemplatePanel, adminOnly: true },
+  { key: 'retrieval', label: '检索配置', component: KbRetrievalConfigPanel, adminOnly: true }
 ]
 
 const visibleTabs = computed(() => tabs.filter((t) => !t.adminOnly || isAdmin.value))

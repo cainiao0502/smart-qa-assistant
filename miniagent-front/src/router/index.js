@@ -69,7 +69,7 @@ router.beforeEach((to, from, next) => {
 
   // 平台级管理 tab（MCP / Skill / Prompt）仅管理员可见；普通用户越权访问 tab 时回落知识库。
   // 这只是体验层拦截，真正的权限墙在服务端拦截器（普通用户直连接口返回 403）
-  if (to.path === '/manage' && ['mcp', 'skills', 'prompts'].includes(String(to.query.tab || ''))) {
+  if (to.path === '/manage' && ['mcp', 'skills', 'prompts', 'retrieval'].includes(String(to.query.tab || ''))) {
     const role = tokenStore.getUser()?.role
     if (role !== 'admin') {
       next({ path: '/manage', query: { tab: 'kb' } })

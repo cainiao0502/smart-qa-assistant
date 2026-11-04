@@ -169,6 +169,12 @@ export const metricsApi = {
   myUsage: (params) => api.get('/me/usage', { params }),
 }
 
+export const kbRetrievalApi = {
+  get: (kbId) => api.get(`/admin/kb/${kbId}/retrieval-config`),
+  update: (kbId, data) => api.put(`/admin/kb/${kbId}/retrieval-config`, data),
+  reset: (kbId) => api.delete(`/admin/kb/${kbId}/retrieval-config`),
+}
+
 export const promptAdminApi = {
   list: () => api.get('/admin/prompts'),
   get: (key) => api.get(`/admin/prompts/${encodeURIComponent(key)}`),
