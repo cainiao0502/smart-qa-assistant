@@ -50,7 +50,8 @@ public class RerankApiClient implements RerankClient {
         HttpClient.Builder httpClientBuilder = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10));
         // Jina/Cohere 等海外 rerank 服务需走代理（HTTPS_PROXY），与 chat 客户端同一探测优先级
-        com.nailinai.ragent.infra.http.HttpProxySupport.configureProxy(httpClientBuilder, true);
+        com.nailinai.ragent.infra.http.HttpProxySupport.configureProxy(
+                httpClientBuilder, true, com.nailinai.ragent.infra.http.HttpProxySupport.hostOf(baseUrl));
         HttpClient httpClient = httpClientBuilder.build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(Duration.ofMillis(this.timeoutMs));

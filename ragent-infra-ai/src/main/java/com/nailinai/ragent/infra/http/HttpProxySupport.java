@@ -31,6 +31,17 @@ public final class HttpProxySupport {
      * @param https 目标是否为 https（决定系统属性前缀与默认环境变量）
      */
     public static void configureProxy(HttpClient.Builder builder, boolean https) {
+        configureProxy(builder, https, null);
+    }
+
+    /**
+     * @param targetHost 目标主机；用于 NO_PROXY / no_proxy 匹配（null 表示不做 bypass 判断）
+     */
+    public static void configureProxy(HttpClient.Builder builder, boolean https, String targetHost) {
+        if (shouldBypassProxy(targetHost, noProxyEnv())) {
+            log.info("Bypassing outbound proxy for target host {} (NO_PROXY)", targetHost);
+            return;
+        }
         String prefix = https ? "https" : "http";
         String host = System.getProperty(prefix + ".proxyHost");
         String port = System.getProperty(prefix + ".proxyPort");
@@ -62,5 +73,52 @@ public final class HttpProxySupport {
                 log.warn("Invalid proxy port '{}', proxy disabled", port);
             }
         }
+    }
+
+    /** 简化 URL 主机解析；失败返回 null。 */
+    public static String hostOf(String url) {
+        if (url == null || url.isBlank()) {
+            return null;
+        }
+        try {
+            return java.net.URI.create(url).getHost();
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    static boolean shouldBypassProxy(String targetHost, String noProxy) {
+        if (targetHost == null || targetHost.isBlank() || noProxy == null || noProxy.isBlank()) {
+            return false;
+        }
+        String host = targetHost.trim().toLowerCase();
+        for (String rawEntry : noProxy.split(",")) {
+            String entry = rawEntry.trim().toLowerCase();
+            if (entry.isEmpty()) {
+                continue;
+            }
+            if ("*".equals(entry)) {
+                return true;
+            }
+            int colon = entry.indexOf(':');
+            if (colon > 0) {
+                entry = entry.substring(0, colon);
+            }
+            if (entry.startsWith(".")) {
+                entry = entry.substring(1);
+            }
+            if (host.equals(entry) || host.endsWith("." + entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String noProxyEnv() {
+        String value = System.getenv("NO_PROXY");
+        if (value == null || value.isBlank()) {
+            value = System.getenv("no_proxy");
+        }
+        return value;
     }
 }

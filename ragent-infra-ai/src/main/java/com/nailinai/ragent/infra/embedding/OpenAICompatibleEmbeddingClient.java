@@ -53,7 +53,9 @@ public class OpenAICompatibleEmbeddingClient implements EmbeddingClient {
         // 与 chat/rerank 客户端共用同一探测优先级（HttpProxySupport）
         java.net.http.HttpClient.Builder httpClientBuilder = java.net.http.HttpClient.newBuilder()
                 .connectTimeout(java.time.Duration.ofSeconds(15));
-        com.nailinai.ragent.infra.http.HttpProxySupport.configureProxy(httpClientBuilder, baseUrl.startsWith("https"));
+        com.nailinai.ragent.infra.http.HttpProxySupport.configureProxy(
+                httpClientBuilder, baseUrl.startsWith("https"),
+                com.nailinai.ragent.infra.http.HttpProxySupport.hostOf(baseUrl));
         org.springframework.http.client.JdkClientHttpRequestFactory requestFactory =
                 new org.springframework.http.client.JdkClientHttpRequestFactory(httpClientBuilder.build());
         requestFactory.setReadTimeout(java.time.Duration.ofSeconds(30));

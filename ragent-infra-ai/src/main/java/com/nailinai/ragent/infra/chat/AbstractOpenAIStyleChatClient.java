@@ -607,46 +607,7 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
 
     private static void configureProxy(HttpClient.Builder builder, String targetUrl) {
         boolean isHttps = targetUrl != null && targetUrl.startsWith("https");
-        String host = null;
-        int port = -1;
-
-        // 1. Try Java system properties (set via -Dhttps.proxyHost, -Dhttps.proxyPort)
-        String sysPropPrefix = isHttps ? "https" : "http";
-        String sysHost = System.getProperty(sysPropPrefix + ".proxyHost");
-        String sysPort = System.getProperty(sysPropPrefix + ".proxyPort");
-        if (sysHost != null && !sysHost.isBlank()) {
-            host = sysHost;
-            try { port = Integer.parseInt(sysPort); } catch (Exception ignored) { }
-        }
-
-        // 2. Try environment variables (HTTPS_PROXY / HTTP_PROXY / https_proxy / http_proxy)
-        if (host == null || port <= 0) {
-            String envProxy = isHttps
-                    ? System.getenv("HTTPS_PROXY")
-                    : System.getenv("HTTP_PROXY");
-            if (envProxy == null || envProxy.isBlank()) {
-                envProxy = isHttps
-                        ? System.getenv("https_proxy")
-                        : System.getenv("http_proxy");
-            }
-            if (envProxy != null && !envProxy.isBlank()) {
-                try {
-                    URI proxyUri = URI.create(envProxy);
-                    String envHost = proxyUri.getHost();
-                    int envPort = proxyUri.getPort();
-                    if (envHost != null) {
-                        host = envHost;
-                        port = envPort;
-                    }
-                } catch (Exception ex) {
-                    log.warn("Failed to parse proxy from env: {}", envProxy, ex);
-                }
-            }
-        }
-
-        if (host != null && port > 0) {
-            builder.proxy(ProxySelector.of(new InetSocketAddress(host, port)));
-            log.info("Using proxy {}:{} for LLM requests to {}", host, port, targetUrl);
-        }
+        com.nailinai.ragent.infra.http.HttpProxySupport.configureProxy(
+                builder, isHttps, com.nailinai.ragent.infra.http.HttpProxySupport.hostOf(targetUrl));
     }
 }
