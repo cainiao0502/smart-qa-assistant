@@ -7,7 +7,9 @@ const MAX_SESSIONS = 12
 // 存储键按用户隔离：换账号 / 换数据库后，旧账号的会话列表不会串到新账号的侧栏
 function storageKey() {
   const user = tokenStore.getUser()
-  return user && user.id ? `${STORAGE_KEY}:${user.id}` : `${STORAGE_KEY}:guest`
+  // LoginView 存的是 userId（后端字段），部分旧数据可能用 id；两者都兼容
+  const userId = user && (user.id ?? user.userId)
+  return userId ? `${STORAGE_KEY}:${userId}` : `${STORAGE_KEY}:guest`
 }
 
 function parseStoredSessions() {

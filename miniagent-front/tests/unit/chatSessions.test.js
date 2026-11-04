@@ -40,11 +40,13 @@ describe('chatSessions', () => {
     unsubscribe()
   })
 
-  it('按用户隔离存储：换账号看不到旧会话', () => {
+  it('按用户隔离存储：换账号看不到旧会话（兼容 userId 字段）', () => {
+    tokenStore.setUser({ userId: 1, username: 'alice' })
     upsertRecentSession({ id: 'alice-session', title: 'Alice' })
     expect(listRecentSessions()).toHaveLength(1)
 
-    tokenStore.setUser({ id: 2, username: 'bob' })
+    tokenStore.setUser({ userId: 2, username: 'bob' })
     expect(listRecentSessions()).toHaveLength(0)
+    expect(localStorage.getItem('miniagent-chat-sessions:1')).toContain('alice-session')
   })
 })
