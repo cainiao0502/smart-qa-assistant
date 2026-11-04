@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS document_chunk (
     token_estimate INT NOT NULL DEFAULT 0,
     paragraph_index INT DEFAULT 0,
     -- 维度必须与 ai.embedding 所选模型的输出维度一致，换模型时需同步修改此处并重建索引：
-    --   Qwen/Qwen3-Embedding-0.6B (SiliconFlow) = 1024
+    --   Qwen/Qwen3-Embedding-0.6B = 1024
     --   text-embedding-ada-002 / MiniMax embo-01 = 1536
     embedding VECTOR(1024) NOT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
