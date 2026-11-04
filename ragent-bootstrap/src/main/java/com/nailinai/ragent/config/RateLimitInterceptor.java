@@ -29,6 +29,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final long authWindowMs;
     private final int uploadMaxRequests;
     private final long uploadWindowMs;
+    private final int openaiMaxRequests;
+    private final long openaiWindowMs;
     /** 所有桶里最大的窗口，用于过期清理的保守 cutoff。 */
     private final long maxWindowMs;
     private final Map<String, WindowCounter> counters = new ConcurrentHashMap<>();
@@ -42,14 +44,19 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             @Value("${app.ratelimit.auth.max:20}") int authMaxRequests,
             @Value("${app.ratelimit.auth.window-seconds:60}") int authWindowSeconds,
             @Value("${app.ratelimit.upload.max:10}") int uploadMaxRequests,
-            @Value("${app.ratelimit.upload.window-seconds:60}") int uploadWindowSeconds) {
+            @Value("${app.ratelimit.upload.window-seconds:60}") int uploadWindowSeconds,
+            @Value("${app.ratelimit.openai.max:60}") int openaiMaxRequests,
+            @Value("${app.ratelimit.openai.window-seconds:60}") int openaiWindowSeconds) {
         this.maxRequests = maxRequests;
         this.windowMs = windowSeconds * 1000L;
         this.authMaxRequests = authMaxRequests;
         this.authWindowMs = authWindowSeconds * 1000L;
         this.uploadMaxRequests = uploadMaxRequests;
         this.uploadWindowMs = uploadWindowSeconds * 1000L;
-        this.maxWindowMs = Math.max(windowMs, Math.max(authWindowMs, uploadWindowMs));
+        this.openaiMaxRequests = openaiMaxRequests;
+        this.openaiWindowMs = openaiWindowSeconds * 1000L;
+        this.maxWindowMs = Math.max(windowMs,
+                Math.max(authWindowMs, Math.max(uploadWindowMs, openaiWindowMs)));
     }
 
     @Autowired(required = false)
@@ -123,7 +130,13 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         response.setStatus(429);
         response.setContentType("application/json;charset=UTF-8");
         try {
-            response.getWriter().write("{\"code\":429,\"message\":\"请求过于频繁，请稍后再试\"}");
+            if ("openai".equals(bucket)) {
+                // /v1 客户端按 OpenAI 错误格式解析
+                response.getWriter().write("{\"error\":{\"message\":\"Rate limit exceeded\","
+                        + "\"type\":\"rate_limit_error\",\"param\":null,\"code\":\"rate_limit_exceeded\"}}");
+            } else {
+                response.getWriter().write("{\"code\":429,\"message\":\"请求过于频繁，请稍后再试\"}");
+            }
             response.getWriter().flush();
         } catch (Exception ignored) {
         }
@@ -166,6 +179,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 || path.startsWith("/api/documents/")) {
             return "upload";
         }
+        if (path.startsWith("/v1/")) {
+            return "openai";
+        }
         return "chat";
     }
 
@@ -173,6 +189,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         return switch (bucket) {
             case "auth" -> authWindowMs;
             case "upload" -> uploadWindowMs;
+            case "openai" -> openaiWindowMs;
             default -> windowMs;
         };
     }
@@ -181,6 +198,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         return switch (bucket) {
             case "auth" -> authMaxRequests;
             case "upload" -> uploadMaxRequests;
+            case "openai" -> openaiMaxRequests;
             default -> maxRequests;
         };
     }

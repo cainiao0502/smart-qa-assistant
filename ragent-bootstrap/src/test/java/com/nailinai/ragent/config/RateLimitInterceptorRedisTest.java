@@ -29,7 +29,7 @@ class RateLimitInterceptorRedisTest {
         redisTemplate = mock(StringRedisTemplate.class);
         valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        interceptor = new RateLimitInterceptor(10, 60, 20, 60, 10, 60);
+        interceptor = new RateLimitInterceptor(10, 60, 20, 60, 10, 60, 60, 60);
         interceptor.setStringRedisTemplate(redisTemplate);
         interceptor.setBackend("redis");
     }

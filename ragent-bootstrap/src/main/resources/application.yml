@@ -168,6 +168,9 @@ app:
   ratelimit:
     # memory（默认）/ redis：跨实例共享限流计数
     backend: ${APP_RATELIMIT_BACKEND:memory}
+    openai:
+      max: ${APP_RATELIMIT_OPENAI_MAX:60}
+      window-seconds: ${APP_RATELIMIT_OPENAI_WINDOW_SECONDS:60}
   memory:
     # 注入 Planner 为 true；抽取默认关闭（开启后每轮多一次 utility LLM 调用）
     prompt-enabled: ${APP_MEMORY_PROMPT_ENABLED:true}

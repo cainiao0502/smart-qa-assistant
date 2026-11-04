@@ -30,6 +30,7 @@ import com.nailinai.ragent.dto.response.SessionSummaryResponse;
 import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.chat.service.ChatService;
+import com.nailinai.ragent.chat.service.ChatStreamSink;
 import com.nailinai.ragent.chat.service.ChunkOptimizer;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.LlmRequestTooLongException;
@@ -184,9 +185,11 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private ChatResponse doChat(ChatRequest request) {
+        // 先校验会话归属再写消息：知道 sessionId 不能成为读写他人会话的入口
+        List<ChatMessage> recentMessages = memoryService.getRecentMessages(request.getSessionId(), historyLimit);
+        assertSessionOwner(recentMessages);
         memoryService.saveUserMessage(request.getSessionId(), request.getKbId(), request.getQuestion());
-        List<ChatMessage> history = contextWindowManager.trimHistory(
-                memoryService.getRecentMessages(request.getSessionId(), historyLimit), 2);
+        List<ChatMessage> history = contextWindowManager.trimHistory(recentMessages, 2);
 
         IntentDecision decision = intentClassifier.classify(request);
         IntentRouter.RoutingOutcome outcome = intentRouter.route(decision, request, history);
@@ -276,33 +279,45 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public void streamChat(ChatRequest request, SseEmitter emitter) {
+        streamChat(request, new SseChatStreamSink(emitter));
+    }
+
+    @Override
+    public void streamChat(ChatRequest request, ChatStreamSink sink) {
         GuardrailResult guardrail = guardrailManager.validate(request);
         if (!guardrail.allowed()) {
-            sendEvent(emitter, "error", Map.of("message", guardrail.reason()));
-            emitter.complete();
+            send(sink, "error", Map.of("message", guardrail.reason()));
+            sink.complete();
             return;
         }
         try {
             assertKnowledgeBaseReadable(request);
         } catch (BusinessException accessDenied) {
             // SSE 连接已建立：用 error 事件结束，而不是让异常冒到容器变成断开
-            sendEvent(emitter, "error", Map.of("message", accessDenied.getMessage()));
-            emitter.complete();
+            send(sink, "error", Map.of("message", accessDenied.getMessage()));
+            sink.complete();
             return;
         }
         if (!sessionExecutionGuard.tryAcquire(request.getSessionId())) {
-            sendEvent(emitter, "error", Map.of("message", "当前会话正在处理中，请稍后再试"));
-            emitter.complete();
+            send(sink, "error", Map.of("message", "当前会话正在处理中，请稍后再试"));
+            sink.complete();
             return;
         }
         try {
-            streamChatInternal(request, emitter);
+            streamChatInternal(request, sink);
+        } catch (BusinessException denied) {
+            // 会话归属校验失败发生在事件循环开始前：用 error 事件结束，而不是让连接异常断开
+            send(sink, "error", Map.of("message", denied.getMessage()));
+            sink.complete();
         } finally {
             sessionExecutionGuard.release(request.getSessionId());
         }
     }
 
-    private void streamChatInternal(ChatRequest request, SseEmitter emitter) {
+    private void streamChatInternal(ChatRequest request, ChatStreamSink sink) {
+        // 先校验会话归属再写消息：知道 sessionId 不能成为读写他人会话的入口
+        List<ChatMessage> recentMessages = memoryService.getRecentMessages(request.getSessionId(), historyLimit);
+        assertSessionOwner(recentMessages);
         memoryService.saveUserMessage(request.getSessionId(), request.getKbId(), request.getQuestion());
         ChatAgentOrchestrator.ToolOrchestrationResult orchestration = null;
         StringBuilder answerBuilder = new StringBuilder();
@@ -316,9 +331,8 @@ public class ChatServiceImpl implements ChatService {
         // 每次都弹窗会让用户觉得「批了也没用」；记忆范围刻意只限本次运行——
         // 下一次提问必须重新授权，避免一次同意变成长期放行。
         java.util.Set<String> approvedCallSignatures = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        registerEmitterLifecycle(emitter, streamState);
-        List<ChatMessage> history = contextWindowManager.trimHistory(
-                memoryService.getRecentMessages(request.getSessionId(), historyLimit), 2);
+        sink.onDisconnect(streamState::markDisconnected);
+        List<ChatMessage> history = contextWindowManager.trimHistory(recentMessages, 2);
 
         ScheduledFuture<?> heartbeatFuture = sseHeartbeatExecutor.scheduleAtFixedRate(
                 () -> {
@@ -327,7 +341,7 @@ public class ChatServiceImpl implements ChatService {
                             cancelSignal.set(true);
                             return;
                         }
-                        sendEvent(emitter, "ping", Map.of("ts", System.currentTimeMillis()));
+                        send(sink, "ping", Map.of("ts", System.currentTimeMillis()));
                     } catch (Exception ex) {
                         // scheduleAtFixedRate 的任务抛未捕获异常会静默终止后续所有调度；
                         // 心跳失败必须记录并吞掉，保证心跳循环不被一次瞬时故障杀死
@@ -352,7 +366,7 @@ public class ChatServiceImpl implements ChatService {
                     runPayload.put("runId", run.getRunId());
                     runPayload.put("status", run.getStatus());
                     runPayload.put("traceId", run.getTraceId());
-                    sendEvent(emitter, "run_status", runPayload);
+                    send(sink, "run_status", runPayload);
                 }
 
                 @Override
@@ -360,7 +374,7 @@ public class ChatServiceImpl implements ChatService {
                     if (streamState.isDisconnected()) {
                         return;
                     }
-                    sendEvent(emitter, "agent_step", step);
+                    send(sink, "agent_step", step);
                 }
 
                 @Override
@@ -382,7 +396,7 @@ public class ChatServiceImpl implements ChatService {
                     payload.put("completedTaskKeys", completedTaskKeys == null ? java.util.List.of() : completedTaskKeys);
                     payload.put("skippedTaskKeys", skippedTaskKeys == null ? java.util.List.of() : skippedTaskKeys);
                     payload.put("unresolvedTaskKeys", unresolvedTaskKeys == null ? java.util.List.of() : unresolvedTaskKeys);
-                    sendEvent(emitter, "agent_plan", payload);
+                    send(sink, "agent_plan", payload);
                 }
 
                 @Override
@@ -390,7 +404,7 @@ public class ChatServiceImpl implements ChatService {
                     if (streamState.isDisconnected()) {
                         return;
                     }
-                    sendEvent(emitter, "agent_step", step);
+                    send(sink, "agent_step", step);
                 }
 
                 @Override
@@ -398,7 +412,7 @@ public class ChatServiceImpl implements ChatService {
                     if (streamState.isDisconnected()) {
                         return;
                     }
-                    sendEvent(emitter, "tool_result", trace);
+                    send(sink, "tool_result", trace);
                 }
 
                 @Override
@@ -406,7 +420,7 @@ public class ChatServiceImpl implements ChatService {
                     if (streamState.isDisconnected()) {
                         return;
                     }
-                    sendEvent(emitter, "run_status", Map.of(
+                    send(sink, "run_status", Map.of(
                             "runId", run.getRunId(),
                             "status", run.getStatus()
                     ));
@@ -420,7 +434,7 @@ public class ChatServiceImpl implements ChatService {
                     java.util.Map<String, Object> payload = new java.util.LinkedHashMap<>();
                     payload.put("runId", runId);
                     payload.put("message", message);
-                    sendEvent(emitter, "steering", payload);
+                    send(sink, "steering", payload);
                 }
 
                 @Override
@@ -457,7 +471,7 @@ public class ChatServiceImpl implements ChatService {
                     payload.put("riskSummary", request.riskSummary());
                     payload.put("timeoutSeconds", toolApprovalTimeoutMs / 1000);
                     try {
-                        sendEvent(emitter, "approval_required", payload);
+                        send(sink, "approval_required", payload);
                     } catch (RuntimeException ex) {
                         approvalRegistry.remove(approval.approvalId());
                         return ApprovalOutcome.UNAVAILABLE;
@@ -477,11 +491,11 @@ public class ChatServiceImpl implements ChatService {
             IntentRouter.RoutingOutcome streamOutcome = intentRouter.route(streamDecision, request, history, runtimeListener, cancelSignal);
 
             if (streamOutcome.mode() == IntentRouter.Mode.CLARIFY) {
-                streamClarify(request, emitter, streamState, streamOutcome.clarification());
+                streamClarify(request, sink, streamState, streamOutcome.clarification());
                 return;
             }
             if (streamOutcome.mode() == IntentRouter.Mode.DIRECT) {
-                streamDirectChat(request, emitter, streamState, history, answerBuilder);
+                streamDirectChat(request, sink, streamState, history, answerBuilder);
                 return;
             }
 
@@ -496,7 +510,7 @@ public class ChatServiceImpl implements ChatService {
             ChunkOptimizer messageOptimizer = new ChunkOptimizer(
                     optimizedChunk -> {
                         ensureStreamConnected(streamState, "sse client disconnected while sending message");
-                        if (!sendEvent(emitter, "message", Map.of("delta", optimizedChunk))) {
+                        if (!send(sink, "message", Map.of("delta", optimizedChunk))) {
                             streamState.markDisconnected();
                             throw new IllegalStateException("sse client disconnected while sending message");
                         }
@@ -511,7 +525,7 @@ public class ChatServiceImpl implements ChatService {
                         reasoning -> {
                             if (StringUtils.hasText(reasoning)) {
                                 ensureStreamConnected(streamState, "sse client disconnected while sending reasoning");
-                                if (!sendEvent(emitter, "thinking", Map.of("delta", reasoning))) {
+                                if (!send(sink, "thinking", Map.of("delta", reasoning))) {
                                     streamState.markDisconnected();
                                     throw new IllegalStateException("sse client disconnected while sending reasoning");
                                 }
@@ -538,7 +552,7 @@ public class ChatServiceImpl implements ChatService {
             }
             agentRunStore.completeRun(orchestration.getRunId(), orchestration.getRunStatus(), answer,
                     orchestration.getUsage());
-            sendEvent(emitter, "run_status", Map.of(
+            send(sink, "run_status", Map.of(
                     "runId", orchestration.getRunId(),
                     "status", orchestration.getRunStatus()
             ));
@@ -553,15 +567,15 @@ public class ChatServiceImpl implements ChatService {
             );
 
             List<ToolCallTraceResponse> sanitizedToolCalls = sanitizeToolCalls(orchestration.getToolCalls());
-            if (!sanitizedToolCalls.isEmpty() && !sendEvent(emitter, "tool_calls", sanitizedToolCalls)) {
-                emitter.complete();
+            if (!sanitizedToolCalls.isEmpty() && !send(sink, "tool_calls", sanitizedToolCalls)) {
+                sink.complete();
                 return;
             }
-            if (!sendEvent(emitter, "references", orchestration.getReferences())) {
-                emitter.complete();
+            if (!send(sink, "references", orchestration.getReferences())) {
+                sink.complete();
                 return;
             }
-            sendEvent(emitter, "done", ChatResponse.builder()
+            send(sink, "done", ChatResponse.builder()
                     .runId(orchestration.getRunId())
                     .runStatus(orchestration.getRunStatus())
                     .answer(answer)
@@ -576,24 +590,24 @@ public class ChatServiceImpl implements ChatService {
                     .usage(orchestration.getUsage())
                     .traceId(orchestration.getTraceId())
                     .build());
-            emitter.complete();
+            sink.complete();
         } catch (Exception ex) {
             try {
-                handleStreamingFailure(request, emitter, orchestration, answerBuilder.toString().trim(), ex);
+                handleStreamingFailure(request, sink, orchestration, answerBuilder.toString().trim(), ex);
                 if (!isClientDisconnect(ex)) {
                     Map<String, Object> errorPayload = new LinkedHashMap<>();
                     errorPayload.put("message", ex.getMessage() == null ? "stream chat failed" : ex.getMessage());
                     if (ex instanceof LlmRequestTooLongException) {
                         errorPayload.put("code", "CONTEXT_TOO_LONG");
                     }
-                    sendEvent(emitter, "error", errorPayload);
+                    send(sink, "error", errorPayload);
                 }
             } catch (Exception failureHandlingException) {
                 // 兜底：失败处理自身（completeRun/落库/发事件）再出问题也不能跳过 complete，
                 // 否则 SSE 连接与相关资源永久挂住。
                 log.warn("stream failure handling failed, sessionId={}", request.getSessionId(), failureHandlingException);
             }
-            emitter.complete();
+            sink.complete();
         } finally {
             if (heartbeatFuture != null) {
                 heartbeatFuture.cancel(false);
@@ -610,7 +624,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public List<SessionSummaryResponse> listSessions() {
-        Long userId = com.nailinai.ragent.user.context.UserContext.currentUserId();
+        Long userId = UserIdHolder.get();
         List<Map<String, Object>> rows = chatMessageMapper.selectSessionSummaries(userId);
         List<SessionSummaryResponse> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
@@ -684,7 +698,7 @@ public class ChatServiceImpl implements ChatService {
             return;
         }
         Long ownerUserId = messages.get(0).getOwnerUserId();
-        Long currentUserId = com.nailinai.ragent.user.context.UserContext.currentUserId();
+        Long currentUserId = UserIdHolder.get();
         // 安全：owner 为 NULL 说明历史异步路径丢过用户上下文，这类会话对任何
         // 用户（包括管理员）都不应可见可删，统一按不存在处理，避免成为共享数据。
         if (ownerUserId == null || !ownerUserId.equals(currentUserId)) {
@@ -701,7 +715,7 @@ public class ChatServiceImpl implements ChatService {
         // 两类路径都保证「非本人不可读」，不因迁移引入放行口子。
         Long ownerUserId = detail.getOwnerUserId();
         if (ownerUserId != null) {
-            Long currentUserId = com.nailinai.ragent.user.context.UserContext.currentUserId();
+            Long currentUserId = UserIdHolder.get();
             if (!ownerUserId.equals(currentUserId)) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
             }
@@ -887,7 +901,7 @@ public class ChatServiceImpl implements ChatService {
     private void assertRunOwner(AgentRunEntity run) {
         Long ownerUserId = run.getOwnerUserId();
         if (ownerUserId != null) {
-            Long currentUserId = com.nailinai.ragent.user.context.UserContext.currentUserId();
+            Long currentUserId = UserIdHolder.get();
             if (!ownerUserId.equals(currentUserId)) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
             }
@@ -919,7 +933,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private void streamClarify(ChatRequest request,
-                               SseEmitter emitter,
+                               ChatStreamSink sink,
                                StreamState streamState,
                                String clarification) {
         if (!StringUtils.hasText(clarification)) {
@@ -927,9 +941,9 @@ public class ChatServiceImpl implements ChatService {
         }
 
         ensureStreamConnected(streamState, "sse client disconnected before clarify");
-        if (!sendEvent(emitter, "clarify", Map.of("clarification", clarification))) {
+        if (!send(sink, "clarify", Map.of("clarification", clarification))) {
             streamState.markDisconnected();
-            emitter.complete();
+            sink.complete();
             return;
         }
 
@@ -942,7 +956,7 @@ public class ChatServiceImpl implements ChatService {
                 JsonUtils.toJson(List.of())
         );
 
-        sendEvent(emitter, "done", ChatResponse.builder()
+        send(sink, "done", ChatResponse.builder()
                 .answer(clarification)
                 .answerMode("clarify")
                 .clarification(clarification)
@@ -952,7 +966,7 @@ public class ChatServiceImpl implements ChatService {
                 .completedTaskKeys(List.of())
                 .agentSteps(List.of())
                 .build());
-        emitter.complete();
+        sink.complete();
     }
 
     private String directChat(List<ChatMessage> history, String question, List<String> skillNames) {
@@ -973,7 +987,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private void streamDirectChat(ChatRequest request,
-                                  SseEmitter emitter,
+                                  ChatStreamSink sink,
                                   StreamState streamState,
                                   List<ChatMessage> history,
                                   StringBuilder answerBuilder) {
@@ -995,7 +1009,7 @@ public class ChatServiceImpl implements ChatService {
         ChunkOptimizer messageOptimizer = new ChunkOptimizer(
                 optimizedChunk -> {
                     ensureStreamConnected(streamState, "sse client disconnected while sending message");
-                    if (!sendEvent(emitter, "message", Map.of("delta", optimizedChunk))) {
+                    if (!send(sink, "message", Map.of("delta", optimizedChunk))) {
                         streamState.markDisconnected();
                         throw new IllegalStateException("sse client disconnected while sending message");
                     }
@@ -1010,7 +1024,7 @@ public class ChatServiceImpl implements ChatService {
                     reasoning -> {
                         if (StringUtils.hasText(reasoning)) {
                             ensureStreamConnected(streamState, "sse client disconnected while sending reasoning");
-                            if (!sendEvent(emitter, "thinking", Map.of("delta", reasoning))) {
+                            if (!send(sink, "thinking", Map.of("delta", reasoning))) {
                                 streamState.markDisconnected();
                                 throw new IllegalStateException("sse client disconnected while sending reasoning");
                             }
@@ -1042,7 +1056,7 @@ public class ChatServiceImpl implements ChatService {
                 JsonUtils.toJson(List.of())
         );
 
-        sendEvent(emitter, "done", ChatResponse.builder()
+        send(sink, "done", ChatResponse.builder()
                 .answer(answer)
                 .answerMode("chat")
                 .references(List.of())
@@ -1051,23 +1065,12 @@ public class ChatServiceImpl implements ChatService {
                 .completedTaskKeys(List.of())
                 .agentSteps(List.of())
                 .build());
-        emitter.complete();
+        sink.complete();
     }
 
-    private boolean sendEvent(SseEmitter emitter, String eventName, Object payload) {
-        // 心跳线程与业务线程会并发调用本方法，而 SseEmitter.send 不是线程安全的，
-        // 并发 send 会导致 SSE 帧交叉损坏。以 emitter 实例本身作为每条流的专用
-        // send 锁（一个 emitter 对应一条流），所有事件串行写出。
-        synchronized (emitter) {
-            try {
-                emitter.send(SseEmitter.event()
-                        .name(eventName)
-                        .data(JsonUtils.toJson(sanitizeSsePayload(payload))));
-                return true;
-            } catch (IOException | IllegalStateException ex) {
-                return false;
-            }
-        }
+    private boolean send(ChatStreamSink sink, String eventName, Object payload) {
+        // 工具结果可能含原始参数/大对象，先脱敏再交给传输层；两种 sink 共用同一口径
+        return sink.send(eventName, sanitizeSsePayload(payload));
     }
 
     @Override
@@ -1079,11 +1082,7 @@ public class ChatServiceImpl implements ChatService {
         return approvalRegistry.decide(approvalId, approved, UserIdHolder.get());
     }
 
-    private void registerEmitterLifecycle(SseEmitter emitter, StreamState streamState) {        emitter.onCompletion(streamState::markDisconnected);
-        emitter.onTimeout(streamState::markDisconnected);
-        emitter.onError(ex -> streamState.markDisconnected());
-    }
-
+    
     private void ensureStreamConnected(StreamState streamState, String message) {
         if (streamState.isDisconnected()) {
             throw new IllegalStateException(message);
@@ -1147,7 +1146,7 @@ public class ChatServiceImpl implements ChatService {
     }
 
     private void handleStreamingFailure(ChatRequest request,
-                                        SseEmitter emitter,
+                                        ChatStreamSink sink,
                                         ChatAgentOrchestrator.ToolOrchestrationResult orchestration,
                                         String partialAnswer,
                                         Exception exception) {
@@ -1172,7 +1171,7 @@ public class ChatServiceImpl implements ChatService {
             }
 
             if (!isClientDisconnect(exception)) {
-                sendEvent(emitter, "run_status", Map.of(
+                send(sink, "run_status", Map.of(
                         "runId", orchestration.getRunId(),
                         "status", fallbackStatus
                 ));

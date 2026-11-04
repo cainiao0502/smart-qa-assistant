@@ -23,6 +23,7 @@ import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.mapper.ChatMessageMapper;
 import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
+import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.util.CitationValidator;
 import com.nailinai.ragent.util.PromptBuilder;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,6 +41,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -110,6 +112,26 @@ class ChatServiceImplTest {
                     assertThat(be.getMessage()).contains("注入");
                 });
         verify(sessionExecutionGuard, never()).tryAcquire(anyString());
+    }
+
+    @Test
+    @DisplayName("会话归属：他人 session 在写消息前被拒绝")
+    void foreignSession_shouldBeRejectedBeforeWrite() {
+        when(guardrailManager.validate(any())).thenReturn(GuardrailResult.pass());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        ChatMessage foreign = new ChatMessage();
+        foreign.setOwnerUserId(99L);
+        when(memoryService.getRecentMessages(anyString(), anyInt())).thenReturn(List.of(foreign));
+        UserIdHolder.set(7L);
+        try {
+            assertThatThrownBy(() -> service.chat(buildRequest()))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                            .isEqualTo(ErrorCode.NOT_FOUND));
+            verify(memoryService, never()).saveUserMessage(anyString(), anyLong(), anyString());
+        } finally {
+            UserIdHolder.clear();
+        }
     }
 
     @Test

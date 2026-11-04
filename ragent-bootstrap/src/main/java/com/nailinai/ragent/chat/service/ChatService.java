@@ -16,6 +16,11 @@ public interface ChatService {
 
     void streamChat(ChatRequest request, SseEmitter emitter);
 
+    /**
+     * 流式聊天的传输无关入口：前端 SSE 与 OpenAI 兼容接口共用同一套事件产生逻辑。
+     */
+    void streamChat(ChatRequest request, ChatStreamSink sink);
+
     List<ChatMessage> getSessionMessages(String sessionId);
 
     List<SessionSummaryResponse> listSessions();

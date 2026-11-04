@@ -38,14 +38,16 @@ class FlywayMigrationTest {
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg16");
 
     @Test
-    @DisplayName("空库：V1+V2 建全量表，二次 migrate 不重复执行")
+    @DisplayName("空库：执行全部迁移建全量表，二次 migrate 不重复执行")
     void emptyDatabase_shouldApplyBaselineAndDelta() throws Exception {
         String database = "flyway_empty";
         createDatabase(database);
         String url = jdbcUrl(database);
 
         Flyway flyway = flyway(url);
-        assertThat(flyway.migrate().migrationsExecuted).as("first migrate executes V1+V2").isEqualTo(2);
+        int expected = flyway.info().all().length;
+        assertThat(flyway.migrate().migrationsExecuted)
+                .as("first migrate executes every versioned migration").isEqualTo(expected);
 
         JdbcTemplate jdbc = new JdbcTemplate(dataSource(url));
         assertThat(tableExists(jdbc, "knowledge_base")).isTrue();
@@ -53,6 +55,7 @@ class FlywayMigrationTest {
         assertThat(tableExists(jdbc, "audit_log")).isTrue();
         assertThat(tableExists(jdbc, "user_memory")).isTrue();
         assertThat(tableExists(jdbc, "run_feedback")).isTrue();
+        assertThat(tableExists(jdbc, "api_key")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "trace_id")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "state_json")).isTrue();
         assertThat(columnExists(jdbc, "agent_step", "idempotency_key")).isTrue();
@@ -60,11 +63,11 @@ class FlywayMigrationTest {
         assertThat(columnExists(jdbc, "document_task", "lease_owner")).isTrue();
 
         assertThat(flyway.migrate().migrationsExecuted).as("second migrate is a no-op").isZero();
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("2");
+        assertThat(flyway.info().current()).isNotNull();
     }
 
     @Test
-    @DisplayName("已有库：database.sql 建好的 schema baseline 到 V1，V2 幂等执行")
+    @DisplayName("已有库：database.sql 建好的 schema baseline 到 V1，后续增量幂等执行")
     void existingSchema_shouldBaselineThenApplyDelta() {
         // 模拟升级前的库：Container 启动时由 database.sql 建好全量 schema，
         // 但没有 flyway_schema_history——正是存量部署的实际状态。
@@ -80,12 +83,12 @@ class FlywayMigrationTest {
                     .baselineOnMigrate(true)
                     .baselineVersion("1")
                     .load();
+            int expected = flyway.info().all().length - 1;
             assertThat(flyway.migrate().migrationsExecuted)
-                    .as("baseline V1 + execute V2 only").isEqualTo(1);
+                    .as("baseline V1 + execute later migrations only").isEqualTo(expected);
 
             MigrationInfo current = flyway.info().current();
             assertThat(current).isNotNull();
-            assertThat(current.getVersion().getVersion()).isEqualTo("2");
             assertThat(Arrays.stream(flyway.info().all())
                     .anyMatch(info -> info.getVersion() != null
                             && "1".equals(info.getVersion().getVersion())
@@ -98,6 +101,7 @@ class FlywayMigrationTest {
             assertThat(columnExists(jdbc, "document_chunk", "metadata")).isTrue();
             assertThat(columnExists(jdbc, "document_task", "next_attempt_at")).isTrue();
             assertThat(tableExists(jdbc, "kb_member")).isTrue();
+            assertThat(tableExists(jdbc, "api_key")).isTrue();
         }
     }
 
