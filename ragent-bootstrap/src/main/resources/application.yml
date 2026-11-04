@@ -192,6 +192,10 @@ app:
       cache-ttl-seconds: ${APP_CONFIG_PROMPT_CACHE_TTL_SECONDS:60}
       # DB 故障/坏内容时使用 lastGood → 默认值，并用短 TTL 负缓存避免每请求撞连接超时
       degraded-ttl-seconds: ${APP_CONFIG_PROMPT_DEGRADED_TTL_SECONDS:5}
+    retrieval:
+      # 每 KB 检索配置：热路径只读内存缓存；发布/重置在当前实例立即失效
+      cache-ttl-seconds: ${APP_CONFIG_RETRIEVAL_CACHE_TTL_SECONDS:60}
+      degraded-ttl-seconds: ${APP_CONFIG_RETRIEVAL_DEGRADED_TTL_SECONDS:5}
   instance:
     # 多实例部署时每个实例配唯一值；Redis 锁的持有者 token 会带上它
     id: ${APP_INSTANCE_ID:local}
