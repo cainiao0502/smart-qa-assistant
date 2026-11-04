@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Added（2026-11 入站 MCP Server）
+
+- **MCP Server 模式**：`APP_MCP_SERVER_ENABLED=true` 时在 `/mcp` 暴露
+  `kb_lookup` / `kb_catalog` / `document_detail` 三个只读工具，Streamable HTTP 传输。
+- **鉴权与隔离**：`/mcp` 与 `/mcp-tools/**` 走 API Key（`chat:write`），springdoc
+  回放请求会转发 Authorization；工具内部继续按用户做 KB RBAC。
+- **安全边界**：MCP 工具白名单只放行 `/mcp-tools/**`，其余 OpenAPI operation 全部排除；
+  GET-only，不触发审批；默认关闭。
+- **修复**：`springdoc.*` 配置此前误放在 `spring:` 下导致 `APP_OPENAPI_ENABLED` /
+  MCP 开关不生效；已移到根级。
+- **依赖**：`springdoc-openapi-starter-webmvc-mcp` + `spring-ai-starter-mcp-server-webmvc`。
+
 ### Changed（2026-11 前端可维护性与测试）
 
 - **ChatView 拆分**：3,869 → 374 行；消息渲染/空状态/加载气泡/插话栏拆为

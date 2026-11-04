@@ -60,6 +60,9 @@
 - 📋 支持 MCP 工具目录发现与调用（工具缓存、超时控制）
 - 🧩 支持 Skill 注册、管理和调试执行（提示词注入型）
 - 🖥️ 前端提供独立页面进行运维和验证
+- 🧷 **入站 MCP Server（可选）**：`/mcp` 暴露 `kb_lookup` / `kb_catalog` / `document_detail`
+  三个只读工具，Claude Desktop/Cursor 可直接接入；API Key 鉴权 + 每用户 KB RBAC，
+  默认关闭（`APP_MCP_SERVER_ENABLED=true` 开启）
 
 ### 🔐 5. 认证与多模型
 
@@ -188,6 +191,26 @@ for chunk in client.chat.completions.create(
 ```
 
 `model` 可用 `ragent` 或 `kb:<id>`；`ragent.session_id` 可复用服务端多轮历史。完整契约见 `API.md` 第 12 节。
+
+#### 🧷 MCP Server 接入（可选）
+
+在 `.env` 设置 `APP_MCP_SERVER_ENABLED=true` 并重启，服务端会在 `/mcp` 暴露三个只读工具
+（`kb_lookup` / `kb_catalog` / `document_detail`），使用同一个 API Key 鉴权：
+
+```json
+{
+  "mcpServers": {
+    "ragent": {
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer sk-rag-..." }
+    }
+  }
+}
+```
+
+工具内部仍按 API Key 所属用户做 KB RBAC。注意：MCP 开启时 springdoc 的 grouped 文档会关闭
+（框架在 grouped spec 下无法把默认 spec 传给 MCP），`/v3/api-docs` 与 Swagger UI 仍可用。
+完整说明见 `API.md` 第 13 节。
 
 ### 🔧 方式二：本地手工启动
 

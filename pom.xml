@@ -34,6 +34,8 @@
         <rocketmq.version>5.3.2</rocketmq.version>
         <!-- Spring Boot 4 兼容的 springdoc（3.x）；2.x 仅适用于 Boot 3 -->
         <springdoc.version>3.2.0</springdoc.version>
+        <!-- 与 springdoc 3.2.0 的 MCP 模块对齐 -->
+        <spring-ai.version>2.0.1</spring-ai.version>
     </properties>
 
     <dependencyManagement>

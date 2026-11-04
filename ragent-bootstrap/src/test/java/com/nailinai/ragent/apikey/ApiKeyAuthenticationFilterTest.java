@@ -77,6 +77,20 @@ class ApiKeyAuthenticationFilterTest {
     }
 
     @Test
+    @DisplayName("/mcp 与 /mcp-tools 也要求 API Key（入站 MCP 不能裸奔）")
+    void mcpPaths_shouldRequireApiKey() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/mcp");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        AtomicBoolean invoked = new AtomicBoolean(false);
+
+        filter.doFilter(request, response, (req, res) -> invoked.set(true));
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString()).contains("invalid_api_key");
+        assertThat(invoked).isFalse();
+    }
+
+    @Test
     @DisplayName("非 /v1 与 OPTIONS 预检：直接放行")
     void nonV1AndOptions_shouldPassThrough() throws Exception {
         MockHttpServletRequest apiRequest = new MockHttpServletRequest("GET", "/api/kb");

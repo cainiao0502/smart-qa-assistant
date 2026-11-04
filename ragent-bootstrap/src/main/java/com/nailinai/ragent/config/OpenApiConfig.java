@@ -4,7 +4,9 @@ import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityScheme;
+import org.springdoc.ai.customizers.McpToolCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -48,7 +50,29 @@ public class OpenApiConfig {
                                 .description("API Key，请求头格式：Authorization: Bearer sk-rag-...")));
     }
 
+    /**
+     * MCP 工具白名单：springdoc 会把 OpenAPI 里所有 operation 都转成 tool，
+     * 这里只放行 {@code /mcp-tools/**}（三个只读 KB 工具），其余一律排除。
+     * 所有工具都是 GET（safe），不会触发人工审批。
+     */
     @Bean
+    public McpToolCustomizer ragentMcpToolCustomizer() {
+        return (context, path, method, operation) -> {
+            if (path == null || !path.startsWith("/mcp-tools/")) {
+                context.setExclude(true);
+            } else {
+                context.setSafeEndpoint(true);
+            }
+            return context;
+        };
+    }
+
+    /**
+     * springdoc 的 grouped spec 会让 MCP 的默认 spec 缓存缺失（等待 180s 后 0 工具）。
+     * 因此 MCP 开启时关闭分组文档；Swagger 仍可通过默认 `/v3/api-docs` 使用。
+     */
+    @Bean
+    @ConditionalOnProperty(name = "springdoc.ai.mcp.enabled", havingValue = "false", matchIfMissing = true)
     public GroupedOpenApi publicV1Api() {
         return GroupedOpenApi.builder()
                 .group("public-v1")
@@ -57,6 +81,7 @@ public class OpenApiConfig {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "springdoc.ai.mcp.enabled", havingValue = "false", matchIfMissing = true)
     public GroupedOpenApi internalApi() {
         return GroupedOpenApi.builder()
                 .group("internal-api")

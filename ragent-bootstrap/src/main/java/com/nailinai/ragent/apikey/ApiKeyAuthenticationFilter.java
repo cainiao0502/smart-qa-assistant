@@ -39,7 +39,20 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
         // 预检请求不带 Authorization，交给 CORS 处理
-        return !path.startsWith("/v1/") || "OPTIONS".equalsIgnoreCase(request.getMethod());
+        return !isProtectedPath(path) || "OPTIONS".equalsIgnoreCase(request.getMethod());
+    }
+
+    /**
+     * 受 API Key 保护的路径：
+     * - `/v1/**` OpenAI 兼容接口；
+     * - `/mcp`、`/mcp/**` 入站 MCP Server；
+     * - `/mcp-tools/**` 工具回放端点（springdoc 会把 MCP 请求的 Authorization 转发到这里）。
+     */
+    private static boolean isProtectedPath(String path) {
+        return path != null && (path.startsWith("/v1/")
+                || path.equals("/mcp")
+                || path.startsWith("/mcp/")
+                || path.startsWith("/mcp-tools/"));
     }
 
     @Override
@@ -53,7 +66,11 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
         String path = request.getRequestURI();
-        if (COMPLETIONS_PATH.equals(path) && !principal.hasScope("chat:write")) {
+        boolean requiresChatScope = COMPLETIONS_PATH.equals(path)
+                || path.equals("/mcp")
+                || path.startsWith("/mcp/")
+                || path.startsWith("/mcp-tools/");
+        if (requiresChatScope && !principal.hasScope("chat:write")) {
             OpenAiErrors.write(response, 403, objectMapper,
                     "API key does not have chat:write scope", "permission_error", "insufficient_scope");
             return;

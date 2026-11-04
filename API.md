@@ -887,3 +887,66 @@ data: [DONE]
 | 404 | session 不属于当前用户 / 知识库不可读 |
 | 429 | 超过 `app.ratelimit.openai.*` 限流 |
 | 500 | 服务端/模型异常 |
+
+---
+
+## 13. 入站 MCP Server `/mcp`
+
+> 默认关闭。设置 `APP_MCP_SERVER_ENABLED=true` 重启后启用；`APP_MCP_SERVER_BASE_URL`
+> 指定工具回放调用本服务的地址（容器内默认 `http://127.0.0.1:8080`）。
+> 传输为 MCP Streamable HTTP，`/mcp` 与 `/mcp-tools/**` 都需要
+> `Authorization: Bearer sk-rag-...`，且 key 需要 `chat:write` scope。
+
+### 13.1 工具
+
+| 工具 | 参数 | 返回 |
+|---|---|---|
+| `kb_lookup` | `kbId`（必填）、`query`（必填）、`topK`、`scoreThreshold` | 聚焦检索的片段、摘要与引用 |
+| `kb_catalog` | `kbId`（必填） | 文档目录（数量 + 文档列表） |
+| `document_detail` | `kbId`（必填）、`docId` / `documentName` 二选一 | 文档详情与切片引用 |
+
+所有工具都是 GET（只读），不会触发人工审批；内部继续走 `KnowledgeBaseAccessService`
+的 OWNER/EDITOR/VIEWER 权限。非成员调用返回错误内容：
+
+```json
+{ "error": "knowledge base not found", "code": "NOT_FOUND" }
+```
+
+### 13.2 JSON-RPC 示例
+
+```bash
+# initialize（响应头返回 Mcp-Session-Id）
+curl -i -X POST localhost:8080/mcp \
+  -H "Authorization: Bearer sk-rag-..." \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+
+# tools/list / tools/call：带上 Mcp-Session-Id
+curl -X POST localhost:8080/mcp \
+  -H "Authorization: Bearer sk-rag-..." \
+  -H "Mcp-Session-Id: <id>" \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kb_catalog","arguments":{"kbId":1}}}'
+```
+
+客户端配置（Claude Desktop / Cursor 等）：
+
+```json
+{
+  "mcpServers": {
+    "ragent": {
+      "url": "http://localhost:8080/mcp",
+      "headers": { "Authorization": "Bearer sk-rag-..." }
+    }
+  }
+}
+```
+
+### 13.3 注意
+
+- MCP 开启时 springdoc 的 `GroupedOpenApi` 会自动关闭（grouped spec 会导致 MCP
+  等待默认 spec 超时、0 工具）；`/v3/api-docs` 与 Swagger UI 仍可访问。
+- `/mcp-tools/**` 是工具回放端点，通常只由 MCP Server 内部调用；直接调用同样需要 API Key。
+- 工具错误以 `{error, code}` 文本返回；springdoc 适配层不会把 HTTP 错误映射为
+  MCP `isError`，客户端/模型应按内容判断。

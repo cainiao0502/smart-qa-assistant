@@ -34,6 +34,18 @@
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
         </dependency>
+        <!-- 入站 MCP Server（默认关闭）：把只读 KB 工具暴露给 Claude Desktop/Cursor -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-mcp</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
+        <!-- WebMVC 传输层：提供 /mcp Streamable HTTP 端点（springdoc 只负责把 OpenAPI 转成工具） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-starter-mcp-server-webmvc</artifactId>
+            <version>${spring-ai.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>

@@ -24,13 +24,6 @@ spring:
     baseline-on-migrate: true
     baseline-version: 1
     validate-on-migrate: true
-  springdoc:
-    api-docs:
-      enabled: ${APP_OPENAPI_ENABLED:true}
-    swagger-ui:
-      enabled: ${APP_OPENAPI_ENABLED:true}
-      path: /swagger-ui.html
-    show-actuator: false
   data:
     redis:
       host: ${SPRING_REDIS_HOST:127.0.0.1}
@@ -48,6 +41,44 @@ spring:
       max-request-size: 20MB
   lifecycle:
     timeout-per-shutdown-phase: 30s
+  ai:
+    mcp:
+      server:
+        # Spring AI MCP 传输层：显式 STREAMABLE，否则条件不匹配会退回 SSE
+        enabled: ${APP_MCP_SERVER_ENABLED:false}
+        protocol: STREAMABLE
+        name: ragent
+        version: 1.0.0
+        instructions: "RAGent 知识库只读工具：kb_lookup / kb_catalog / document_detail。"
+        streamable-http:
+          mcp-endpoint: /mcp
+
+# springdoc 是根级配置；误放到 spring: 下会导致开关不生效
+springdoc:
+  # MCP 工具注册要等默认分组的 OpenAPI 缓存生成；显式预加载避免启动期等不到
+  pre-loading-enabled: true
+  # MCP 等待 getCachedOpenAPI(Locale.getDefault())；只预加载默认 locale 的 spec
+  pre-loading-locales:
+    - zh-CN
+  api-docs:
+    enabled: ${APP_OPENAPI_ENABLED:true}
+  swagger-ui:
+    enabled: ${APP_OPENAPI_ENABLED:true}
+    path: /swagger-ui.html
+  show-actuator: false
+  ai:
+    mcp:
+      # 入站 MCP Server：默认关闭，避免无意把工具端点暴露出去
+      enabled: ${APP_MCP_SERVER_ENABLED:false}
+      mcp-endpoint: /mcp
+      base-url: ${APP_MCP_SERVER_BASE_URL:http://127.0.0.1:${server.port:8080}}
+      # 本应用启动/OpenAPI 预加载较慢，默认 30s 会超时导致工具不注册
+      init-timeout-seconds: ${APP_MCP_INIT_TIMEOUT_SECONDS:180}
+      dashboard-enabled: false
+      # 只暴露 /mcp-tools/** 三个只读工具，聊天/管理接口不进 MCP 目录
+      paths-to-exclude:
+        - /api/**
+        - /v1/**
 
 server:
   port: 8080

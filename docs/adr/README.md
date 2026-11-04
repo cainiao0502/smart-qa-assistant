@@ -12,6 +12,7 @@
 | [0005](0005-tool-approval.md) | MCP 工具三态人工审批，默认 fail-closed | 服务端未声明 annotations 按最保守档处理 |
 | [0006](0006-mcp-sandbox.md) | HTTP MCP 做 SSRF 防护；stdio 沙箱可选但 fail-closed | Docker 不可用时拒绝启动 stdio，而非本地执行 |
 | [0007](0007-openai-compatible-api.md) | OpenAI 兼容 API 采用薄适配层，复用 ChatService | 采样参数与 tools 暂不支持；生产关闭 Swagger |
+| [0008](0008-inbound-mcp-server.md) | 入站 MCP Server 用 springdoc 转 OpenAPI，GET-only | MCP 开启时关闭 grouped 文档；工具错误以内容返回 |
 
 ## 新增 ADR 的约定
 
