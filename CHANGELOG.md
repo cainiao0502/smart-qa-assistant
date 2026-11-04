@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Added（2026-11 压测、混沌与可观测性）
+
+- **Stub provider**：`perf/stub/server.mjs` 提供 OpenAI 兼容 chat/stream/embedding/rerank，
+  确定性 1024 维向量；`/control` 注入 429/500/timeout/reset/half-stream/malformed。
+- **压测脚本**：`perf/k6` 聊天冒烟/ramp-up、检索、管理端配置读取；无 k6 环境可用
+  `perf/stub/smoke.mjs`（本次基线 20 请求/4 并发：p50 248ms、p95 344ms、0 错误）。
+- **指标补齐**：SSE active/TTFB/结束原因、检索通道/后处理耗时与降级、模型 failover/
+  熔断 open/half-open、文档队列深度、限流拒绝、锁竞争/Redis 回退、Prompt/KB 配置缓存命中。
+- **Grafana**：RAGent Overview 增加 SSE、检索、模型、队列、限流与配置缓存面板。
+- **代理修复**：出站 HTTP 客户端按 `NO_PROXY` 跳过代理；本机 stub/自建供应商不再被
+  `HTTP_PROXY` 劫持而表现为超时。
+- **混沌清单**：`perf/chaos` 覆盖供应商故障、DB/Redis 故障、压测中 reload、坏模板与密文篡改。
+
 ### Added（2026-11 模型候选 DB 化）
 
 - **V6 `model_candidate`**：管理 primary/utility/judge 三类 Chat 候选；Embedding/Rerank

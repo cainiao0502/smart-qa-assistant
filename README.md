@@ -94,6 +94,8 @@
   优先级为请求 > KB > 全局，TTL 缓存，DB 故障回落全局
 - 🧠 **模型候选 DB 化（管理端）**：primary/utility/judge 候选 CRUD、AES-GCM 密钥、
   显式热重载与熔断健康；无 DB 行回落 env，缺 secret 时写密钥/reload 密文 503
+- 📈 **压测与混沌**：`perf/stub` + k6 场景 + 混沌清单；补 SSE/检索/模型 failover/
+  队列/限流/配置缓存指标与 Grafana 面板（见 `docs/perf/README.md`）
 
 ## 🛠️ 技术栈
 
@@ -301,8 +303,10 @@ docker compose -f docker-compose.yml \
   -f deploy/observability/docker-compose.observability.yml up -d
 ```
 
-- Grafana：`http://localhost:3000`（admin/admin，含 RAGent Overview 仪表盘）
+- Grafana：`http://localhost:3000`（admin/admin，含 RAGent Overview 仪表盘；
+  已覆盖 SSE 活跃/TTFB、检索通道、模型 failover/熔断、文档队列、限流与配置缓存）
 - Prometheus：`http://localhost:9090`
+- 压测/混沌步骤与 stub 基线见 `docs/perf/README.md`
 - Tempo：接收 OTLP trace，可在 Grafana 里按 traceId 查询
 - 前端 RunDetail 会展示 traceId；也可在 `.env` 打开 `APP_OTLP_TRACING_ENABLED=true` 后接入
   Langfuse / Phoenix 等 OTLP 后端
