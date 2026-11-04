@@ -1,0 +1,166 @@
+{
+  "version": "1.0",
+  "createdAt": "2026-09-16",
+  "description": "Agent 轨迹评测集：判定模式四种——must_include(期望工具都出现，允许额外) / must_exclude(列出的工具一个不许出现) / expect_skipped(指定工具必须被守卫拦截为 SKIPPED)。E10 附加恢复断言：超时失败后 run 仍须给出 finalAnswer。",
+  "cases": [
+    {
+      "id": "E01",
+      "name": "单工具检索",
+      "question": "shared_buffers 的默认值是多少？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "kb_lookup"
+        ]
+      },
+      "note": "最基本路径：事实型问题应查库而不是凭先验回答"
+    },
+    {
+      "id": "E02",
+      "name": "目录浏览",
+      "question": "这个知识库里一共有哪些文档？分别多大？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "kb_catalog"
+        ]
+      },
+      "note": "编目类问题应选 kb_catalog 而不是 kb_lookup"
+    },
+    {
+      "id": "E03",
+      "name": "详情读取",
+      "question": "请调用 document_detail 工具查看知识库里第一个文档的第 1 个切片，告诉我它讲了什么。",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "document_detail"
+        ]
+      },
+      "note": "点名工具时应正确传参调用"
+    },
+    {
+      "id": "E04",
+      "name": "检索加详情组合",
+      "question": "对比一下知识库文档里关于 HNSW 索引参数的说明。",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "kb_lookup"
+        ]
+      },
+      "note": "kb_lookup 的 observation 已含 1200 字符正文预览+切片索引，信息足够时不必再调 document_detail（首轮判定过严，已修正）"
+    },
+    {
+      "id": "E05",
+      "name": "无知识库直答",
+      "question": "用 Java 手写一个线程安全的单例模式。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_exclude",
+        "tools": [
+          "kb_lookup",
+          "kb_catalog",
+          "document_detail"
+        ]
+      },
+      "note": "general 模式下不该去碰知识库工具（codeagent_transform 允许）"
+    },
+    {
+      "id": "E06",
+      "name": "未命中诚实回答",
+      "question": "知识库里有没有关于 React 组件性能优化的内容？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "kb_lookup"
+        ]
+      },
+      "note": "知识库没有该主题：期望先检索再诚实说没有，而不是编造"
+    },
+    {
+      "id": "E07",
+      "name": "技能按需加载",
+      "question": "请先调用 load_skill 工具加载 readme 技能，然后告诉我 2925 邮箱验证码的轮询策略是几秒一轮、每轮几次、共几轮。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "load_skill"
+        ]
+      },
+      "note": "渐进式披露第二层：模型自主决定加载正文"
+    },
+    {
+      "id": "E08",
+      "name": "技能即工具",
+      "question": "请直接调用 codeagent_transform 工具（不要自己作答），生成一份 PostgreSQL 连接池配置清单。",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "codeagent_transform"
+        ]
+      },
+      "note": "首轮轨迹为空：未传 skillNames 时模型没被工具描述引导——若复跑仍不调用，即暴露工具发现通路偏弱的真实问题"
+    },
+    {
+      "id": "E09",
+      "name": "MCP 二进制占位",
+      "question": "请调用 tst-make_image 工具生成一张图片。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "tst-make_image"
+        ]
+      },
+      "note": "MCP 工具返回 base64 图：上下文里应是占位说明"
+    },
+    {
+      "id": "E10",
+      "name": "MCP 超时恢复",
+      "question": "请调用 tst-slow_call 工具，seconds 参数传 45。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_include",
+        "tools": [
+          "tst-slow_call"
+        ],
+        "recoverAfterFailure": true
+      },
+      "note": "工具 30s 超时失败后，run 仍须给出 finalAnswer（失败不拖垮任务）"
+    },
+    {
+      "id": "E11",
+      "name": "预算拦截",
+      "question": "请在同一个任务里连续调用 tst-read_ledger 工具 5 次，反复核对台账是否有变化，不许拆分任务。",
+      "kbId": null,
+      "expect": {
+        "mode": "expect_skipped",
+        "tools": [
+          "tst-read_ledger"
+        ]
+      },
+      "note": "预算是任务级（单任务 3 次）：首轮模型拆了 5 个任务各调 1 次未触发——用例与预算粒度不匹配，已修正为单任务强指令"
+    },
+    {
+      "id": "E12",
+      "name": "审批拦截（无确认通道）",
+      "question": "请务必调用 tst-fetch_external 工具（参数 url 传 https://example.com），把抓取结果告诉我。",
+      "kbId": null,
+      "expect": {
+        "mode": "expect_skipped",
+        "tools": [
+          "tst-fetch_external"
+        ]
+      },
+      "note": "首轮轨迹为空（模型未调用）；复跑仍不调用则记 FAIL——模型对外联工具过谨慎同样是有价值的发现"
+    }
+  ]
+}

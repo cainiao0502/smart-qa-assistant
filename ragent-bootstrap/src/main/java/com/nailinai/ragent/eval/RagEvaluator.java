@@ -162,12 +162,56 @@ public class RagEvaluator {
                 .filter(Objects::nonNull)
                 .forEach(retrievedNames::add);
 
+        List<String> retrieved = List.copyOf(retrievedNames);
         int hitCount = (int) query.expectedDocuments().stream()
                 .filter(expected -> matchAny(retrievedNames, expected))
                 .count();
 
-        EvaluationMetrics metrics = EvaluationMetrics.of(hitCount, query.expectedDocuments().size(), retrievedNames.size());
-        return new QueryEvaluation(query, List.copyOf(retrievedNames), topChunks, metrics);
+        double mrr = computeMrr(retrieved, query.expectedDocuments());
+        double ndcg = computeNdcg(retrieved, query.expectedDocuments());
+        EvaluationMetrics metrics = EvaluationMetrics.of(
+                hitCount, query.expectedDocuments().size(), retrieved.size(), mrr, ndcg);
+        return new QueryEvaluation(query, retrieved, topChunks, metrics);
+    }
+
+    /** MRR@k：首个相关文档排名的倒数；无命中记 0。 */
+    private double computeMrr(List<String> retrieved, List<String> expectedDocuments) {
+        for (int index = 0; index < retrieved.size(); index++) {
+            if (isRelevant(retrieved.get(index), expectedDocuments)) {
+                return 1.0 / (index + 1);
+            }
+        }
+        return 0.0;
+    }
+
+    /**
+     * NDCG@k（二值相关性）：DCG = Σ rel_i / log2(i+2)，IDCG 按 min(期望数, 返回数) 个
+     * 理想相关位置计算。期望为空时按 1.0 定义（与 recall 的口径一致）。
+     */
+    private double computeNdcg(List<String> retrieved, List<String> expectedDocuments) {
+        if (expectedDocuments == null || expectedDocuments.isEmpty()) {
+            return 1.0;
+        }
+        double dcg = 0.0;
+        for (int index = 0; index < retrieved.size(); index++) {
+            if (isRelevant(retrieved.get(index), expectedDocuments)) {
+                dcg += 1.0 / (Math.log(index + 2) / Math.log(2));
+            }
+        }
+        int idealCount = Math.min(expectedDocuments.size(), retrieved.size());
+        double idcg = 0.0;
+        for (int index = 0; index < idealCount; index++) {
+            idcg += 1.0 / (Math.log(index + 2) / Math.log(2));
+        }
+        return idcg > 0 ? dcg / idcg : 0.0;
+    }
+
+    private boolean isRelevant(String documentName, List<String> expectedDocuments) {
+        if (documentName == null || expectedDocuments == null || expectedDocuments.isEmpty()) {
+            return false;
+        }
+        Set<String> single = Set.of(documentName);
+        return expectedDocuments.stream().anyMatch(expected -> matchAny(single, expected));
     }
 
     private boolean matchAny(Set<String> retrievedNames, String expected) {

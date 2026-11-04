@@ -52,9 +52,22 @@ public class RagEvaluationRunner implements ApplicationRunner {
      * CI 评估任务据此以非零退出码「亮红灯」。0 = 关闭门禁，只出报告。
      */
     private final double minRecall;
+    /** 可选门禁：MRR / NDCG 低于阈值同样失败（默认 0 = 不启用，避免改变现有本地行为） */
+    private double minMrr;
+    private double minNdcg;
 
     /** CI 专用：评估（含门禁）结束后让进程以 0 退出，否则服务器会照常起来挂着（本地保持 false） */
     private final boolean exitAfterRun;
+
+    @Value("${app.eval.min-mrr:0.0}")
+    public void setMinMrr(double minMrr) {
+        this.minMrr = Math.max(0.0, minMrr);
+    }
+
+    @Value("${app.eval.min-ndcg:0.0}")
+    public void setMinNdcg(double minNdcg) {
+        this.minNdcg = Math.max(0.0, minNdcg);
+    }
 
     public RagEvaluationRunner(RagEvaluator ragEvaluator,
                                RagSemanticEvaluator semanticEvaluator,
@@ -63,7 +76,7 @@ public class RagEvaluationRunner implements ApplicationRunner {
                                @Value("${app.eval.enabled:false}") boolean enabled,
                                @Value("${app.eval.semantic-enabled:false}") boolean semanticEnabled,
                                @Value("${app.eval.set-path:data/eval/eval-set.json}") String evaluationSetPath,
-                               @Value("${app.rag.reference-distance-threshold:0.4}") double referenceDistanceThreshold,
+                               @Value("${app.rag.reference-distance-threshold:0.6}") double referenceDistanceThreshold,
                                @Value("${app.eval.skip-rewrite:false}") boolean skipRewrite,
                                @Value("${app.eval.min-recall:0.0}") double minRecall,
                                @Value("${app.eval.exit-after-run:false}") boolean exitAfterRun) {
@@ -190,12 +203,14 @@ public class RagEvaluationRunner implements ApplicationRunner {
 
         log.info("-- per-query detail (rerank on, no rewrite) --");
         for (QueryEvaluation query : rerankOnly.queries()) {
-            log.info("[query] Q: {} | expected={} | retrieved={} | recall={} precision={}",
+            log.info("[query] Q: {} | expected={} | retrieved={} | recall={} precision={} mrr={} ndcg={}",
                     query.query().question(),
                     query.query().expectedDocuments(),
                     query.retrievedDocuments(),
                     String.format("%.3f", query.metrics().recallAtK()),
-                    String.format("%.3f", query.metrics().precisionAtK()));
+                    String.format("%.3f", query.metrics().precisionAtK()),
+                    String.format("%.3f", query.metrics().mrrAtK()),
+                    String.format("%.3f", query.metrics().ndcgAtK()));
         }
 
         if (semanticEnabled) {
@@ -225,12 +240,14 @@ public class RagEvaluationRunner implements ApplicationRunner {
 
         log.info("-- per-query detail (baseline: rewrite+rerank) --");
         for (QueryEvaluation query : full.queries()) {
-            log.info("[query] Q: {} | expected={} | retrieved={} | recall={} precision={}",
+            log.info("[query] Q: {} | expected={} | retrieved={} | recall={} precision={} mrr={} ndcg={}",
                     query.query().question(),
                     query.query().expectedDocuments(),
                     query.retrievedDocuments(),
                     String.format("%.3f", query.metrics().recallAtK()),
-                    String.format("%.3f", query.metrics().precisionAtK()));
+                    String.format("%.3f", query.metrics().precisionAtK()),
+                    String.format("%.3f", query.metrics().mrrAtK()),
+                    String.format("%.3f", query.metrics().ndcgAtK()));
         }
 
         if (semanticEnabled) {
@@ -238,19 +255,38 @@ public class RagEvaluationRunner implements ApplicationRunner {
         }
     }
 
-    /** 评估门禁：基线列 recall 低于 min-recall 即抛异常（ApplicationRunner 异常 = 进程非零退出） */
+    /**
+     * 评估门禁：基线列 recall / MRR / NDCG 低于阈值即抛异常
+     * （ApplicationRunner 异常 = 进程非零退出）。三个阈值默认 0 = 不启用，
+     * CI 通过 APP_EVAL_MIN_RECALL / APP_EVAL_MIN_MRR / APP_EVAL_MIN_NDCG 设置。
+     */
     private void checkRecallGate(EvaluationReport baseline) {
-        if (minRecall <= 0) {
+        if (minRecall <= 0 && minMrr <= 0 && minNdcg <= 0) {
             return;
         }
-        double recall = baseline.summary().recallAtK();
-        if (recall < minRecall) {
+        EvaluationMetrics summary = baseline.summary();
+        if (minRecall > 0 && summary.recallAtK() < minRecall) {
             throw new IllegalStateException(String.format(
                     "评估门禁失败：基线 recall@k=%.3f 低于门禁阈值 %.3f。"
                             + "先跑消融定位退步环节（重排/阈值/检索通道），不要盲目合并。",
-                    recall, minRecall));
+                    summary.recallAtK(), minRecall));
         }
-        log.info("评估门禁通过：基线 recall@k={} >= {}", String.format("%.3f", recall), minRecall);
+        if (minMrr > 0 && summary.mrrAtK() < minMrr) {
+            throw new IllegalStateException(String.format(
+                    "评估门禁失败：基线 MRR@k=%.3f 低于门禁阈值 %.3f。"
+                            + "检查首个相关文档是否被阈值/截断/重排挤出。",
+                    summary.mrrAtK(), minMrr));
+        }
+        if (minNdcg > 0 && summary.ndcgAtK() < minNdcg) {
+            throw new IllegalStateException(String.format(
+                    "评估门禁失败：基线 NDCG@k=%.3f 低于门禁阈值 %.3f。"
+                            + "检查排序质量（阈值/重排/候选融合）。",
+                    summary.ndcgAtK(), minNdcg));
+        }
+        log.info("评估门禁通过：recall@k={} (>= {}), mrr@k={} (>= {}), ndcg@k={} (>= {})",
+                String.format("%.3f", summary.recallAtK()), minRecall,
+                String.format("%.3f", summary.mrrAtK()), minMrr,
+                String.format("%.3f", summary.ndcgAtK()), minNdcg);
     }
 
     /**
@@ -300,19 +336,31 @@ public class RagEvaluationRunner implements ApplicationRunner {
                 log.warn("[semantic] Q: {} | skipped (no retrieved chunks)", query.query().question());
                 continue;
             }
-            SemanticMetrics metrics = semanticEvaluator.evaluate(query.query().question(), chunkTexts);
+            SemanticMetrics metrics = semanticEvaluator.evaluate(
+                    query.query().question(), chunkTexts, query.query().expectedAnswer());
             allMetrics.add(metrics);
-            log.info("[semantic] Q: {} | faithfulness={} answerRelevancy={}",
+            log.info("[semantic] Q: {} | faithfulness={} answerRelevancy={} contextPrecision={} "
+                            + "contextRecall={} answerCorrectness={}",
                     query.query().question(),
                     String.format("%.3f", metrics.faithfulness()),
-                    String.format("%.3f", metrics.answerRelevancy()));
+                    String.format("%.3f", metrics.answerRelevancy()),
+                    String.format("%.3f", metrics.contextPrecision()),
+                    String.format("%.3f", metrics.contextRecall()),
+                    String.format("%.3f", metrics.answerCorrectness()));
         }
         if (!allMetrics.isEmpty()) {
             double meanFaithfulness = allMetrics.stream().mapToDouble(SemanticMetrics::faithfulness).average().orElse(0.0);
             double meanRelevancy = allMetrics.stream().mapToDouble(SemanticMetrics::answerRelevancy).average().orElse(0.0);
-            log.info("[semantic] summary | mean faithfulness={} mean answerRelevancy={}",
+            double meanContextPrecision = allMetrics.stream().mapToDouble(SemanticMetrics::contextPrecision).average().orElse(0.0);
+            double meanContextRecall = allMetrics.stream().mapToDouble(SemanticMetrics::contextRecall).average().orElse(0.0);
+            double meanAnswerCorrectness = allMetrics.stream().mapToDouble(SemanticMetrics::answerCorrectness).average().orElse(0.0);
+            log.info("[semantic] summary | mean faithfulness={} mean answerRelevancy={} "
+                            + "mean contextPrecision={} mean contextRecall={} mean answerCorrectness={}",
                     String.format("%.3f", meanFaithfulness),
-                    String.format("%.3f", meanRelevancy));
+                    String.format("%.3f", meanRelevancy),
+                    String.format("%.3f", meanContextPrecision),
+                    String.format("%.3f", meanContextRecall),
+                    String.format("%.3f", meanAnswerCorrectness));
         }
     }
 }

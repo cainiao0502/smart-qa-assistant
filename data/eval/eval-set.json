@@ -1,134 +1,1220 @@
 {
   "kbId": 2,
   "topK": 4,
+  "version": "2.0",
+  "description": "扩展评估集：12 份语料 / 73 条查询，覆盖单跳、表格、多跳、改写、英文、干扰、长尾与边界。",
+  "corpus": [
+    "01-生产部署手册.md",
+    "02-PostgreSQL与pgvector调优.md",
+    "03-混合检索管线.md",
+    "04-Agent运行时设计.md",
+    "05-MCP集成与安全.md",
+    "06-权限与审计.md",
+    "07-可观测性与SLO.md",
+    "08-故障处置手册.md",
+    "09-成本与配额.md",
+    "10-发布与回滚流程.md",
+    "11-产品边界与不支持项.md",
+    "12-术语表.md"
+  ],
   "queries": [
     {
-      "question": "生产环境应用节点的 JVM 堆内存参数是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q001",
+      "question": "生产环境应用节点有几台？单台规格是多少？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "2 核 / 4 GB",
+        "app-01",
+        "app-02"
+      ],
+      "expectedAnswer": "2 台，每台 2 核 4 GB。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "为什么生产环境堆内存不建议超过 2048m？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q002",
+      "question": "生产 JVM 的 Xmx 设置是多少？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "Xmx1536m"
+      ],
+      "expectedAnswer": "1536m。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "生产环境 PostgreSQL 的 shared_buffers 调优参数是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q003",
+      "question": "Nginx 为 SSE 长连接关闭了哪个缓冲选项？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "proxy_buffering off"
+      ],
+      "expectedAnswer": "proxy_buffering off，并设置 proxy_read_timeout 600s。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "单个切片的字符数上限是多少？相邻切片之间重叠多少字符？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q004",
+      "question": "生产 PostgreSQL 的 shared_buffers 是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "shared_buffers",
+        "512MB"
+      ],
+      "expectedAnswer": "512MB。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "每个检索通道的召回条数是多少？重排后保留几条？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q005",
+      "question": "work_mem 和 maintenance_work_mem 的生产值分别是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "work_mem",
+        "16MB",
+        "256MB"
+      ],
+      "expectedAnswer": "work_mem 16MB，maintenance_work_mem 256MB。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "向量相似度下限 scoreThreshold 的生产值是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q006",
+      "question": "PostgreSQL 的 max_connections 配置为多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "max_connections",
+        "120"
+      ],
+      "expectedAnswer": "120。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "hnsw.ef_search 的默认值和生产环境配置值分别是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q007",
+      "question": "HNSW 索引的 m 和 ef_construction 参数是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "m = 16",
+        "ef_construction = 64"
+      ],
+      "expectedAnswer": "m=16，ef_construction=64。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "ef_construction 和 ef_search 这两个参数有什么区别？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q008",
+      "question": "生产环境的 hnsw.ef_search 是多少？pgvector 默认值是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "ef_search",
+        "64",
+        "40"
+      ],
+      "expectedAnswer": "生产 64，默认 40。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "把 ef_search 下调到 32 以下会发生什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q009",
+      "question": "切片的目标长度和重叠字符数是多少？",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "500 字符",
+        "80 字符"
+      ],
+      "expectedAnswer": "500 字符，重叠 80 字符。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "文档从上传到可检索需要经过哪几个阶段？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q010",
+      "question": "默认融合模式下语义和词法的权重分别是多少？",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "0.75",
+        "0.25"
+      ],
+      "expectedAnswer": "语义 0.75，词法 0.25。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "文档解析阶段使用什么工具？单文档解析的字符上限是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q011",
+      "question": "重排使用的 cross-encoder 模型名是什么？",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "BAAI/bge-reranker-v2-m3"
+      ],
+      "expectedAnswer": "BAAI/bge-reranker-v2-m3。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "嵌入向量的维度是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q012",
+      "question": "small-to-big 的相邻切片窗口大小是多少？",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "window=1",
+        "相邻"
+      ],
+      "expectedAnswer": "window=1。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "文档入库的某个阶段失败了会怎样？最多重试几次？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q013",
+      "question": "Agent 运行时的默认最大步数是多少？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "最大步数为 8"
+      ],
+      "expectedAnswer": "8 步。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "故障码 RAG_ANSWER_DEGRADED 的症状和可能根因是什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q014",
+      "question": "每个任务的工具调用上限是多少次？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "每任务工具调用上限：3 次"
+      ],
+      "expectedAnswer": "3 次。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "出现 RAG_ANSWER_DEGRADED 时应该怎么处置？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q015",
+      "question": "单次运行最多允许排队多少条插话？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "最多排队 5 条"
+      ],
+      "expectedAnswer": "5 条。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "故障码 TOOL_LOOP_EXCEEDED 是什么意思？如何处置？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q016",
+      "question": "子代理的层级上限和默认最大步数是多少？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "层级上限 2",
+        "默认 3 步"
+      ],
+      "expectedAnswer": "层级 2，子 run 默认 3 步。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "故障码 VECTOR_DIM_MISMATCH 的根因和处置方法是什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q017",
+      "question": "stdio 沙箱默认的内存和 CPU 限额是多少？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "256m",
+        "0.5"
+      ],
+      "expectedAnswer": "内存 256m，CPU 0.5。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "出现 PG_CONN_EXHAUSTED 故障码时应该检查什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q018",
+      "question": "MCP 单次请求的超时时间是多少？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "30 秒"
+      ],
+      "expectedAnswer": "30 秒。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "生产环境 max_connections 和应用连接池上限分别是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q019",
+      "question": "MCP 工具列表的缓存时间是多少？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "缓存 300 秒"
+      ],
+      "expectedAnswer": "300 秒。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "10 页 PDF 单文档入库的耗时基线是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q020",
+      "question": "审计日志保留多少天？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "保留 180 天"
+      ],
+      "expectedAnswer": "180 天。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "检索的 P95 延迟是多少？Agent 模式单轮对话的 P95 呢？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q021",
+      "question": "VIEWER 尝试写操作会返回什么？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "VIEWER",
+        "403"
+      ],
+      "expectedAnswer": "403 FORBIDDEN。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "单节点建议的并发会话数是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q022",
+      "question": "非成员访问知识库时返回什么？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "404",
+        "不暴露"
+      ],
+      "expectedAnswer": "统一 404，不暴露知识库存在。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "响应延迟劣化时应该按什么顺序排查？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q023",
+      "question": "系统可用性 SLO 和首 token P95 目标分别是多少？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "99.9%",
+        "2.5 秒"
+      ],
+      "expectedAnswer": "可用性 99.9%，首 token P95 2.5 秒。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "全量备份在什么时候执行？保留多少天？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q024",
+      "question": "检索 P95 和 Agent run P95 的目标是多少？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "400 毫秒",
+        "90 秒"
+      ],
+      "expectedAnswer": "检索 400 毫秒，Agent run 90 秒。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "WAL 归档的间隔是多少？恢复演练的 RTO 和 RPO 目标分别是多少？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q025",
+      "question": "99.9% 月度可用性对应多少错误预算？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "43 分钟"
+      ],
+      "expectedAnswer": "约 43 分钟。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "运维手册 v3.2 版本的变更内容是什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q026",
+      "question": "平台月度预算和单用户每日 token 配额是多少？",
+      "expectedDocuments": [
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "25 美元",
+        "200,000"
+      ],
+      "expectedAnswer": "月度 25 美元，单用户每日 200,000 token。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "应用节点和数据库节点的主机规格分别是什么？",
-      "expectedDocuments": ["RAG检索测试语料.md"]
+      "id": "q027",
+      "question": "单文件上传上限和单文档解析字符上限是多少？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "20MB",
+        "200,000"
+      ],
+      "expectedAnswer": "上传 20MB，解析 200,000 字符。",
+      "category": "single_hop",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "Mini Ragent 使用了哪些核心技术栈？",
-      "expectedDocuments": ["probe-doc.txt"]
+      "id": "q028",
+      "question": "SSE 连接的总超时是多少？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "10 分钟"
+      ],
+      "expectedAnswer": "10 分钟。",
+      "category": "single_hop",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "Mini Ragent 项目分为哪几个模块？各自负责什么？",
-      "expectedDocuments": ["probe-doc.txt"]
+      "id": "q029",
+      "question": "应用节点表格中 app-02 的内网地址是什么？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "10.20.0.12"
+      ],
+      "expectedAnswer": "10.20.0.12。",
+      "category": "table",
+      "difficulty": "easy",
+      "topK": 4
     },
     {
-      "question": "向量检索的维度、嵌入模型和索引类型分别是什么？",
-      "expectedDocuments": ["probe-doc.txt"]
+      "id": "q030",
+      "question": "PostgreSQL 参数表中 effective_cache_size 的生产值是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "effective_cache_size",
+        "2GB"
+      ],
+      "expectedAnswer": "2GB。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
     },
     {
-      "question": "Agent 运行时实现了什么执行闭环？默认最大步数是多少？",
-      "expectedDocuments": ["probe-doc.txt"]
+      "id": "q031",
+      "question": "MCP 三种传输类型分别对应哪些配置字段？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "streamable-http",
+        "SSE",
+        "stdio",
+        "baseUrl",
+        "command"
+      ],
+      "expectedAnswer": "streamable-http/SSE 用 baseUrl（SSE 仅 baseUrl），stdio 用 command/args/workingDirectory。",
+      "category": "table",
+      "difficulty": "hard",
+      "topK": 4
     },
     {
-      "question": "PostgreSQL 数据库部署在什么环境里？",
-      "expectedDocuments": ["probe-doc.txt"]
+      "id": "q032",
+      "question": "知识库角色表中 EDITOR 能做什么、不能做什么？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "EDITOR",
+        "上传/删除文档",
+        "管理成员"
+      ],
+      "expectedAnswer": "可读写文档与重建索引，但不能管理成员或删库。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q033",
+      "question": "SLO 表格中首 token P95 的统计口径是什么？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "第一个 message 事件"
+      ],
+      "expectedAnswer": "从请求到第一个 message 事件。",
+      "category": "table",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q034",
+      "question": "配额表中单次运行最大步数和单文档解析字符上限分别是多少？",
+      "expectedDocuments": [
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "8",
+        "200,000"
+      ],
+      "expectedAnswer": "8 步，200,000 字符。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q035",
+      "question": "发布阶段表中 canary 的流量比例和观察时长是多少？",
+      "expectedDocuments": [
+        "10-发布与回滚流程.md"
+      ],
+      "expectedChunks": [
+        "10%",
+        "30 分钟"
+      ],
+      "expectedAnswer": "10% 流量，观察 30 分钟。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q036",
+      "question": "工具失败分类表中 INVALID_ARGUMENTS 的模型应对策略是什么？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "INVALID_ARGUMENTS",
+        "修正参数"
+      ],
+      "expectedAnswer": "修正参数。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q037",
+      "question": "计价表中输入命中缓存的单价是多少？",
+      "expectedDocuments": [
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "0.014"
+      ],
+      "expectedAnswer": "0.014 USD / 1M tokens。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q038",
+      "question": "不支持项表格中列出的团队/组织层现状是什么？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "团队/组织层",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持，只有知识库级共享。",
+      "category": "table",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q039",
+      "question": "生产 JVM 的 Xmx 和 PostgreSQL shared_buffers 分别是多少？",
+      "expectedDocuments": [
+        "01-生产部署手册.md",
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "Xmx1536m",
+        "512MB"
+      ],
+      "expectedAnswer": "JVM Xmx 1536m，shared_buffers 512MB。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q040",
+      "question": "切片长度 500/80 与生产 ef_search=64 分别来自哪两份文档？",
+      "expectedDocuments": [
+        "03-混合检索管线.md",
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "500 字符",
+        "ef_search",
+        "64"
+      ],
+      "expectedAnswer": "切片来自混合检索管线，ef_search 来自 PostgreSQL 调优。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q041",
+      "question": "Agent 默认 8 步，对应的单用户每日 token 配额是多少？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md",
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "最大步数为 8",
+        "200,000"
+      ],
+      "expectedAnswer": "8 步；每日 200,000 token。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q042",
+      "question": "checkpoint 的心跳超时是多久？运行中断后应按哪份手册处置？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md",
+        "08-故障处置手册.md"
+      ],
+      "expectedChunks": [
+        "5 分钟",
+        "INTERRUPTED",
+        "resume"
+      ],
+      "expectedAnswer": "5 分钟；按故障处置手册的运行中断章节，调用 resume。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q043",
+      "question": "错误预算消耗超过 50% 时，发布流程要求做什么？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md",
+        "10-发布与回滚流程.md"
+      ],
+      "expectedChunks": [
+        "错误预算",
+        "50%",
+        "冻结非必要变更"
+      ],
+      "expectedAnswer": "冻结非必要变更（发布门禁也会阻断红灯项）。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q044",
+      "question": "MCP 高风险工具审批决定会写入哪类审计事件？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md",
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "审批",
+        "approval.decide"
+      ],
+      "expectedAnswer": "审批三态，审计动作 approval.decide。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q045",
+      "question": "发布门禁中的 recall 阈值是多少？预算吃紧时应关闭哪些高成本能力？",
+      "expectedDocuments": [
+        "10-发布与回滚流程.md",
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "0.95",
+        "语义评估",
+        "子代理"
+      ],
+      "expectedAnswer": "recall ≥ 0.95；预算 100% 时关闭语义评估与子代理。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q046",
+      "question": "知识库级共享支持哪些角色？团队层配额支持吗？",
+      "expectedDocuments": [
+        "06-权限与审计.md",
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "OWNER",
+        "EDITOR",
+        "VIEWER",
+        "团队/组织层"
+      ],
+      "expectedAnswer": "支持 OWNER/EDITOR/VIEWER；团队层不支持。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q047",
+      "question": "双节点部署对应多少可用性 SLO？",
+      "expectedDocuments": [
+        "01-生产部署手册.md",
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "双节点",
+        "99.9%"
+      ],
+      "expectedAnswer": "双节点部署，可用性目标 99.9%。",
+      "category": "multi_hop",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q048",
+      "question": "stdio 沙箱开启但 Docker 不可用会怎样？产品边界如何描述？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md",
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "拒绝启动",
+        "fail-closed",
+        "不支持"
+      ],
+      "expectedAnswer": "拒绝启动 stdio（fail-closed），属于明确的能力边界。",
+      "category": "multi_hop",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q049",
+      "question": "机器配置是多少？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "2 核 / 4 GB"
+      ],
+      "expectedAnswer": "2 核 4 GB 双节点。",
+      "category": "paraphrase",
+      "difficulty": "easy",
+      "topK": 4
+    },
+    {
+      "id": "q050",
+      "question": "答案是怎么被找出来的？",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "向量通道",
+        "关键词通道",
+        "融合"
+      ],
+      "expectedAnswer": "向量 + 关键词双通道召回，融合后 cross-encoder 重排，取 topK=4。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q051",
+      "question": "跑偏了能不能中途纠正？",
+      "expectedDocuments": [
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "插话",
+        "steering"
+      ],
+      "expectedAnswer": "可以，运行中插话会在下一轮 Planner 决策前进入轨迹。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q052",
+      "question": "谁可以改文档？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "EDITOR",
+        "上传/删除文档"
+      ],
+      "expectedAnswer": "OWNER 和 EDITOR 可以，VIEWER 只能读。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q053",
+      "question": "怎么知道系统变慢了？",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "首 token P95",
+        "检索 P95",
+        "告警"
+      ],
+      "expectedAnswer": "看 SLO 指标与告警：首 token P95 > 3 秒、5xx 错误率 > 2% 等。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q054",
+      "question": "进程挂了之后还能接着跑吗？",
+      "expectedDocuments": [
+        "08-故障处置手册.md",
+        "04-Agent运行时设计.md"
+      ],
+      "expectedChunks": [
+        "INTERRUPTED",
+        "resume",
+        "checkpoint"
+      ],
+      "expectedAnswer": "可以，run 标记为 INTERRUPTED 后调用 resume 从 checkpoint 继续。",
+      "category": "paraphrase",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q055",
+      "question": "上线怎么放量？",
+      "expectedDocuments": [
+        "10-发布与回滚流程.md"
+      ],
+      "expectedChunks": [
+        "canary",
+        "10%",
+        "50%"
+      ],
+      "expectedAnswer": "staging → canary 10% → 50% → 100%。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q056",
+      "question": "用这个系统大概花多少钱？",
+      "expectedDocuments": [
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "25 美元",
+        "0.14",
+        "0.28"
+      ],
+      "expectedAnswer": "月度预算 25 美元；输入 0.14、输出 0.28 USD/1M tokens。",
+      "category": "paraphrase",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q057",
+      "question": "What is the HNSW ef_search value in production?",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "ef_search",
+        "64"
+      ],
+      "expectedAnswer": "64 (default 40).",
+      "category": "english",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q058",
+      "question": "Which reranker model is used by the retrieval pipeline?",
+      "expectedDocuments": [
+        "03-混合检索管线.md"
+      ],
+      "expectedChunks": [
+        "BAAI/bge-reranker-v2-m3"
+      ],
+      "expectedAnswer": "BAAI/bge-reranker-v2-m3.",
+      "category": "english",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q059",
+      "question": "What does the SSRF guard block?",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "loopback",
+        "169.254.169.254",
+        "私网"
+      ],
+      "expectedAnswer": "Loopback, private networks, link-local, cloud metadata and IPv6 ULA.",
+      "category": "english",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q060",
+      "question": "What is the monthly error budget for 99.9% availability?",
+      "expectedDocuments": [
+        "07-可观测性与SLO.md"
+      ],
+      "expectedChunks": [
+        "43 分钟"
+      ],
+      "expectedAnswer": "About 43 minutes.",
+      "category": "english",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q061",
+      "question": "Which transport types does MCP support?",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "stdio",
+        "SSE",
+        "streamable-http"
+      ],
+      "expectedAnswer": "stdio, SSE and streamable-http.",
+      "category": "english",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q062",
+      "question": "What is the maximum upload size?",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "20MB"
+      ],
+      "expectedAnswer": "20MB.",
+      "category": "english",
+      "difficulty": "easy",
+      "topK": 4
+    },
+    {
+      "id": "q063",
+      "question": "生产部署里 JVM 的初始堆 Xms 是多少？",
+      "expectedDocuments": [
+        "01-生产部署手册.md"
+      ],
+      "expectedChunks": [
+        "Xms1024m"
+      ],
+      "expectedAnswer": "1024m（不要和成本文档里的预算数字混淆）。",
+      "category": "distractor",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q064",
+      "question": "MCP 工具审批的三态是什么？",
+      "expectedDocuments": [
+        "05-MCP集成与安全.md"
+      ],
+      "expectedChunks": [
+        "APPROVED",
+        "REJECTED",
+        "UNAVAILABLE"
+      ],
+      "expectedAnswer": "APPROVED / REJECTED / UNAVAILABLE。",
+      "category": "distractor",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q065",
+      "question": "删除知识库需要什么角色？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "删除知识库",
+        "OWNER"
+      ],
+      "expectedAnswer": "仅 OWNER。",
+      "category": "distractor",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q066",
+      "question": "HNSW 的 ef_construction 生产值是多少？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "ef_construction = 64"
+      ],
+      "expectedAnswer": "64。",
+      "category": "distractor",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q067",
+      "question": "canary 阶段观察多久？",
+      "expectedDocuments": [
+        "10-发布与回滚流程.md"
+      ],
+      "expectedChunks": [
+        "canary",
+        "30 分钟"
+      ],
+      "expectedAnswer": "30 分钟。",
+      "category": "distractor",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q068",
+      "question": "token 的输入和输出单价分别是多少？",
+      "expectedDocuments": [
+        "09-成本与配额.md"
+      ],
+      "expectedChunks": [
+        "0.14",
+        "0.28"
+      ],
+      "expectedAnswer": "输入 0.14，输出 0.28 USD/1M tokens。",
+      "category": "distractor",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q069",
+      "question": "数据库维护中，超过多久的查询需要关注？",
+      "expectedDocuments": [
+        "02-PostgreSQL与pgvector调优.md"
+      ],
+      "expectedChunks": [
+        "60 秒",
+        "长事务"
+      ],
+      "expectedAnswer": "超过 60 秒的查询/长事务会拖住 autovacuum。",
+      "category": "long_tail",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q070",
+      "question": "发布后检查里要求确认 traceId 能在哪个系统查到？",
+      "expectedDocuments": [
+        "10-发布与回滚流程.md"
+      ],
+      "expectedChunks": [
+        "traceId",
+        "Tempo"
+      ],
+      "expectedAnswer": "Tempo。",
+      "category": "long_tail",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q071",
+      "question": "审计日志为什么不保存完整参数？",
+      "expectedDocuments": [
+        "06-权限与审计.md"
+      ],
+      "expectedChunks": [
+        "SHA-256",
+        "不保存密钥"
+      ],
+      "expectedAnswer": "只保存摘要与必要上下文，避免泄露密钥、文件内容或密码。",
+      "category": "long_tail",
+      "difficulty": "hard",
+      "topK": 4
+    },
+    {
+      "id": "q072",
+      "question": "系统会自动删除用户数据吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "自动删除用户数据",
+        "不支持"
+      ],
+      "expectedAnswer": "不会，记忆与反馈需用户主动删除。",
+      "category": "long_tail",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q073",
+      "question": "术语表如何定义 error budget？",
+      "expectedDocuments": [
+        "12-术语表.md"
+      ],
+      "expectedChunks": [
+        "error budget",
+        "43 分钟"
+      ],
+      "expectedAnswer": "允许的不可用时间，99.9% 月度目标约 43 分钟。",
+      "category": "long_tail",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q074",
+      "question": "P1 故障的升级时限是多少？",
+      "expectedDocuments": [
+        "08-故障处置手册.md"
+      ],
+      "expectedChunks": [
+        "P1",
+        "15 分钟"
+      ],
+      "expectedAnswer": "15 分钟内升级到平台工程组值班。",
+      "category": "long_tail",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q075",
+      "question": "系统支持扫描件 OCR 吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "OCR",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持（主链路）；图片型 PDF 解析为空文本。",
+      "category": "boundary",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q076",
+      "question": "支持团队级配额和计费分摊吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "团队/组织层",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持，只有知识库级共享。",
+      "category": "boundary",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q077",
+      "question": "支持 API Key 认证吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "API Key",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持，目前只支持登录 token。",
+      "category": "boundary",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q078",
+      "question": "支持网页爬虫连接器吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "网页爬虫",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持，需先上传文件。",
+      "category": "boundary",
+      "difficulty": "medium",
+      "topK": 4
+    },
+    {
+      "id": "q079",
+      "question": "支持跨地域容灾吗？",
+      "expectedDocuments": [
+        "11-产品边界与不支持项.md"
+      ],
+      "expectedChunks": [
+        "跨地域容灾",
+        "不支持"
+      ],
+      "expectedAnswer": "不支持，单地域部署。",
+      "category": "boundary",
+      "difficulty": "medium",
+      "topK": 4
     }
   ]
 }

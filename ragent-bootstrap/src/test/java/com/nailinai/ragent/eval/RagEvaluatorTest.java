@@ -21,6 +21,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -154,6 +155,70 @@ class RagEvaluatorTest {
         assertThat(report.summary().hitCount()).isEqualTo(1);
         assertThat(report.summary().expectedCount()).isEqualTo(2);
         assertThat(report.summary().recallAtK()).isEqualTo(0.5);
+    }
+
+    @Test
+    @DisplayName("首个相关文档排第 1：MRR=1、NDCG=1")
+    void firstRelevantAtRankOne_shouldHavePerfectMrrAndNdcg() {
+        when(dummyChannel.search(any())).thenReturn(List.of(
+                result("aaa.txt"), result("other.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+
+        RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
+                new RagEvaluationQuery("问题", List.of("aaa.txt"), null)));
+        EvaluationMetrics metrics = evaluator.evaluate(set, false, false).queries().get(0).metrics();
+
+        assertThat(metrics.mrrAtK()).isEqualTo(1.0);
+        assertThat(metrics.ndcgAtK()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("相关文档排第 2：MRR=0.5，NDCG=1/log2(3)")
+    void relevantAtRankTwo_shouldComputeMrrAndNdcg() {
+        when(dummyChannel.search(any())).thenReturn(List.of(
+                result("other.txt"), result("aaa.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+
+        RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
+                new RagEvaluationQuery("问题", List.of("aaa.txt"), null)));
+        EvaluationMetrics metrics = evaluator.evaluate(set, false, false).queries().get(0).metrics();
+
+        assertThat(metrics.mrrAtK()).isEqualTo(0.5);
+        assertThat(metrics.ndcgAtK()).isCloseTo(1.0 / (Math.log(3) / Math.log(2)), within(1e-9));
+    }
+
+    @Test
+    @DisplayName("无命中：MRR=0、NDCG=0")
+    void noHit_shouldHaveZeroMrrAndNdcg() {
+        when(dummyChannel.search(any())).thenReturn(List.of(result("other.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+
+        RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
+                new RagEvaluationQuery("问题", List.of("aaa.txt"), null)));
+        EvaluationMetrics metrics = evaluator.evaluate(set, false, false).queries().get(0).metrics();
+
+        assertThat(metrics.mrrAtK()).isZero();
+        assertThat(metrics.ndcgAtK()).isZero();
+    }
+
+    @Test
+    @DisplayName("多查询汇总：MRR/NDCG 取各条均值（macro）")
+    void aggregate_shouldAverageMrrAndNdcg() {
+        when(dummyChannel.search(any()))
+                .thenReturn(List.of(result("aaa.txt")))
+                .thenReturn(List.of(result("other.txt"), result("task.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+
+        RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
+                new RagEvaluationQuery("问题1", List.of("aaa.txt"), null),
+                new RagEvaluationQuery("问题2", List.of("task.txt"), null)));
+        EvaluationReport report = evaluator.evaluate(set, false, false);
+
+        // 第 1 条 MRR=1；第 2 条 MRR=0.5 → 均值 0.75
+        assertThat(report.summary().mrrAtK()).isCloseTo(0.75, within(1e-9));
+        // 第 1 条 NDCG=1；第 2 条 NDCG=1/log2(3) → 均值 (1 + 0.6309)/2
+        assertThat(report.summary().ndcgAtK())
+                .isCloseTo((1.0 + 1.0 / (Math.log(3) / Math.log(2))) / 2.0, within(1e-9));
     }
 
     @Test

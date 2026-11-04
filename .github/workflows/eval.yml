@@ -3,10 +3,10 @@
 #
 # 前置配置（仓库 Settings）：
 #   Secrets: EMBEDDING_API_KEY（必填，缺省时任务告警跳过而非失败——PR 流程不被阻塞）
-#            SILICONFLOW_API_KEY（可选，embedding 备用供应商）
 #            APP_LLM_API_KEY（可选，跑含改写的全量消融列时需要；默认 skip-rewrite=true 不需要）
-#   Variables: APP_EVAL_MIN_RECALL（门禁阈值。2026-09-28 复测基线 = 1.000（32/32，kbId=2，
-#              S0-①②/B1/C2 修复后）；建议 0.95。⚠️ 设 0.5 等于「召回掉一半也算过」）
+#   Variables: APP_EVAL_MIN_RECALL（门禁阈值。2026-11-04 v2 评估集基线 = 0.978（88/90，kbId=2，
+#              12 文档 / 73 查询）；建议 0.95。⚠️ 设 0.5 等于「召回掉一半也算过」
+#              APP_EVAL_MIN_MRR / APP_EVAL_MIN_NDCG 建议 0.8 / 0.85）
 #
 # 手动触发：Actions → Eval gate → Run workflow。日常由 schedule 每晚跑一次。
 
@@ -44,11 +44,15 @@ jobs:
       APP_EVAL_EXIT_AFTER_RUN: "true"
       APP_EVAL_SKIP_REWRITE: "true"
       APP_EVAL_MIN_RECALL: ${{ vars.APP_EVAL_MIN_RECALL || '0.95' }}
+      # 可选：评估集有区分度后，在仓库 Variables 里设置 MRR/NDCG 门禁；默认 0 = 不启用
+      APP_EVAL_MIN_MRR: ${{ vars.APP_EVAL_MIN_MRR || '0' }}
+      APP_EVAL_MIN_NDCG: ${{ vars.APP_EVAL_MIN_NDCG || '0' }}
+      # 语义评估（LLM-as-judge）默认关闭；开启需要 chat 模型 key 且会产生调用成本
+      APP_EVAL_SEMANTIC_ENABLED: ${{ vars.APP_EVAL_SEMANTIC_ENABLED || 'false' }}
       # spring-boot:run 的工作目录默认是模块 basedir（ragent-bootstrap，见启动日志
       # "started by runner in .../ragent-bootstrap"），评估集在仓库根的 data/eval/，需上跳一级
       APP_EVAL_SET_PATH: ../data/eval/eval-set.json
       EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
-      SILICONFLOW_API_KEY: ${{ secrets.SILICONFLOW_API_KEY }}
       # skip-rewrite=true 时评估链路不调 chat 模型，但 ChatClient 是必装 bean
       # （InfraAiAutoConfiguration 在 chat 候选全空时抛 IllegalStateException，上下文启动失败
       # ——首跑踩坑：进程退出 1 且评估 runner 根本没执行）。占位 key 仅用于让 bean 能装配。
@@ -64,9 +68,9 @@ jobs:
           cache: maven
 
       - name: Skip when no embedding key configured
-        if: env.EMBEDDING_API_KEY == '' && env.SILICONFLOW_API_KEY == ''
+        if: env.EMBEDDING_API_KEY == ''
         run: |
-          echo "::warning::EMBEDDING_API_KEY / SILICONFLOW_API_KEY 均未配置，评估门禁跳过（在仓库 Secrets 配置后生效）"
+          echo "::warning::EMBEDDING_API_KEY 未配置，评估门禁跳过（在仓库 Secrets 配置后生效）"
 
       # service: postgres 起的是全新空库，不建表/不灌语料会必然失败：
       #   ① 不建表 → DatabaseSchemaInitializer 启动时执行
@@ -75,7 +79,7 @@ jobs:
       # seed.sql 内含 embedding，CI 无需调用 embedding 供应商灌数据（只用于查询向量化）。
       # ON_ERROR_STOP=1 保证建表/灌数失败立即红灯，不被后续语句掩盖。
       - name: Initialize schema and seed evaluation corpus
-        if: env.EMBEDDING_API_KEY != '' || env.SILICONFLOW_API_KEY != ''
+        if: env.EMBEDDING_API_KEY != ''
         env:
           PGPASSWORD: postgres
         run: |
@@ -87,7 +91,7 @@ jobs:
             -c "SELECT 'kb=' || id || ' owner=' || coalesce(owner_user_id::text, 'NULL') FROM knowledge_base WHERE id = 2"
 
       - name: Run evaluation (boot app; eval runner exits the process when done)
-        if: env.EMBEDDING_API_KEY != '' || env.SILICONFLOW_API_KEY != ''
+        if: env.EMBEDDING_API_KEY != ''
         run: |
           # spring-boot:run 的 goal 会应用到 reactor 全部模块：parent 上没有 mainClass 直接失败
           # （首跑踩坑）。先 install 兄弟模块到 ~/.m2，再只对 ragent-bootstrap 单模块 run。
@@ -108,7 +112,7 @@ jobs:
         if: always()
         run: |
           [ -f eval.log ] || exit 0
-          grep -E 'ablation|评估门禁|RAG evaluation aborted' eval.log | head -20 | while IFS= read -r line; do
+          grep -E 'ablation|semantic|评估门禁|RAG evaluation aborted' eval.log | head -30 | while IFS= read -r line; do
             echo "::notice title=Eval::${line:0:500}"
           done
 
@@ -136,3 +140,131 @@ jobs:
           name: eval-log
           path: eval.log
           retention-days: 14
+
+  agent-eval:
+    name: Agent trajectory evaluation (CI subset)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ragent
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/ragent
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_REDIS_HOST: 127.0.0.1
+      SPRING_REDIS_PORT: 6379
+      APP_LLM_API_KEY: ${{ secrets.APP_LLM_API_KEY }}
+      EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
+      APP_AGENT_EVAL_ENABLED: "true"
+      APP_AGENT_EVAL_USERNAME: agent-eval
+      APP_AGENT_EVAL_PASSWORD: agent-eval-pass
+      APP_MCP_ENABLED: "false"
+      APP_EVAL_ENABLED: "false"
+      AGENT_EVAL_MIN_ACCURACY: ${{ vars.AGENT_EVAL_MIN_ACCURACY || '0' }}
+      # 需要 chat + embedding 两类 key；缺一不可（agent 循环和检索都要真实调用）
+      AGENT_EVAL_READY: ${{ secrets.APP_LLM_API_KEY != '' && secrets.EMBEDDING_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Skip when keys are missing
+        if: env.AGENT_EVAL_READY != 'true'
+        run: echo "::warning::缺少 chat/embedding key，Agent 轨迹评估跳过（配置 Secrets 后生效）"
+
+      - name: Initialize schema and seed corpus
+        if: env.AGENT_EVAL_READY == 'true'
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f database.sql
+          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f data/eval/seed.sql
+
+      - name: Install modules
+        if: env.AGENT_EVAL_READY == 'true'
+        run: mvn -B -pl ragent-bootstrap -am install -DskipTests
+
+      - name: Start backend
+        if: env.AGENT_EVAL_READY == 'true'
+        run: |
+          nohup mvn -B -pl ragent-bootstrap spring-boot:run > backend.log 2>&1 &
+          echo $! > backend.pid
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8080/api/auth/me || true)
+            if [ "$code" = "401" ] || [ "$code" = "200" ]; then
+              echo "backend is up (HTTP $code)"; exit 0
+            fi
+            sleep 2
+          done
+          echo "backend failed to start"; tail -120 backend.log; exit 1
+
+      - name: Run agent trajectory evaluation
+        if: env.AGENT_EVAL_READY == 'true'
+        working-directory: data/eval/agent
+        run: |
+          python3 run_agent_eval.py \
+            --base-url http://127.0.0.1:8080 \
+            --username agent-eval \
+            --password agent-eval-pass \
+            --eval-set agent-eval-set-ci.json \
+            --output agent-eval-report.json \
+            --min-accuracy "$AGENT_EVAL_MIN_ACCURACY" 2>&1 | tee agent-eval.log
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Publish agent eval summary
+        if: always()
+        run: |
+          [ -f data/eval/agent/agent-eval-report.json ] || exit 0
+          python3 - <<'PY'
+          import json
+          report = json.load(open('data/eval/agent/agent-eval-report.json', encoding='utf-8'))
+          print("::notice title=AgentEval::pass=%d/%d accuracy=%.3f avgSteps=%.2f p95=%dms" % (
+              report['passed'], report['total'], report['toolChoiceAccuracy'],
+              report['avgSteps'], report['p95WallMs']))
+          for r in report['results']:
+              print("::notice title=AgentEval-%s::%s | %s | %s" % (
+                  r['id'], 'PASS' if r['passed'] else 'FAIL', r['name'], r['reason'][:300]))
+          PY
+
+      - name: Upload agent eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-report
+          path: |
+            data/eval/agent/agent-eval-report.json
+            data/eval/agent/agent-eval.log
+            backend.log
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Stop backend
+        if: always()
+        run: |
+          if [ -f backend.pid ]; then kill "$(cat backend.pid)" 2>/dev/null || true; fi

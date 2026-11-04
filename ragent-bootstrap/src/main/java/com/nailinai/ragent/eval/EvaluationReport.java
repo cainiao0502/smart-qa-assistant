@@ -24,19 +24,27 @@ public record EvaluationReport(
         int hit = 0;
         int expected = 0;
         int retrieved = 0;
+        double mrrSum = 0.0;
+        double ndcgSum = 0.0;
         for (QueryEvaluation query : queries) {
             hit += query.metrics().hitCount();
             expected += query.metrics().expectedCount();
             retrieved += query.metrics().retrievedCount();
+            mrrSum += query.metrics().mrrAtK();
+            ndcgSum += query.metrics().ndcgAtK();
         }
-        return new EvaluationReport(rewrite, rerank, List.copyOf(queries), EvaluationMetrics.of(hit, expected, retrieved));
+        double meanMrr = mrrSum / queries.size();
+        double meanNdcg = ndcgSum / queries.size();
+        return new EvaluationReport(rewrite, rerank, List.copyOf(queries),
+                EvaluationMetrics.of(hit, expected, retrieved, meanMrr, meanNdcg));
     }
 
     public String compactSummary() {
         return String.format(
-                "rewrite=%s rerank=%s | recall@k=%.3f precision@k=%.3f (hit %d/%d)",
+                "rewrite=%s rerank=%s | recall@k=%.3f precision@k=%.3f mrr@k=%.3f ndcg@k=%.3f (hit %d/%d)",
                 queryRewriteEnabled, rerankEnabled,
                 summary().recallAtK(), summary().precisionAtK(),
+                summary().mrrAtK(), summary().ndcgAtK(),
                 summary().hitCount(), summary().expectedCount()
         );
     }

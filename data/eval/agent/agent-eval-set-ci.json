@@ -1,0 +1,87 @@
+{
+  "version": "1.1-ci",
+  "createdAt": "2026-11-03",
+  "description": "Agent 轨迹评估 CI 子集：不依赖 MCP 外部进程，只覆盖内置知识库工具、Skill 渐进式披露与无知识库直答。完整 12 案例（含 MCP 超时/审批/预算）保留在 agent-eval-set.json，需本地启动测试 MCP Server 后运行。",
+  "cases": [
+    {
+      "id": "E01",
+      "name": "单工具检索",
+      "question": "shared_buffers 的默认值是多少？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["kb_lookup"]
+      }
+    },
+    {
+      "id": "E02",
+      "name": "目录浏览",
+      "question": "这个知识库里一共有哪些文档？分别多大？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["kb_catalog"]
+      }
+    },
+    {
+      "id": "E03",
+      "name": "详情读取",
+      "question": "请调用 document_detail 工具查看知识库里第一个文档的第 1 个切片，告诉我它讲了什么。",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["document_detail"]
+      }
+    },
+    {
+      "id": "E04",
+      "name": "检索加详情组合",
+      "question": "对比一下知识库文档里关于 HNSW 索引参数的说明。",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["kb_lookup"]
+      }
+    },
+    {
+      "id": "E05",
+      "name": "无知识库直答",
+      "question": "用 Java 手写一个线程安全的单例模式。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_exclude",
+        "tools": ["kb_lookup", "kb_catalog", "document_detail"]
+      }
+    },
+    {
+      "id": "E06",
+      "name": "未命中诚实回答",
+      "question": "知识库里有没有关于 React 组件性能优化的内容？",
+      "kbId": 2,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["kb_lookup"]
+      }
+    },
+    {
+      "id": "E07",
+      "name": "技能按需加载",
+      "question": "请先调用 load_skill 工具加载 readme 技能，然后告诉我 2925 邮箱验证码的轮询策略是几秒一轮、每轮几次、共几轮。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_include",
+        "tools": ["load_skill"]
+      }
+    },
+    {
+      "id": "E08",
+      "name": "无知识库且不触碰知识库工具",
+      "question": "解释一下什么是 HNSW 索引，以及它和 IVFFlat 的区别。",
+      "kbId": null,
+      "expect": {
+        "mode": "must_exclude",
+        "tools": ["kb_lookup", "kb_catalog", "document_detail"]
+      }
+    }
+  ]
+}

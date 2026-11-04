@@ -2,9 +2,12 @@
 --  生成 CI 评估种子数据（data/eval/seed.sql）
 --
 --  用途：eval.yml 的评估门禁跑在 GitHub runner 的 postgres service 上，那是一
---  全新空库；评估集（eval-set.json）指向 kbId=2 的真实语料，空库上必然
---  「评估集与库脱节」而中止。本脚本从真实库中抽取该知识库的语料（含 embedding，
---  CI 因此无需调用 embedding 供应商灌数据）。
+--  全新空库；评估集（eval-set.json）指向 kbId=2 的语料，空库上必然
+--  「评估集与库脱节」而中止。
+--
+--  现状（2026-11 v2 起）：seed.sql 由 EvalSeedGeneratorTest 从 data/eval/corpus/
+--  直接生成（复用生产切片器/分词器 + 真实 embedding），不再依赖运行中的数据库。
+--  本脚本保留为「从真实库导出」的备用路径（例如线上已有验证过的语料需要快照）。
 --
 --  用法（在有真实语料的库上执行，输出即 seed.sql）：
 --    docker exec -i ragent-pg psql -U postgres -d ragent -t -A -f - \

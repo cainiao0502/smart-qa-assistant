@@ -40,6 +40,24 @@ class RagSemanticEvaluatorTest {
     }
 
     @Test
+    @DisplayName("带参考答案：解析 RAGAS 五项指标")
+    void fiveDimensionResponse_shouldParse() {
+        when(chatClient.chat(anyString()))
+                .thenReturn("生产环境堆内存为 1536m。")
+                .thenReturn("{\"faithfulness\":0.9,\"answerRelevancy\":0.8,"
+                        + "\"contextPrecision\":0.7,\"contextRecall\":0.6,\"answerCorrectness\":0.85}");
+        RagSemanticEvaluator evaluator = new RagSemanticEvaluator(chatClient, objectMapper);
+
+        SemanticMetrics metrics = evaluator.evaluate("JVM 堆内存是多少？", List.of("上下文"), "1536m");
+
+        assertThat(metrics.faithfulness()).isEqualTo(0.9);
+        assertThat(metrics.answerRelevancy()).isEqualTo(0.8);
+        assertThat(metrics.contextPrecision()).isEqualTo(0.7);
+        assertThat(metrics.contextRecall()).isEqualTo(0.6);
+        assertThat(metrics.answerCorrectness()).isEqualTo(0.85);
+    }
+
+    @Test
     @DisplayName("打分 JSON 混入解释文字：仍能提取 JSON 对象")
     void judgeResponseWithNoise_shouldExtractJson() {
         when(chatClient.chat(anyString()))

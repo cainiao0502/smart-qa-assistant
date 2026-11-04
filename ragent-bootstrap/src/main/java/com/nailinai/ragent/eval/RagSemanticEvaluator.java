@@ -54,6 +54,14 @@ public class RagSemanticEvaluator {
      * 完整语义评估：生成回答 + 打分。
      */
     public SemanticMetrics evaluate(String question, List<String> chunkTexts) {
+        return evaluate(question, chunkTexts, null);
+    }
+
+    /**
+     * 带参考答案的完整语义评估：额外计算 contextRecall / answerCorrectness。
+     * 参考答案为空时这两项按 0 记（与 judge prompt 的约定一致）。
+     */
+    public SemanticMetrics evaluate(String question, List<String> chunkTexts, String expectedAnswer) {
         if (!StringUtils.hasText(question) || chunkTexts == null || chunkTexts.isEmpty()) {
             return SemanticMetrics.empty();
         }
@@ -61,7 +69,7 @@ public class RagSemanticEvaluator {
         if (!StringUtils.hasText(answer)) {
             return SemanticMetrics.empty();
         }
-        return judge(question, chunkTexts, answer);
+        return judge(question, chunkTexts, answer, expectedAnswer);
     }
 
     /**
@@ -88,15 +96,32 @@ public class RagSemanticEvaluator {
     }
 
     /**
-     * LLM-as-judge：对回答的忠实度与相关性打分。
+     * LLM-as-judge：对回答的忠实度与相关性打分（兼容旧两指标调用）。
      */
     SemanticMetrics judge(String question, List<String> chunkTexts, String answer) {
+        return judge(question, chunkTexts, answer, null);
+    }
+
+    /**
+     * LLM-as-judge：按 RAGAS 五项指标打分。
+     *
+     * <p>没有参考答案时 contextRecall / answerCorrectness 明确记 0，而不是让模型猜测——
+     * 「不存在的标准答案」不能被当成满分或凭空生成。</p>
+     */
+    SemanticMetrics judge(String question, List<String> chunkTexts, String answer, String expectedAnswer) {
         try {
+            String reference = StringUtils.hasText(expectedAnswer)
+                    ? expectedAnswer.trim()
+                    : "（未提供参考答案：contextRecall 与 answerCorrectness 一律记 0）";
             String prompt = """
-                    You are a strict evaluator for RAG answers. Score the answer on two dimensions.
+                    You are a strict evaluator for RAG answers. Score the answer on five dimensions (0.0-1.0).
                     - faithfulness: how well the answer sticks to the provided context without hallucinating. 1.0 = fully grounded, 0.0 = fabricated.
                     - answerRelevancy: how directly the answer addresses the user question. 1.0 = fully relevant, 0.0 = off-topic.
-                    Return JSON only: {"faithfulness": 0.0-1.0, "answerRelevancy": 0.0-1.0}
+                    - contextPrecision: fraction of the provided context chunks that are relevant to the question. 1.0 = all relevant.
+                    - contextRecall: fraction of key claims in the reference answer that are supported by the provided context. If no reference answer, 0.
+                    - answerCorrectness: semantic agreement between the answer and the reference answer. If no reference answer, 0.
+                    Return JSON only:
+                    {"faithfulness":0.0,"answerRelevancy":0.0,"contextPrecision":0.0,"contextRecall":0.0,"answerCorrectness":0.0}
 
                     Context:
                     %s
@@ -106,7 +131,10 @@ public class RagSemanticEvaluator {
 
                     Answer:
                     %s
-                    """.formatted(renderContext(chunkTexts), question, answer);
+
+                    Reference answer:
+                    %s
+                    """.formatted(renderContext(chunkTexts), question, answer, reference);
             return parse(judgeClient().chat(prompt));
         } catch (RuntimeException ex) {
             log.warn("semantic evaluation: judge call failed: {}", ex.getMessage());
@@ -123,7 +151,11 @@ public class RagSemanticEvaluator {
             JsonNode root = objectMapper.readTree(json);
             double faithfulness = clampScore(root.path("faithfulness").asDouble(0.0));
             double answerRelevancy = clampScore(root.path("answerRelevancy").asDouble(0.0));
-            return new SemanticMetrics(faithfulness, answerRelevancy);
+            double contextPrecision = clampScore(root.path("contextPrecision").asDouble(0.0));
+            double contextRecall = clampScore(root.path("contextRecall").asDouble(0.0));
+            double answerCorrectness = clampScore(root.path("answerCorrectness").asDouble(0.0));
+            return new SemanticMetrics(faithfulness, answerRelevancy,
+                    contextPrecision, contextRecall, answerCorrectness);
         } catch (Exception ex) {
             log.warn("semantic evaluation: failed to parse judge response: {}", ex.getMessage());
             return SemanticMetrics.empty();
