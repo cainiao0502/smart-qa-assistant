@@ -56,6 +56,8 @@ class FlywayMigrationTest {
         assertThat(tableExists(jdbc, "user_memory")).isTrue();
         assertThat(tableExists(jdbc, "run_feedback")).isTrue();
         assertThat(tableExists(jdbc, "api_key")).isTrue();
+        assertThat(tableExists(jdbc, "prompt_template")).isTrue();
+        assertThat(columnExists(jdbc, "prompt_template", "template_key")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "trace_id")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "state_json")).isTrue();
         assertThat(columnExists(jdbc, "agent_step", "idempotency_key")).isTrue();
