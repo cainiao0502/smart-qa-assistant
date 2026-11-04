@@ -40,7 +40,10 @@ public class DocDiversityPostProcessor implements SearchPostProcessor {
 
     @Override
     public List<SearchResult> process(List<SearchResult> inputs, SearchContext context) {
-        if (maxPerDoc <= 0 || inputs == null || inputs.isEmpty()) {
+        int effectiveMaxPerDoc = context.config() == null
+                ? maxPerDoc
+                : context.config().diversityMaxPerDoc();
+        if (effectiveMaxPerDoc <= 0 || inputs == null || inputs.isEmpty()) {
             return inputs;
         }
 
@@ -53,7 +56,7 @@ public class DocDiversityPostProcessor implements SearchPostProcessor {
                 continue;
             }
             int used = seatsByDoc.merge(docId, 1, Integer::sum);
-            if (used <= maxPerDoc) {
+            if (used <= effectiveMaxPerDoc) {
                 output.add(result);
             }
         }

@@ -142,7 +142,11 @@ public class RerankPostProcessor implements SearchPostProcessor {
      */
     @Override
     public List<SearchResult> process(List<SearchResult> inputs, SearchContext context) {
-        if (!enabled || inputs == null || inputs.isEmpty()) {
+        boolean effectiveEnabled = context.config() == null ? enabled : context.config().rerankEnabled();
+        boolean effectiveCrossEncoder = context.config() == null
+                ? crossEncoderEnabled
+                : context.config().crossEncoderEnabled();
+        if (!effectiveEnabled || inputs == null || inputs.isEmpty()) {
             return inputs == null ? List.of() : List.copyOf(inputs);
         }
 
@@ -161,12 +165,12 @@ public class RerankPostProcessor implements SearchPostProcessor {
 
         // cross-encoder 精排：配置开启且客户端可用时，用「query+候选文本」成对打分替代
         // 向量 cosine 启发式作为语义分量来源（对所有通道统一适用，不再只有向量通道有语义证据）。
-        Map<Integer, Double> crossEncoderScores = tryCrossEncoderRerank(inputs, context);
+        Map<Integer, Double> crossEncoderScores = tryCrossEncoderRerank(inputs, context, effectiveCrossEncoder);
         if (crossEncoderScores != null) {
             // 向链路下游广播 CE 实际生效：ThresholdFilterPostProcessor 据此切换阈值量纲
             context.addFlag(SearchContext.FLAG_CROSS_ENCODER);
         }
-        if (crossEncoderEnabled && crossEncoderScores == null) {
+        if (effectiveCrossEncoder && crossEncoderScores == null) {
             // cross-encoder 启用但调用失败（供应商异常/超时）：保持上游（去重后）排序，
             // 不做启发式重排——2026-09-27 线上消融证明启发式重排 recall 为负收益
             // （0.906 vs 无重排 0.969），失败时退回启发式等于主动降级检索质量。
@@ -226,8 +230,10 @@ public class RerankPostProcessor implements SearchPostProcessor {
      *
      * @return index → 相关度分（bge-reranker 的 sigmoid 输出，∈[0,1]）；不可用或失败返回 null（走启发式）
      */
-    private Map<Integer, Double> tryCrossEncoderRerank(List<SearchResult> inputs, SearchContext context) {
-        if (!crossEncoderEnabled || rerankClient == null || !rerankClient.isAvailable() || inputs.size() < 2) {
+    private Map<Integer, Double> tryCrossEncoderRerank(List<SearchResult> inputs,
+                                                       SearchContext context,
+                                                       boolean effectiveCrossEncoder) {
+        if (!effectiveCrossEncoder || rerankClient == null || !rerankClient.isAvailable() || inputs.size() < 2) {
             return null;
         }
         Map<Integer, Double> cachedScores = new HashMap<>();

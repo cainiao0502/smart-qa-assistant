@@ -55,7 +55,9 @@ public class KeywordSearchChannel implements SearchChannel {
 
     @Override
     public List<SearchResult> search(SearchRequest request) {
-        if (!enabled || request.kbId() == null || !StringUtils.hasText(request.effectiveQuery())) {
+        RetrievalOptions options = request.options();
+        boolean effectiveEnabled = options == null ? enabled : options.keywordEnabledOr(enabled);
+        if (!effectiveEnabled || request.kbId() == null || !StringUtils.hasText(request.effectiveQuery())) {
             return List.of();
         }
 
@@ -65,7 +67,10 @@ public class KeywordSearchChannel implements SearchChannel {
             return List.of();
         }
 
-        int candidateLimit = Math.max(request.topK(), request.topK() * candidateMultiplier);
+        int effectiveMultiplier = options == null
+                ? candidateMultiplier
+                : options.candidateMultiplierOr(candidateMultiplier);
+        int candidateLimit = Math.max(request.topK(), request.topK() * effectiveMultiplier);
 
         try {
             // 走 GIN 索引（tsv @@ tsquery）+ ts_rank 评分，替代旧的 24 × ILIKE 全表扫描。

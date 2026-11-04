@@ -26,7 +26,8 @@ public record SearchRequest(
         List<Long> documentIds,
         List<String> fileTypes,
         String documentNameKeyword,
-        Long ownerUserId
+        Long ownerUserId,
+        RetrievalOptions options
 ) {
     public static SearchRequest of(Long kbId,
                                    String effectiveQuery,
@@ -36,6 +37,19 @@ public record SearchRequest(
                                    List<String> fileTypes,
                                    String documentNameKeyword,
                                    Long ownerUserId) {
+        return of(kbId, effectiveQuery, embeddingLiteral, topK,
+                documentIds, fileTypes, documentNameKeyword, ownerUserId, null);
+    }
+
+    public static SearchRequest of(Long kbId,
+                                   String effectiveQuery,
+                                   String embeddingLiteral,
+                                   int topK,
+                                   List<Long> documentIds,
+                                   List<String> fileTypes,
+                                   String documentNameKeyword,
+                                   Long ownerUserId,
+                                   RetrievalOptions options) {
         if (ownerUserId == null) {
             // fail-fast：放行 null 等于把「身份传播断链」静默降级为跨租户读取。
             // 评估/调试路径须先解析库 owner 并 UserIdHolder.set 绑定，见类注释。
@@ -45,6 +59,6 @@ public record SearchRequest(
                             + "评估/调试等离线路径须按 kbId 解析 knowledge_base.owner_user_id 并显式绑定。");
         }
         return new SearchRequest(kbId, effectiveQuery, embeddingLiteral, topK,
-                documentIds, fileTypes, documentNameKeyword, ownerUserId);
+                documentIds, fileTypes, documentNameKeyword, ownerUserId, options);
     }
 }

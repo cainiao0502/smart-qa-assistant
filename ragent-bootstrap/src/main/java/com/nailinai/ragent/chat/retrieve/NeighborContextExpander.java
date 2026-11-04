@@ -60,7 +60,14 @@ public class NeighborContextExpander {
      * @return 扩展后的切片列表（同一批对象，chunkText 原地增强；关闭或无邻居时原样返回）
      */
     public List<DocumentChunk> expand(Long kbId, List<DocumentChunk> chunks) {
-        if (!enabled || documentChunkMapper == null || window <= 0
+        return expand(kbId, chunks, null);
+    }
+
+    /** 带每 KB 有效配置的重载；config 为 null 时沿用本类注入的全局配置。 */
+    public List<DocumentChunk> expand(Long kbId, List<DocumentChunk> chunks, EffectiveRetrievalConfig config) {
+        boolean effectiveEnabled = config == null ? enabled : config.contextExpansionEnabled();
+        int effectiveWindow = config == null ? window : config.contextExpansionWindow();
+        if (!effectiveEnabled || documentChunkMapper == null || effectiveWindow <= 0
                 || kbId == null || chunks == null || chunks.isEmpty()) {
             return chunks;
         }
@@ -72,7 +79,7 @@ public class NeighborContextExpander {
                 continue;
             }
             Set<Integer> wanted = wantedByDoc.computeIfAbsent(chunk.getDocId(), k -> new LinkedHashSet<>());
-            for (int offset = -window; offset <= window; offset++) {
+            for (int offset = -effectiveWindow; offset <= effectiveWindow; offset++) {
                 int index = chunk.getChunkIndex() + offset;
                 if (index >= 0) {
                     wanted.add(index);
@@ -108,7 +115,7 @@ public class NeighborContextExpander {
             if (byIndex == null || byIndex.isEmpty() || chunk.getChunkIndex() == null) {
                 continue;
             }
-            chunk.setChunkText(mergeWithNeighbors(byIndex, chunk));
+            chunk.setChunkText(mergeWithNeighbors(byIndex, chunk, effectiveWindow));
         }
         return chunks;
     }
@@ -121,12 +128,12 @@ public class NeighborContextExpander {
      * 重叠文本（前邻居尾部 == 命中片头部，或命中片尾部 == 后邻居头部）
      * 统一从邻居一侧裁掉。</p>
      */
-    private String mergeWithNeighbors(Map<Integer, DocumentChunk> byIndex, DocumentChunk hit) {
+    private String mergeWithNeighbors(Map<Integer, DocumentChunk> byIndex, DocumentChunk hit, int effectiveWindow) {
         int hitIndex = hit.getChunkIndex();
         String hitText = hit.getChunkText() == null ? "" : hit.getChunkText();
 
         StringBuilder merged = new StringBuilder();
-        for (int offset = -window; offset <= window; offset++) {
+        for (int offset = -effectiveWindow; offset <= effectiveWindow; offset++) {
             String segment;
             if (offset == 0) {
                 segment = hitText;

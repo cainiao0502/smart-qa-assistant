@@ -1,6 +1,8 @@
 package com.nailinai.ragent.chat.service.impl;
 
 import com.nailinai.ragent.chat.retrieve.ChannelStatus;
+import com.nailinai.ragent.chat.retrieve.EffectiveRetrievalConfig;
+import com.nailinai.ragent.chat.retrieve.KbRetrievalConfigService;
 import com.nailinai.ragent.chat.retrieve.MultiChannelRetriever;
 import com.nailinai.ragent.chat.retrieve.NeighborContextExpander;
 import com.nailinai.ragent.chat.retrieve.SearchContext;
@@ -46,6 +48,8 @@ public class RetrievalServiceImpl implements RetrievalService {
     private GenAiTelemetry telemetry;
     /** Prompt 配置中心；单测直接 new 时为 null，回落到 PromptDefaults */
     private PromptTemplateService promptTemplateService;
+    /** 每 KB 检索配置；单测直接 new 时为 null，回落到全局字段 */
+    private KbRetrievalConfigService kbRetrievalConfigService;
 
     public RetrievalServiceImpl(EmbeddingClient embeddingClient,
                                 ChatClient chatClient,
@@ -69,8 +73,13 @@ public class RetrievalServiceImpl implements RetrievalService {
 
     @Override
     public RetrievalResult retrieve(ChatRequest request, int defaultTopK, double defaultScoreThreshold) {
-        int topK = resolveTopK(request.getTopK(), defaultTopK);
-        double scoreThreshold = resolveScoreThreshold(request.getScoreThreshold(), defaultScoreThreshold);
+        EffectiveRetrievalConfig config = resolveConfig(request, defaultTopK, defaultScoreThreshold);
+        int topK = config == null
+                ? resolveTopK(request.getTopK(), defaultTopK)
+                : config.topK();
+        double scoreThreshold = config == null
+                ? resolveScoreThreshold(request.getScoreThreshold(), defaultScoreThreshold)
+                : config.scoreThreshold();
         String originalQuery = request.getQuestion().trim();
 
         if (request.getKbId() == null) {
@@ -84,7 +93,7 @@ public class RetrievalServiceImpl implements RetrievalService {
                     .build();
         }
 
-        String effectiveQuery = resolveEffectiveQuery(originalQuery);
+        String effectiveQuery = resolveEffectiveQuery(originalQuery, config);
         boolean queryRewritten = !effectiveQuery.equals(originalQuery);
 
         List<Float> embedding = embeddingClient.embed(effectiveQuery);
@@ -102,14 +111,16 @@ public class RetrievalServiceImpl implements RetrievalService {
                 // fail-fast。取值走 UserIdHolder——检索可能运行在异步线程（agent 循环）里，
                 // 直接读 Sa-Token 的 ThreadLocal 会失败；chat 链路由 ChatController 按
                 // capture/set/clear 三步约定传播，评估/管理调试路径显式绑定库 owner。
-                UserIdHolder.get()
+                UserIdHolder.get(),
+                config == null ? null : config.options()
         );
 
         SearchContext searchContext = SearchContext.of(
                 originalQuery,
                 effectiveQuery,
                 topK,
-                scoreThreshold
+                scoreThreshold,
+                config
         );
 
         List<ChannelStatus> channelStatuses = new ArrayList<>();
@@ -132,7 +143,7 @@ public class RetrievalServiceImpl implements RetrievalService {
                 .toList();
 
         // small-to-big：阈值过滤只作用于命中切片本身，命中后再扩展相邻切片正文
-        chunks = neighborContextExpander.expand(request.getKbId(), chunks);
+        chunks = neighborContextExpander.expand(request.getKbId(), chunks, config);
 
         boolean reranked = chunks.stream().anyMatch(chunk -> chunk.getRerankScore() != null);
 
@@ -162,6 +173,11 @@ public class RetrievalServiceImpl implements RetrievalService {
         this.promptTemplateService = promptTemplateService;
     }
 
+    @Autowired(required = false)
+    public void setKbRetrievalConfigService(KbRetrievalConfigService kbRetrievalConfigService) {
+        this.kbRetrievalConfigService = kbRetrievalConfigService;
+    }
+
     private ChatClient rewriteClient() {
         return roleChatClients != null
                 ? roleChatClients.forRole(RoleChatClients.ROLE_UTILITY)
@@ -174,8 +190,18 @@ public class RetrievalServiceImpl implements RetrievalService {
                 : PromptDefaults.get(key);
     }
 
-    private String resolveEffectiveQuery(String originalQuery) {
-        if (!queryRewriteEnabled || !StringUtils.hasText(originalQuery)) {
+    private EffectiveRetrievalConfig resolveConfig(ChatRequest request,
+                                                   int defaultTopK,
+                                                   double defaultScoreThreshold) {
+        return kbRetrievalConfigService == null
+                ? null
+                : kbRetrievalConfigService.resolve(request.getKbId(), request.getTopK(),
+                        request.getScoreThreshold(), defaultTopK, defaultScoreThreshold);
+    }
+
+    private String resolveEffectiveQuery(String originalQuery, EffectiveRetrievalConfig config) {
+        boolean rewriteEnabled = config == null ? queryRewriteEnabled : config.queryRewriteEnabled();
+        if (!rewriteEnabled || !StringUtils.hasText(originalQuery)) {
             return originalQuery;
         }
 

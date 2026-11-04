@@ -40,7 +40,9 @@ public class VectorSearchChannel implements SearchChannel {
 
     @Override
     public List<SearchResult> search(SearchRequest request) {
-        if (!enabled || request.kbId() == null || !StringUtils.hasText(request.embeddingLiteral())) {
+        RetrievalOptions options = request.options();
+        boolean effectiveEnabled = options == null ? enabled : options.vectorEnabledOr(enabled);
+        if (!effectiveEnabled || request.kbId() == null || !StringUtils.hasText(request.embeddingLiteral())) {
             return List.of();
         }
 
@@ -54,7 +56,10 @@ public class VectorSearchChannel implements SearchChannel {
             return List.of();
         }
 
-        int candidateLimit = Math.max(request.topK(), request.topK() * candidateMultiplier);
+        int effectiveMultiplier = options == null
+                ? candidateMultiplier
+                : options.candidateMultiplierOr(candidateMultiplier);
+        int candidateLimit = Math.max(request.topK(), request.topK() * effectiveMultiplier);
 
         try {
             List<DocumentChunk> chunks = documentChunkMapper.selectTopKByKbId(

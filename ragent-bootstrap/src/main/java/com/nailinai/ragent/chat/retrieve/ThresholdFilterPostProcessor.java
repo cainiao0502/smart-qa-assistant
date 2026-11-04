@@ -60,24 +60,35 @@ public class ThresholdFilterPostProcessor implements SearchPostProcessor {
             return List.of();
         }
         boolean crossEncoderActive = context.hasFlag(SearchContext.FLAG_CROSS_ENCODER);
+        double effectiveKeywordMinScore = context.config() == null
+                ? keywordMinScore
+                : context.config().keywordMinScore();
+        double effectiveCrossEncoderMinFusedScore = context.config() == null
+                ? crossEncoderMinFusedScore
+                : context.config().crossEncoderMinFusedScore();
         // 先筛后取前 K：候选池来自上游全量（RerankPostProcessor 不再截断），
         // 过滤掉不合格者之后再截断——被否掉的席位可由更靠后的候选回填，
         // 且重排关闭时依然保证不超过 top-k。
         return inputs.stream()
-                .filter(result -> passesThreshold(result, context, crossEncoderActive))
+                .filter(result -> passesThreshold(result, context, crossEncoderActive,
+                        effectiveKeywordMinScore, effectiveCrossEncoderMinFusedScore))
                 .limit(context.topK())
                 .toList();
     }
 
-    private boolean passesThreshold(SearchResult result, SearchContext context, boolean crossEncoderActive) {
+    private boolean passesThreshold(SearchResult result,
+                                    SearchContext context,
+                                    boolean crossEncoderActive,
+                                    double keywordThreshold,
+                                    double crossEncoderThreshold) {
         if (result.hasChannel(VectorSearchChannel.CHANNEL_NAME)) {
-            double threshold = crossEncoderActive && crossEncoderMinFusedScore > 0
-                    ? crossEncoderMinFusedScore
+            double threshold = crossEncoderActive && crossEncoderThreshold > 0
+                    ? crossEncoderThreshold
                     : context.scoreThreshold();
             return vectorEvidenceScore(result) >= threshold;
         }
         // 关键词独有命中：关键词通道自己的量纲（归一 ts_rank）
-        return result.rawScore() >= keywordMinScore;
+        return result.rawScore() >= keywordThreshold;
     }
 
     /**
