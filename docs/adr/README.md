@@ -14,6 +14,7 @@
 | [0007](0007-openai-compatible-api.md) | OpenAI 兼容 API 采用薄适配层，复用 ChatService | 采样参数与 tools 暂不支持；生产关闭 Swagger |
 | [0008](0008-inbound-mcp-server.md) | 入站 MCP Server 用 springdoc 转 OpenAPI，GET-only | MCP 开启时关闭 grouped 文档；工具错误以内容返回 |
 | [0009](0009-prompt-template-config.md) | Prompt 模板入库，classpath/内置默认兜底 | 只模板化安全子集；读穿缓存 + 短 TTL 负缓存；多实例最多一个 TTL 旧值 |
+| [0010](0010-per-kb-retrieval-config.md) | 每知识库检索配置，请求 > KB > 全局 | 只开放可安全按库调整的旋钮；读穿缓存；不按库改融合模式/权重 |
 
 ## 新增 ADR 的约定
 

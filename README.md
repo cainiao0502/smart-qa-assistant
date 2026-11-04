@@ -90,6 +90,8 @@
   检索、文档、写操作与删库分别按角色放行
 - ⚙️ **Prompt 配置中心（管理端）**：RAG/查询改写/上下文压缩/记忆抽取等 9 个安全模板
   可在管理端编辑、预览、发布与回滚；发布即生效，DB 或坏内容自动回落默认模板
+- 🎛️ **每 KB 检索配置（管理端）**：按知识库覆盖 topK/阈值/通道/重排/CE/上下文扩展；
+  优先级为请求 > KB > 全局，TTL 缓存，DB 故障回落全局
 
 ## 🛠️ 技术栈
 
@@ -146,7 +148,7 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
-- ⚙️ `ManageView` 的 **Prompt** tab：模板编辑、预览、版本回滚（管理员）
+- ⚙️ `ManageView` 的 **Prompt / 检索配置** tab：模板编辑与版本回滚、每 KB 检索参数覆盖（管理员）
 - 👤 `LoginView` / `UserCenterView`：登录注册与个人中心
 
 ## 🚀 快速启动

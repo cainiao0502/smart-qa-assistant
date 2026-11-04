@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Added（2026-11 每 KB 检索配置）
+
+- **V5 `kb_retrieval_config`**：按知识库覆盖 topK、融合分阈值、查询改写、向量/关键词通道、
+  关键词最低分、每文档席位、重排/CE、上下文扩展；字段为 null 即继承全局。
+- **优先级**：请求显式 topK/scoreThreshold > KB 行 > 全局 `app.rag.*`。
+- **热路径**：`KbRetrievalConfigService` 读穿缓存（60s），DB 异常回落上次缓存/全局，
+  短 TTL 负缓存避免连接超时风暴；保存/重置在当前实例立即失效。
+- **检索接线**：`SearchRequest` 携带通道覆盖，`SearchContext` 携带有效配置；
+  Vector/Keyword 通道、Rerank/Threshold/Diversity 后处理器、NeighborContextExpander
+  全部读取每 KB 值，旧调用点保持原行为。
+- **管理 API/UI**：`/api/admin/kb/{kbId}/retrieval-config` GET/PUT/DELETE + 管理端
+  「检索配置」tab，支持继承/覆盖、effective 预览与恢复继承；写操作审计。
+
 ### Added（2026-11 Prompt 配置中心）
 
 - **Prompt 模板配置**：V4 `prompt_template` 表，版本化保存 RAG system/user、通用助手、

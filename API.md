@@ -1049,3 +1049,78 @@ curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_user/preview \
 | 并发发布版本号冲突 | 409 `CONFLICT`，刷新后重试 |
 | DB 异常 / 无 ACTIVE 行 | 聊天使用缓存、lastGood 或默认模板，不返回 5xx |
 | 运维手工写入非法内容 | 运行期校验失败，回退 lastGood/默认并打 error 日志 |
+
+## 15. 管理端每 KB 检索配置 `/api/admin/kb/{kbId}/retrieval-config`
+
+> 仅管理员可访问。所有字段可为 `null`：**null = 继承全局 `app.rag.*`**。
+> 请求显式 `topK/scoreThreshold` 仍优先于本表；本表优先于全局默认。
+> 更新/重置写 `audit_log`；热路径只读内存缓存（默认 TTL 60s）。
+
+### 15.1 查询
+
+```bash
+TOKEN=<sa-token>
+curl -s localhost:8080/api/admin/kb/1/retrieval-config -H "Authorization: Bearer $TOKEN"
+```
+
+响应分三层：
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "kbId": 1,
+    "overrides": {
+      "kbId": 1, "topK": 8, "scoreThreshold": 0.3,
+      "vectorEnabled": true, "keywordEnabled": true,
+      "rerankEnabled": false, "candidateMultiplier": 5,
+      "crossEncoderEnabled": false, "contextExpansionEnabled": true,
+      "contextExpansionWindow": 2, "updatedAt": "2026-11-04T12:00:00"
+    },
+    "effective": {
+      "topK": 8, "scoreThreshold": 0.3, "queryRewriteEnabled": false,
+      "vectorEnabled": true, "keywordEnabled": true, "keywordMinScore": 0.0,
+      "diversityMaxPerDoc": 0, "rerankEnabled": false, "candidateMultiplier": 5,
+      "crossEncoderEnabled": false, "crossEncoderMinFusedScore": 0.1,
+      "contextExpansionEnabled": true, "contextExpansionWindow": 2
+    },
+    "global": {
+      "topK": 4, "scoreThreshold": 0.4, "queryRewriteEnabled": false,
+      "vectorEnabled": true, "keywordEnabled": true, "keywordMinScore": 0.0,
+      "diversityMaxPerDoc": 0, "rerankEnabled": true, "candidateMultiplier": 3,
+      "crossEncoderEnabled": true, "crossEncoderMinFusedScore": 0.1,
+      "contextExpansionEnabled": true, "contextExpansionWindow": 1
+    }
+  }
+}
+```
+
+`overrides` 为 `null` 表示该 KB 没有任何覆盖。
+
+### 15.2 更新 / 恢复继承
+
+```bash
+# 只覆盖 topK、关闭重排；其余字段传 null 表示继续继承全局
+curl -s -X PUT localhost:8080/api/admin/kb/1/retrieval-config \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"topK":8,"scoreThreshold":null,"queryRewriteEnabled":null,"vectorEnabled":null,
+       "keywordEnabled":null,"keywordMinScore":null,"diversityMaxPerDoc":null,
+       "rerankEnabled":false,"candidateMultiplier":null,"crossEncoderEnabled":null,
+       "crossEncoderMinFusedScore":null,"contextExpansionEnabled":null,
+       "contextExpansionWindow":null}'
+
+# 删除全部 KB 覆盖，所有字段回到全局（幂等）
+curl -s -X DELETE localhost:8080/api/admin/kb/1/retrieval-config \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+校验范围：`topK` 1-20、`scoreThreshold` 0-1、`candidateMultiplier` 1-10、
+`contextExpansionWindow` 0-5，负值/超范围返回 400。KB 不存在返回 404。
+
+### 15.3 生效与回退
+
+- 优先级：**请求显式值 > KB 行 > 全局 `app.rag.*`**。
+- 管理端保存/重置在当前实例立即失效缓存；其他实例最多一个 TTL（默认 60s）后一致。
+- DB 异常时使用上次缓存 → 全局默认，不阻断检索；短 TTL 负缓存避免连接超时风暴。
+- 不在本表配置：重排语义/词法权重、融合模式（weighted/RRF）、关键词归一化口径；
+  这些仍由全局配置与评估集标定。
