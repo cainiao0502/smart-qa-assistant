@@ -24,7 +24,7 @@ class ModelRouterReloadTest {
     void reloadSwapsChatCandidatesAtomically() {
         ChatClient oldClient = client("old-provider", "old-answer");
         ChatClient newClient = client("new-provider", "new-answer");
-        ModelRouter router = new ModelRouter(List.of(oldClient), List.of(), new ModelHealthStore());
+        ModelRouter router = new ModelRouter(List.of(oldClient), new ModelHealthStore());
 
         assertThat(router.chat(LlmRequest.of("q")).content()).isEqualTo("old-answer");
 
@@ -39,7 +39,7 @@ class ModelRouterReloadTest {
     @DisplayName("空候选列表拒绝 reload，避免把聊天链路切成无可用模型")
     void reloadRejectsEmptyCandidates() {
         ModelRouter router = new ModelRouter(
-                List.of(client("p", "ok")), List.of(), new ModelHealthStore());
+                List.of(client("p", "ok")), new ModelHealthStore());
 
         assertThatThrownBy(() -> router.reloadChatCandidates(List.of()))
                 .isInstanceOf(IllegalArgumentException.class);

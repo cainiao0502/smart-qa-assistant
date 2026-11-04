@@ -23,6 +23,7 @@ import com.nailinai.ragent.user.context.UserIdHolder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -71,7 +72,7 @@ public class ModelCandidateService {
                                  ConfigSecretCipher cipher,
                                  AiProperties properties,
                                  ObjectMapper objectMapper,
-                                 ModelRouter modelRouter,
+                                 @Qualifier("chatClient") ChatClient chatClient,
                                  RoleChatClients roleChatClients,
                                  ModelHealthStore healthStore,
                                  ObjectProvider<GenAiTelemetry> telemetryProvider) {
@@ -79,10 +80,17 @@ public class ModelCandidateService {
         this.cipher = cipher;
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.modelRouter = modelRouter;
+        this.modelRouter = requireModelRouter(chatClient);
         this.roleChatClients = roleChatClients;
         this.healthStore = healthStore;
         this.telemetryProvider = telemetryProvider;
+    }
+
+    private static ModelRouter requireModelRouter(ChatClient chatClient) {
+        if (chatClient instanceof ModelRouter router) {
+            return router;
+        }
+        throw new IllegalStateException("chatClient bean must be a ModelRouter for runtime reload");
     }
 
     public List<ModelCandidateResponse> list() {
@@ -318,7 +326,7 @@ public class ModelCandidateService {
             List<ChatClient> clients = buildClients(validCandidates(specs, "role " + role));
             if (!clients.isEmpty()) {
                 roleClients.put(role, new ModelRouter(
-                        clients, List.of(), healthStore, telemetryProvider.getIfAvailable()));
+                        clients, healthStore, telemetryProvider.getIfAvailable()));
                 counts.put(role, clients.size());
             }
         });

@@ -11,6 +11,7 @@ import com.nailinai.ragent.infra.rerank.RerankApiClient;
 
 import com.nailinai.ragent.infra.embedding.OpenAICompatibleEmbeddingClient;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.infra.router.EmbeddingRouter;
 import com.nailinai.ragent.infra.router.ModelHealthStore;
 import com.nailinai.ragent.infra.router.ModelRouter;
 import com.nailinai.ragent.infra.router.RoleChatClients;
@@ -47,7 +48,7 @@ public class InfraAiAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ModelRouter chatClient(AiProperties properties, ObjectMapper objectMapper) {
+    public ChatClient chatClient(AiProperties properties, ObjectMapper objectMapper) {
         List<ChatClient> candidates = new ArrayList<>();
         for (AiProperties.Candidate candidate : properties.getChat().getCandidates()) {
             if (isBlank(candidate.getBaseUrl()) || isBlank(candidate.getApiKey())) {
@@ -60,7 +61,7 @@ public class InfraAiAutoConfiguration {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid chat candidate configured under ai.chat.candidates");
         }
-        return new ModelRouter(candidates, List.of(), modelHealthStore(), telemetry);
+        return new ModelRouter(candidates, modelHealthStore(), telemetry);
     }
 
     /**
@@ -94,7 +95,7 @@ public class InfraAiAutoConfiguration {
                         role, candidate.getProvider(), candidate.getModel());
             }
             if (!candidates.isEmpty()) {
-                roleClients.put(role, new ModelRouter(candidates, List.of(), modelHealthStore(), telemetry));
+                roleClients.put(role, new ModelRouter(candidates, modelHealthStore(), telemetry));
             }
         }
         return new RoleChatClients(chatClient, roleClients);
@@ -126,7 +127,7 @@ public class InfraAiAutoConfiguration {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid embedding candidate configured under ai.embedding.candidates");
         }
-        return new ModelRouter(List.of(), candidates, modelHealthStore(), telemetry);
+        return new EmbeddingRouter(candidates, modelHealthStore(), telemetry);
     }
 
     /**

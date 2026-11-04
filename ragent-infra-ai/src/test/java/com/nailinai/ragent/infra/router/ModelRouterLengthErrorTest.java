@@ -34,7 +34,7 @@ class ModelRouterLengthErrorTest {
         when(first.name()).thenReturn("provider-a");
         when(second.name()).thenReturn("provider-b");
         healthStore = new ModelHealthStore();
-        router = new ModelRouter(List.of(first, second), List.of(), healthStore);
+        router = new ModelRouter(List.of(first, second), healthStore);
     }
 
     @Test

@@ -5,7 +5,6 @@ import com.nailinai.ragent.infra.chat.LlmRequest;
 import com.nailinai.ragent.infra.chat.LlmRequestTooLongException;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.StreamCallback;
-import com.nailinai.ragent.infra.embedding.EmbeddingClient;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,33 +12,26 @@ import org.springframework.util.Assert;
 
 import java.util.List;
 
-public class ModelRouter implements ChatClient, EmbeddingClient {
+public class ModelRouter implements ChatClient {
 
     private static final Logger log = LoggerFactory.getLogger(ModelRouter.class);
 
     /** 可热替换：管理端 reload 时原子换入新候选；在途请求持有旧快照自然结束 */
     private volatile List<ChatClient> chatCandidates;
-    private final List<EmbeddingClient> embeddingCandidates;
     private final ModelHealthStore healthStore;
     /** 可观测性门面；单测/无 Micrometer 环境为 null，调用链退化为直通 */
     private final GenAiTelemetry telemetry;
 
-    public ModelRouter(List<ChatClient> chatCandidates,
-                       List<EmbeddingClient> embeddingCandidates,
-                       ModelHealthStore healthStore) {
-        this(chatCandidates, embeddingCandidates, healthStore, null);
+    public ModelRouter(List<ChatClient> chatCandidates, ModelHealthStore healthStore) {
+        this(chatCandidates, healthStore, null);
     }
 
     public ModelRouter(List<ChatClient> chatCandidates,
-                       List<EmbeddingClient> embeddingCandidates,
                        ModelHealthStore healthStore,
                        GenAiTelemetry telemetry) {
         Assert.notNull(chatCandidates, "chat candidates must not be null");
-        Assert.notNull(embeddingCandidates, "embedding candidates must not be null");
-        Assert.isTrue(!chatCandidates.isEmpty() || !embeddingCandidates.isEmpty(),
-                "at least one of chat or embedding candidates must be non-empty");
+        Assert.notEmpty(chatCandidates, "chat candidates must not be empty");
         this.chatCandidates = List.copyOf(chatCandidates);
-        this.embeddingCandidates = embeddingCandidates;
         this.healthStore = healthStore;
         this.telemetry = telemetry;
     }
@@ -72,6 +64,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
             if (!healthStore.allowCall(provider)) {
+                recordCircuitSkip(provider);
                 log.info("Skip chat provider {} due to open circuit breaker", provider);
                 continue;
             }
@@ -89,6 +82,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 throw ex;
             } catch (RuntimeException ex) {
                 healthStore.markFailure(provider);
+                recordFailover(provider);
                 lastException = new IllegalStateException(
                         "chat provider " + provider + " failed: " + ex.getMessage(), ex);
                 log.warn("Chat provider {} failed, trying next candidate", provider, ex);
@@ -106,6 +100,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
             if (!healthStore.allowCall(provider)) {
+                recordCircuitSkip(provider);
                 log.info("Skip stream chat provider {} due to open circuit breaker", provider);
                 continue;
             }
@@ -163,6 +158,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                         }
                         lastError.error = new IllegalStateException(
                                 "stream chat provider " + currentProvider + " failed: " + ex.getMessage(), ex);
+                        recordFailover(currentProvider);
                         log.warn("Stream chat provider {} failed, trying next candidate", currentProvider, ex);
                     }
                 });
@@ -191,6 +187,7 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
                 return;
             } catch (RuntimeException ex) {
                 healthStore.markFailure(provider);
+                recordFailover(provider);
                 lastError.error = new IllegalStateException(
                         "stream chat provider " + provider + " threw before streaming: " + ex.getMessage(), ex);
                 log.warn("Stream chat provider {} threw before streaming, trying next", provider, ex);
@@ -199,63 +196,6 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         callback.onError(lastError.error != null
                 ? lastError.error
                 : new IllegalStateException("no chat provider available for streaming"));
-    }
-
-    @Override
-    public List<Float> embed(String text) {
-        ensureEmbeddingCandidates();
-        IllegalStateException lastException = null;
-        for (EmbeddingClient candidate : embeddingCandidates) {
-            String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
-                log.info("Skip embedding provider {} due to open circuit breaker", provider);
-                continue;
-            }
-            try {
-                List<Float> result = telemetry == null
-                        ? candidate.embed(text)
-                        : telemetry.traceEmbedding(provider, candidate.model(), 1, () -> candidate.embed(text));
-                healthStore.markSuccess(provider);
-                return result;
-            } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
-                lastException = new IllegalStateException(
-                        "embedding provider " + provider + " failed: " + ex.getMessage(), ex);
-                log.warn("Embedding provider {} failed, trying next candidate", provider, ex);
-            }
-        }
-        throw lastException == null
-                ? new IllegalStateException("no embedding provider available")
-                : lastException;
-    }
-
-    @Override
-    public List<List<Float>> embedBatch(List<String> texts) {
-        ensureEmbeddingCandidates();
-        IllegalStateException lastException = null;
-        for (EmbeddingClient candidate : embeddingCandidates) {
-            String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
-                log.info("Skip embedding batch provider {} due to open circuit breaker", provider);
-                continue;
-            }
-            try {
-                List<List<Float>> result = telemetry == null
-                        ? candidate.embedBatch(texts)
-                        : telemetry.traceEmbedding(provider, candidate.model(), texts.size(),
-                                () -> candidate.embedBatch(texts));
-                healthStore.markSuccess(provider);
-                return result;
-            } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
-                lastException = new IllegalStateException(
-                        "embedding batch provider " + provider + " failed: " + ex.getMessage(), ex);
-                log.warn("Embedding batch provider {} failed, trying next candidate", provider, ex);
-            }
-        }
-        throw lastException == null
-                ? new IllegalStateException("no embedding provider available")
-                : lastException;
     }
 
     public ModelHealthStore healthStore() {
@@ -268,9 +208,15 @@ public class ModelRouter implements ChatClient, EmbeddingClient {
         }
     }
 
-    private void ensureEmbeddingCandidates() {
-        if (embeddingCandidates == null || embeddingCandidates.isEmpty()) {
-            throw new IllegalStateException("no embedding candidate configured");
+    private void recordFailover(String provider) {
+        if (telemetry != null) {
+            telemetry.recordModelFailover(provider);
+        }
+    }
+
+    private void recordCircuitSkip(String provider) {
+        if (telemetry != null) {
+            telemetry.recordCircuitSkip(provider);
         }
     }
 
