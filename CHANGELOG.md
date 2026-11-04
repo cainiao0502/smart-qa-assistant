@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### Added（2026-11 模型候选 DB 化）
+
+- **V6 `model_candidate`**：管理 primary/utility/judge 三类 Chat 候选；Embedding/Rerank
+  仍走 env，避免向量维度迁移风险。
+- **密钥加密**：`APP_CONFIG_SECRET`（Base64 32 字节）AES-GCM，AAD 绑定候选 id；
+  库中只存密文 + 掩码，列表/审计永不回显原文。缺 secret 时写密钥/reload 密文 503，
+  启动读到 DB 行则 fail-closed。
+- **运行时热重载**：`ModelRouter` / `RoleChatClients` 原子换入新候选；写操作不自动生效，
+  管理端显式 `POST /reload`。DB 有启用行按 role 覆盖 env，无行回落 env。
+- **管理 API/UI**：`/api/admin/models` 候选 CRUD + reload + health；管理端「模型候选」tab
+  支持掩码展示、编辑、删除、热重载与熔断状态。
+- **测试**：加密 roundtrip/AAD/篡改、缺 secret fail-closed、DB/env 合并、reload 计数、
+  Flyway V6 契约。
+
 ### Added（2026-11 每 KB 检索配置）
 
 - **V5 `kb_retrieval_config`**：按知识库覆盖 topK、融合分阈值、查询改写、向量/关键词通道、

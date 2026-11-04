@@ -92,6 +92,8 @@
   可在管理端编辑、预览、发布与回滚；发布即生效，DB 或坏内容自动回落默认模板
 - 🎛️ **每 KB 检索配置（管理端）**：按知识库覆盖 topK/阈值/通道/重排/CE/上下文扩展；
   优先级为请求 > KB > 全局，TTL 缓存，DB 故障回落全局
+- 🧠 **模型候选 DB 化（管理端）**：primary/utility/judge 候选 CRUD、AES-GCM 密钥、
+  显式热重载与熔断健康；无 DB 行回落 env，缺 secret 时写密钥/reload 密文 503
 
 ## 🛠️ 技术栈
 
@@ -148,7 +150,8 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
-- ⚙️ `ManageView` 的 **Prompt / 检索配置** tab：模板编辑与版本回滚、每 KB 检索参数覆盖（管理员）
+- ⚙️ `ManageView` 的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
+  每 KB 检索参数覆盖、模型候选与热重载（管理员）
 - 👤 `LoginView` / `UserCenterView`：登录注册与个人中心
 
 ## 🚀 快速启动

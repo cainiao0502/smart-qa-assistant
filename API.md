@@ -1124,3 +1124,77 @@ curl -s -X DELETE localhost:8080/api/admin/kb/1/retrieval-config \
 - DB 异常时使用上次缓存 → 全局默认，不阻断检索；短 TTL 负缓存避免连接超时风暴。
 - 不在本表配置：重排语义/词法权重、融合模式（weighted/RRF）、关键词归一化口径；
   这些仍由全局配置与评估集标定。
+
+## 16. 管理端模型候选 `/api/admin/models`
+
+> 仅管理员可访问。只管理 Chat 模型（`primary` 主链路 / `utility` 查询改写/压缩/记忆 /
+> `judge` 评估）；Embedding / Rerank 继续走 env，避免向量维度迁移风险。
+> 密钥只存 AES-GCM 密文与掩码；写操作不自动生效，需显式 `POST /reload`。
+
+### 16.1 配置加密密钥
+
+```bash
+# 生成 32 字节 Base64 主密钥并写入 .env（不要提交）
+openssl rand -base64 32
+# APP_CONFIG_SECRET=<输出>
+```
+
+- 未配置时：只能使用 env 模型；创建候选/reload 含密文的 DB 行返回 **503**。
+- 启动期读到 DB 启用行但 secret 缺失/非法：**启动失败（fail-closed）**，不会静默用 env。
+- DB 不可达：启动时告警并保留 env；显式 reload 返回错误。
+
+### 16.2 候选 CRUD
+
+```bash
+TOKEN=<sa-token>
+curl -s localhost:8080/api/admin/models/candidates -H "Authorization: Bearer $TOKEN"
+
+curl -s -X POST localhost:8080/api/admin/models/candidates \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"role":"primary","provider":"minimax","baseUrl":"https://api.minimaxi.com/v1",
+       "apiKey":"sk-...","model":"MiniMax-M2.7","priority":100,"enabled":true}'
+
+curl -s -X PUT localhost:8080/api/admin/models/candidates/1 \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"role":"primary","provider":"minimax","baseUrl":"https://api.minimaxi.com/v1",
+       "model":"MiniMax-M2.7","priority":50,"enabled":true,"clearApiKey":false}'
+
+curl -s -X DELETE localhost:8080/api/admin/models/candidates/1 \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+更新时 `apiKey` 省略/空 = 保留原密钥；`clearApiKey=true` = 清除。响应只包含
+`apiKeyMask`（如 `sk-r****7890`），永不返回密文或原文。
+
+### 16.3 重载与健康
+
+```bash
+curl -s -X POST localhost:8080/api/admin/models/reload -H "Authorization: Bearer $TOKEN"
+curl -s localhost:8080/api/admin/models/health -H "Authorization: Bearer $TOKEN"
+```
+
+reload 响应：
+
+```json
+{
+  "code": "SUCCESS",
+  "data": {
+    "source": "db",
+    "primaryCount": 2,
+    "roleCounts": { "utility": 1, "judge": 1 },
+    "warnings": []
+  }
+}
+```
+
+来源语义：
+
+| source | 含义 |
+|---|---|
+| `db` | primary 与角色均来自 DB 启用行 |
+| `mixed` | 部分 role 没有 DB 行，继续使用 env 候选 |
+| `env` | DB 没有任何启用行，路由回到 env |
+
+健康响应按候选 provider 返回熔断状态（`CLOSED` / `OPEN` / `HALF_OPEN`）。
+DB 候选为空时展示 env 候选。写候选/重载操作写入 `audit_log`，detail 只含
+id/role/provider/model/mask，不含密钥。
