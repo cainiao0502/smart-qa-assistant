@@ -309,6 +309,18 @@ mvn -pl ragent-bootstrap test
 
 > 提示：首次构建前先 `mvn -pl ragent-framework,ragent-infra-ai install`（或直接 `mvn -pl ragent-bootstrap -am test`），保证依赖模块使用当前源码而非本地仓库旧版本。
 
+### 前端测试
+
+```bash
+cd miniagent-front
+npm run test:unit          # Vitest：SSE 解析/消息归一化/会话存储/流式引擎/组件
+npx playwright install chromium && npm run test:e2e
+```
+
+E2E 使用 `tests/e2e/mock-server.mjs` 模拟登录、流式聊天与反馈接口，不需要启动后端；
+覆盖「登录 → 流式提问 → 反馈 → 刷新恢复历史」主链路。CI 中 `frontend` job 跑单测与构建，
+`frontend-e2e` job 安装 Chromium 后跑 Playwright。
+
 ### RAG 评估（可选）
 
 评估集 v2：12 份语料 / 73 条查询（单跳、表格、多跳、改写、英文、干扰、长尾、边界），

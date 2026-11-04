@@ -8,6 +8,10 @@ uploads/
 .workbuddy/
 .playwright-cli/
 miniagent-front/shots/
+# Playwright 运行产物（CI 失败时以 artifact 上传）
+miniagent-front/playwright-report/
+miniagent-front/test-results/
+miniagent-front/blob-report/
 miniagent-front/*.png
 miniagent-front/s1.yaml
 miniagent-front/.vite/
