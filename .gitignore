@@ -10,8 +10,14 @@ uploads/
 miniagent-front/shots/
 miniagent-front/*.png
 miniagent-front/s1.yaml
+miniagent-front/.vite/
 data/mcp/custom-servers.json
 data/skills/readme/
+# Agent 轨迹评估运行产物（报告由 CI artifact 保存，不入库）
+data/eval/agent/agent-eval-report.json
+# Python 运行产物
+__pycache__/
+*.pyc
 
 # 内部工作文档（求职准备、验证记录、设计草稿），不随公开仓库发布
 docs-internal/
