@@ -27,7 +27,8 @@ public class AsyncSafeSaInterceptor implements AsyncHandlerInterceptor {
     static final String[] ADMIN_ONLY_PATTERNS = {
             "/api/mcp/**",
             "/api/skills/**",
-            "/api/retrieval/debug/**"
+            "/api/retrieval/debug/**",
+            "/api/admin/**"
     };
 
     /**
