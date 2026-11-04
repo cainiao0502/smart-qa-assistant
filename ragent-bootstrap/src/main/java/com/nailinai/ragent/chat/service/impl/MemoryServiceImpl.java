@@ -5,7 +5,9 @@ import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.enums.MessageRole;
 import com.nailinai.ragent.mapper.ChatMessageMapper;
 import com.nailinai.ragent.chat.service.MemoryService;
+import com.nailinai.ragent.memory.UserMemoryService;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -15,6 +17,8 @@ import java.util.List;
 public class MemoryServiceImpl implements MemoryService {
     private final ChatMessageMapper chatMessageMapper;
     private final AgentStepHistoryService agentStepHistoryService;
+    /** 长期记忆抽取（可选）：默认关闭，失败静默 */
+    private UserMemoryService userMemoryService;
 
     public MemoryServiceImpl(ChatMessageMapper chatMessageMapper,
                              AgentStepHistoryService agentStepHistoryService) {
@@ -30,6 +34,24 @@ public class MemoryServiceImpl implements MemoryService {
     @Override
     public void saveAssistantMessage(String sessionId, Long kbId, String runId, String content, String referencesJson, String toolCallsJson) {
         save(sessionId, kbId, runId, MessageRole.ASSISTANT, content, referencesJson, toolCallsJson);
+        if (userMemoryService != null) {
+            userMemoryService.extract(resolveCurrentUserId(), latestUserQuestion(sessionId), content, runId);
+        }
+    }
+
+    @Autowired(required = false)
+    public void setUserMemoryService(UserMemoryService userMemoryService) {
+        this.userMemoryService = userMemoryService;
+    }
+
+    private String latestUserQuestion(String sessionId) {
+        List<ChatMessage> recent = chatMessageMapper.selectRecentBySessionId(sessionId, 4);
+        for (ChatMessage message : recent) {
+            if (message.getRole() == MessageRole.USER && StringUtils.hasText(message.getContent())) {
+                return message.getContent();
+            }
+        }
+        return "";
     }
 
     @Override

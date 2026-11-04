@@ -11,6 +11,8 @@ import com.nailinai.ragent.entity.DocumentChunk;
 import com.nailinai.ragent.framework.util.TextTruncator;
 import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import com.nailinai.ragent.infra.chat.ChatClient;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.memory.UserMemoryService;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.LlmRequest;
 import com.nailinai.ragent.infra.chat.ToolCall;
@@ -112,6 +114,11 @@ public class AgentPlannerService {
      */
     private ContextBudgetProperties contextBudget;
 
+    /** 可观测性门面：单测直接 new 时为 null，埋点退化为直通 */
+    private GenAiTelemetry telemetry;
+    /** 长期记忆注入（可选） */
+    private UserMemoryService userMemoryService;
+
     public AgentPlannerService(ChatClient chatClient,
                                ToolExecutorRegistry toolExecutorRegistry,
                                SkillRegistry skillRegistry) {
@@ -123,6 +130,16 @@ public class AgentPlannerService {
     @Autowired(required = false)
     public void setContextBudget(ContextBudgetProperties contextBudget) {
         this.contextBudget = contextBudget;
+    }
+
+    @Autowired(required = false)
+    public void setTelemetry(GenAiTelemetry telemetry) {
+        this.telemetry = telemetry;
+    }
+
+    @Autowired(required = false)
+    public void setUserMemoryService(UserMemoryService userMemoryService) {
+        this.userMemoryService = userMemoryService;
     }
 
     /**
@@ -156,7 +173,10 @@ public class AgentPlannerService {
         // planner 输出只是一个工具调用决策，2048 足够容纳 submit_plan 的完整 JSON；
         // 上限同时是失控止损闸——并让 isTruncatedWithToolCalls 的截断防护真正可能触发
         LlmRequest llmRequest = LlmRequest.withTools(messages, toolSpecs, PLANNER_MAX_OUTPUT_TOKENS);
-        ChatResponse response = chatClient.chat(llmRequest);
+        ChatResponse response = telemetry == null
+                ? chatClient.chat(llmRequest)
+                : telemetry.traceChat(chatClient.name(), chatClient.model(), llmRequest,
+                        () -> chatClient.chat(llmRequest));
         logEstimateDeviation(systemPrompt, userContent, toolSpecs, response);
         PlannerDecision decision = toDecision(response, priorSteps);
         if (decision != null) {
@@ -438,7 +458,7 @@ public class AgentPlannerService {
     // ------------------------------------------------------------------
 
     private String buildSystemPrompt() {
-        return """
+        String base = """
                 You are the planner of a lightweight tool-use agent.
                 Decide the single next action for this turn.
 
@@ -474,6 +494,10 @@ public class AgentPlannerService {
                 TOOL_FINISH,
                 TOOL_FINISH
         );
+        String memories = userMemoryService == null ? "" : userMemoryService.promptMemories();
+        return memories.isBlank()
+                ? base
+                : base + "\n\n<user_memory>\n" + memories + "\n</user_memory>";
     }
 
     private String buildContextBlock(ChatRequest request,
