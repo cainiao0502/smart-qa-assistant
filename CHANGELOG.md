@@ -5,6 +5,19 @@
 
 ## [Unreleased]
 
+### Changed（2026-11 前端可维护性与测试）
+
+- **ChatView 拆分**：3,869 → 374 行；消息渲染/空状态/加载气泡/插话栏拆为
+  `components/chat/*`，样式迁到 `assets/chat-view.css`。
+- **Composables**：`useChatSession`（会话/知识库/技能/文档）、`useChatStream`
+  （SSE 发送与事件归并）、`useChatRunDetail`（运行详情/断点续跑）、
+  `useChatFeedback`（赞踩）；纯变换抽到 `utils/chatMessage.js`。
+- **前端测试**：Vitest 29 个单测覆盖 SSE 解析/消息归一化/会话存储/流式引擎/组件；
+  Playwright E2E（mock API）覆盖登录→流式提问→反馈→刷新恢复历史；CI 增加
+  `frontend-e2e` job。
+- **修复**：SSE 最后一行无换行时残留 buffer 未消费；会话本地存储兼容 `userId`
+  字段（换账号不再共享 guest 会话）；`ElOption value=null` 告警。
+
 ### Added（2026-11 OpenAI 兼容与 OpenAPI）
 
 - **OpenAPI/Swagger**：springdoc 3.2（Boot 4 兼容），`public-v1` 与 `internal-api` 两组，

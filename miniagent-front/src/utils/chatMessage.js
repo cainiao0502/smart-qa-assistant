@@ -138,6 +138,61 @@ export function createAssistantMessage(kbId) {
   }
 }
 
+export function shouldRenderMessage(message, streamingMessage) {
+  if (!message || !message.role) {
+    return false
+  }
+  if (message.role !== 'assistant') {
+    return true
+  }
+  return Boolean(
+    message.content
+    || hasReferenceSource(message)
+    || hasToolCalls(message)
+    || (Array.isArray(message.agentPlan) && message.agentPlan.length > 0)
+    || hasAgentSteps(message)
+    || message !== streamingMessage
+  )
+}
+
+export function isStreamingMessage(message, streamingMessage) {
+  return Boolean(streamingMessage && message === streamingMessage)
+}
+
+export function formatDateTime(value) {
+  return new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
+/** 按 stepIndex upsert agent step；排序策略由调用方注入（依赖 useExecutionTasks）。 */
+export function upsertAgentStep(message, stepPayload, sortAgentSteps) {
+  if (!message || !stepPayload || typeof stepPayload !== 'object') {
+    return
+  }
+
+  const normalizedStep = {
+    ...stepPayload,
+    stepIndex: stepPayload.stepIndex ?? ((message.agentSteps?.length || 0) + 1)
+  }
+  const nextSteps = Array.isArray(message.agentSteps) ? [...message.agentSteps] : []
+  const existingIndex = nextSteps.findIndex((item) => (item?.stepIndex ?? -1) === normalizedStep.stepIndex)
+
+  if (existingIndex >= 0) {
+    nextSteps[existingIndex] = {
+      ...nextSteps[existingIndex],
+      ...normalizedStep
+    }
+  } else {
+    nextSteps.push(normalizedStep)
+  }
+
+  message.agentSteps = sortAgentSteps(nextSteps)
+}
+
 /** Agent 计划更新：tasks/currentActionKey/completed/skipped/unresolved 分别覆盖，避免互相污染。 */
 export function applyAgentPlan(message, payload) {
   if (!message || !payload || typeof payload !== 'object') {

@@ -6,11 +6,15 @@ import {
   extractSessionPreview,
   extractSessionTitle,
   formatApprovalArgs,
+  formatDateTime,
   hasAgentSteps,
   hasApprovalArgs,
   hasReferenceSource,
   hasToolCalls,
-  normalizeMessage
+  isStreamingMessage,
+  normalizeMessage,
+  shouldRenderMessage,
+  upsertAgentStep
 } from '@/utils/chatMessage'
 
 describe('normalizeMessage', () => {
@@ -113,5 +117,36 @@ describe('session helpers', () => {
     expect(message.role).toBe('assistant')
     expect(message.runStatus).toBe('RUNNING')
     expect(message.references).toEqual([])
+  })
+})
+
+describe('渲染判定与时间格式', () => {
+  it('assistant 空消息在流式占位时不渲染，非流式时渲染', () => {
+    const streaming = { role: 'assistant', content: '' }
+    expect(shouldRenderMessage(streaming, streaming)).toBe(false)
+    expect(shouldRenderMessage(streaming, null)).toBe(true)
+    expect(shouldRenderMessage({ role: 'user', content: '' }, null)).toBe(true)
+    expect(isStreamingMessage(streaming, streaming)).toBe(true)
+    expect(isStreamingMessage(streaming, null)).toBe(false)
+  })
+
+  it('formatDateTime 输出月/日/时/分', () => {
+    const formatted = formatDateTime('2026-11-04T08:05:00')
+    expect(formatted).toMatch(/11/)
+    expect(formatted).toMatch(/08:05|8:05/)
+  })
+})
+
+describe('upsertAgentStep', () => {
+  it('按 stepIndex 合并同一步骤，排序函数由调用方注入', () => {
+    const message = { agentSteps: [{ stepIndex: 1, status: 'RUNNING' }] }
+    const sort = (steps) => [...steps].sort((a, b) => a.stepIndex - b.stepIndex)
+
+    upsertAgentStep(message, { stepIndex: 1, status: 'SUCCESS' }, sort)
+    expect(message.agentSteps).toEqual([{ stepIndex: 1, status: 'SUCCESS' }])
+
+    upsertAgentStep(message, { status: 'SUCCESS' }, sort)
+    expect(message.agentSteps).toHaveLength(2)
+    expect(message.agentSteps[1].stepIndex).toBe(2)
   })
 })
