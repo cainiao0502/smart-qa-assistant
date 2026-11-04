@@ -4,6 +4,7 @@ import com.nailinai.ragent.entity.DocumentTask;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -40,6 +41,10 @@ public interface DocumentTaskMapper {
                    embed_duration_ms AS embedDurationMs,
                    index_duration_ms AS indexDurationMs,
                    retry_count AS retryCount,
+                   lease_owner AS leaseOwner,
+                   lease_until AS leaseUntil,
+                   attempts,
+                   next_attempt_at AS nextAttemptAt,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE id = #{id}
@@ -57,6 +62,10 @@ public interface DocumentTaskMapper {
                    embed_duration_ms AS embedDurationMs,
                    index_duration_ms AS indexDurationMs,
                    retry_count AS retryCount,
+                   lease_owner AS leaseOwner,
+                   lease_until AS leaseUntil,
+                   attempts,
+                   next_attempt_at AS nextAttemptAt,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE doc_id = #{docId}
@@ -78,6 +87,10 @@ public interface DocumentTaskMapper {
                    embed_duration_ms AS embedDurationMs,
                    index_duration_ms AS indexDurationMs,
                    retry_count AS retryCount,
+                   lease_owner AS leaseOwner,
+                   lease_until AS leaseUntil,
+                   attempts,
+                   next_attempt_at AS nextAttemptAt,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE (status = 'FAILED' AND retry_count < #{maxRetry})
@@ -129,6 +142,75 @@ public interface DocumentTaskMapper {
     int resetForRetry(Long id,
                       @org.apache.ibatis.annotations.Param("staleThreshold") java.time.LocalDateTime staleThreshold,
                       @org.apache.ibatis.annotations.Param("maxRetry") int maxRetry);
+
+    /**
+     * outbox 领取：SKIP LOCKED 保证多实例下同一任务只被一个 worker 拿到。
+     * 可领取状态：PENDING / FAILED（到期重试）/ RUNNING 且租约过期（宕机恢复）。
+     */
+    @Select("""
+            WITH candidate AS (
+                SELECT id FROM document_task
+                WHERE (status IN ('PENDING', 'FAILED')
+                       OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until < CURRENT_TIMESTAMP))
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= CURRENT_TIMESTAMP)
+                  AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP)
+                  AND COALESCE(attempts, 0) < #{maxAttempts}
+                ORDER BY id
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1
+            )
+            UPDATE document_task t
+            SET status = 'RUNNING',
+                progress = 'PENDING',
+                error_message = NULL,
+                lease_owner = #{leaseOwner},
+                lease_until = #{leaseUntil},
+                attempts = COALESCE(t.attempts, 0) + 1,
+                updated_at = CURRENT_TIMESTAMP
+            FROM candidate c
+            WHERE t.id = c.id
+            RETURNING t.id, t.doc_id AS "docId", t.kb_id AS "kbId", t.status, t.progress,
+                      t.retry_count AS "retryCount", t.attempts,
+                      t.lease_owner AS "leaseOwner", t.lease_until AS "leaseUntil",
+                      t.next_attempt_at AS "nextAttemptAt",
+                      t.created_at AS "createdAt", t.updated_at AS "updatedAt"
+            """)
+    DocumentTask claimNext(@Param("leaseOwner") String leaseOwner,
+                           @Param("leaseUntil") java.time.LocalDateTime leaseUntil,
+                           @Param("maxAttempts") int maxAttempts);
+
+    @Update("""
+            UPDATE document_task
+            SET lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id} AND lease_owner = #{leaseOwner}
+            """)
+    int clearLease(@Param("id") Long id, @Param("leaseOwner") String leaseOwner);
+
+    @Update("""
+            UPDATE document_task
+            SET next_attempt_at = #{nextAttemptAt},
+                lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int scheduleRetry(@Param("id") Long id,
+                      @Param("nextAttemptAt") java.time.LocalDateTime nextAttemptAt);
+
+    /** worker 捕获到未预期异常时兜底置失败，避免任务停在 RUNNING 等租约过期。 */
+    @Update("""
+            UPDATE document_task
+            SET status = 'FAILED',
+                progress = 'PENDING',
+                error_message = #{errorMessage},
+                lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int failTask(@Param("id") Long id, @Param("errorMessage") String errorMessage);
 
     @Delete("""
             DELETE FROM document_task

@@ -43,4 +43,13 @@ public class DocumentTask extends BaseEntity {
 
     /** 重试次数，失败后自动重试，超过最大次数则放弃 */
     private Integer retryCount;
+
+    /** outbox 租约：哪个实例/线程持有 */
+    private String leaseOwner;
+    /** 租约到期时间；过期后可被其他实例重新领取 */
+    private java.time.LocalDateTime leaseUntil;
+    /** 总尝试次数（跨实例） */
+    private Integer attempts;
+    /** 下次可重试时间（指数退避） */
+    private java.time.LocalDateTime nextAttemptAt;
 }

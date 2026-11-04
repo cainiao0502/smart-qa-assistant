@@ -3,6 +3,7 @@ package com.nailinai.ragent.config;
 import com.nailinai.ragent.chat.service.DocumentTaskService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -11,6 +12,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 @Component
+@ConditionalOnProperty(prefix = "app.document.worker", name = "enabled", havingValue = "false")
 public class DocumentTaskScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentTaskScheduler.class);
