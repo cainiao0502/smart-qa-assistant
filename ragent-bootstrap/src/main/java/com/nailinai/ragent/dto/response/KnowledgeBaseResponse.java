@@ -13,4 +13,7 @@ public class KnowledgeBaseResponse {
     private String name;
     private String description;
     private LocalDateTime createdAt;
+    /** 当前登录用户在该库上的角色：OWNER / EDITOR / VIEWER */
+    private String role;
+    private Long ownerUserId;
 }

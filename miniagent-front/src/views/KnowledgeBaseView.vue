@@ -57,7 +57,11 @@
                       <el-icon><View /></el-icon>
                       查看文档
                     </el-dropdown-item>
-                    <el-dropdown-item command="delete" divided>
+                    <el-dropdown-item v-if="kb.role === 'OWNER'" command="share">
+                      <el-icon><Share /></el-icon>
+                      成员权限
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="kb.role === 'OWNER'" command="delete" divided>
                       <el-icon><Delete /></el-icon>
                       删除知识库
                     </el-dropdown-item>
@@ -70,6 +74,13 @@
               <div class="kb-card-title-row">
                 <h3>{{ kb.name }}</h3>
                 <span v-if="kb.hasIndexAnomaly" class="kb-health-badge">索引异常</span>
+                <span
+                  v-if="kb.role && kb.role !== 'OWNER'"
+                  class="kb-role-badge"
+                  :class="String(kb.role).toLowerCase()"
+                >
+                  {{ kb.role === 'EDITOR' ? '共享 · 可编辑' : '共享 · 只读' }}
+                </span>
               </div>
               <p>{{ kb.description || '这个知识库还没有补充描述，你可以后续继续完善。' }}</p>
               <small v-if="kb.hasIndexAnomaly" class="kb-warning-text">
@@ -144,6 +155,54 @@
         <el-button type="primary" :loading="creating" @click="handleCreate">创建知识库</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="showShareDialog"
+      :title="shareTargetKb ? `成员权限 · ${shareTargetKb.name}` : '成员权限'"
+      width="560px"
+      :close-on-click-modal="false"
+    >
+      <div v-loading="memberLoading" class="share-body">
+        <div class="share-add">
+          <el-input
+            v-model="shareForm.username"
+            placeholder="对方用户名"
+            maxlength="64"
+            @keyup.enter="handleShare"
+          />
+          <el-select v-model="shareForm.role" class="share-role-select">
+            <el-option label="只读" value="VIEWER" />
+            <el-option label="可编辑" value="EDITOR" />
+          </el-select>
+          <el-button type="primary" :loading="sharing" @click="handleShare">添加</el-button>
+        </div>
+
+        <ul v-if="members.length" class="share-list">
+          <li v-for="member in members" :key="member.userId" class="share-item">
+            <div class="share-item-copy">
+              <strong>{{ member.username }}</strong>
+              <span class="share-role-tag" :class="String(member.role || '').toLowerCase()">
+                {{ roleLabel(member.role) }}
+              </span>
+            </div>
+            <el-button
+              v-if="!member.owner"
+              link
+              type="danger"
+              @click="handleRemoveMember(member)"
+            >
+              移除
+            </el-button>
+          </li>
+        </ul>
+        <p v-else class="share-empty">还没有共享成员。</p>
+
+        <p class="share-hint">
+          只读成员可以提问与查看文档；可编辑成员还能上传/删除文档、触发重建索引。
+          仅所有者可以管理成员与删除知识库。
+        </p>
+      </div>
+    </el-dialog>
   </section>
 </template>
 
@@ -160,6 +219,7 @@ import {
   Folder,
   MoreFilled,
   Plus,
+  Share,
   View
 } from '@element-plus/icons-vue'
 
@@ -169,6 +229,13 @@ const loading = ref(false)
 const creating = ref(false)
 const showCreateDialog = ref(false)
 const knowledgeBases = ref([])
+
+const showShareDialog = ref(false)
+const shareTargetKb = ref(null)
+const members = ref([])
+const memberLoading = ref(false)
+const sharing = ref(false)
+const shareForm = ref({ username: '', role: 'VIEWER' })
 
 const createForm = ref({
   name: '',
@@ -273,6 +340,11 @@ async function handleCommand(command, kb) {
     return
   }
 
+  if (command === 'share') {
+    await openShareDialog(kb)
+    return
+  }
+
   if (command === 'delete') {
     try {
       await ElMessageBox.confirm(
@@ -293,6 +365,74 @@ async function handleCommand(command, kb) {
       }
     }
   }
+}
+
+async function openShareDialog(kb) {
+  shareTargetKb.value = kb
+  shareForm.value = { username: '', role: 'VIEWER' }
+  members.value = []
+  showShareDialog.value = true
+  await loadMembers()
+}
+
+async function loadMembers() {
+  if (!shareTargetKb.value) return
+  memberLoading.value = true
+  try {
+    const response = await kbApi.listMembers(shareTargetKb.value.id)
+    members.value = response.data || []
+  } catch (error) {
+    ElMessage.error(error.message || '加载成员失败')
+  } finally {
+    memberLoading.value = false
+  }
+}
+
+async function handleShare() {
+  if (!shareTargetKb.value || !shareForm.value.username.trim()) {
+    ElMessage.warning('请输入对方用户名')
+    return
+  }
+  sharing.value = true
+  try {
+    await kbApi.addMember(shareTargetKb.value.id, {
+      username: shareForm.value.username.trim(),
+      role: shareForm.value.role
+    })
+    ElMessage.success('成员权限已更新')
+    shareForm.value.username = ''
+    await loadMembers()
+    await fetchKnowledgeBases()
+  } catch (error) {
+    ElMessage.error(error.message || '添加成员失败')
+  } finally {
+    sharing.value = false
+  }
+}
+
+async function handleRemoveMember(member) {
+  if (!shareTargetKb.value) return
+  try {
+    await ElMessageBox.confirm(
+      `移除成员“${member.username}”后，对方将无法再访问该知识库。`,
+      '移除成员',
+      { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' }
+    )
+    await kbApi.removeMember(shareTargetKb.value.id, member.userId)
+    ElMessage.success('成员已移除')
+    await loadMembers()
+    await fetchKnowledgeBases()
+  } catch (error) {
+    if (error !== 'cancel') {
+      ElMessage.error(error.message || '移除成员失败')
+    }
+  }
+}
+
+function roleLabel(role) {
+  if (role === 'OWNER') return '所有者'
+  if (role === 'EDITOR') return '可编辑'
+  return '只读'
 }
 
 onMounted(() => {
@@ -658,6 +798,105 @@ onMounted(() => {
   .kb-board-header h2 {
     font-size: 16px;
   }
+}
+
+.kb-role-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.kb-role-badge.viewer {
+  background: rgba(59, 130, 246, 0.12);
+  color: #1d4ed8;
+}
+
+.kb-role-badge.editor {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.share-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.share-add {
+  display: flex;
+  gap: 8px;
+}
+
+.share-role-select {
+  width: 112px;
+  flex-shrink: 0;
+}
+
+.share-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.share-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(248, 250, 252, 0.9);
+  border: 1px solid var(--border-light);
+}
+
+.share-item-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.share-item-copy strong {
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-role-tag {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: rgba(120, 108, 84, 0.1);
+  color: var(--text-secondary);
+}
+
+.share-role-tag.owner {
+  background: rgba(166, 61, 42, 0.12);
+  color: #8c3322;
+}
+
+.share-role-tag.editor {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.share-empty,
+.share-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.6;
 }
 </style>
 
