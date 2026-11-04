@@ -19,6 +19,11 @@ RUN mvn -B -q -pl ragent-bootstrap -am package -DskipTests
 FROM eclipse-temurin:21-jre
 WORKDIR /app
 
+# 健康检查依赖 curl（JRE 基础镜像默认不带）。装完清理 apt 缓存，避免镜像膨胀。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+
 # 非 root 运行
 RUN useradd --system --create-home ragent
 USER ragent
@@ -32,4 +37,10 @@ VOLUME ["/app/uploads", "/app/data"]
 COPY --from=build /app/ragent-bootstrap/target/ragent-bootstrap-*.jar app.jar
 
 EXPOSE 8080
+
+# liveness 探针不依赖外部服务（DB/Redis）：容器调度应看 liveness，
+# 依赖健康由 readiness（/actuator/health/readiness）单独表达。
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD curl -fsS http://localhost:8080/actuator/health/liveness || exit 1
+
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

@@ -168,7 +168,74 @@ DELETE /api/chat/sessions/{sessionId}
 GET /api/chat/runs/{runId}
 ```
 
-**响应：** AgentRunDetail 对象，包含运行状态、步骤列表和最终回答。
+**响应：** AgentRunDetail 对象，包含运行状态、步骤列表、最终回答、`usage`（token/成本/耗时）与 `traceId`。
+
+### 1.7 提交回答反馈
+
+```
+POST /api/chat/runs/{runId}/feedback
+Content-Type: application/json
+Authorization: Bearer <token>
+
+{
+  "rating": -1,                       // 1 = 有帮助，-1 = 没帮助
+  "reasonCodes": ["citation_wrong"],  // 可选
+  "comment": "引用页码不对"           // 可选
+}
+```
+
+同一用户对同一 run 重复提交按 upsert 处理。仅 run 的 owner 可提交（fail-closed）。
+
+### 1.8 查询回答反馈
+
+```
+GET /api/chat/runs/{runId}/feedback
+```
+
+返回当前用户对该 run 的反馈；未评价时 `data` 为 `null`。
+
+### 1.9 恢复被中断的运行
+
+```
+POST /api/chat/runs/{runId}/resume
+Authorization: Bearer <token>
+```
+
+**前提：**
+
+- 仅 run 的所有者可以恢复（非本人返回 404）；
+- 仅 `INTERRUPTED` 状态可恢复（其余状态返回 `CONFLICT`）；
+- 同一会话的并发恢复会命中会话锁，返回 `CONFLICT`。
+
+**响应：** 与同步聊天相同的 `ChatResponse`——恢复是同步的，返回时最终回答已生成并落库。
+
+**语义：**
+
+- 进程重启后，`AgentRunRecoveryRunner` 会把遗留的 `RUNNING` 运行标记为 `INTERRUPTED`；
+  运行过程每完成一步都会把快照写入 `agent_run.state_json` 并刷新心跳。
+- 已完成的主循环（`loopCompleted=true`）只重新生成最终回答，不重跑 Planner。
+- 恢复不会重放「中断时正在执行」的工具调用：该调用会以 `INTERRUPTED` 步骤记录，
+  并提示模型先核实实际状态，避免对写操作造成重复副作用。
+- 若进程在「保存回答之后、写终态之前」挂掉，恢复只补写终态并返回既有回答，不重复计费。
+
+### 1.10 运行中插话
+
+```
+POST /api/chat/runs/{runId}/steer
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "message": "只查 2026 年的数据" }
+```
+
+**前提：** 仅 run 所有者、且 run 处于 `RUNNING` 状态；消息最长 500 字。
+
+**语义：**
+
+- 消息在**下一轮 Planner 决策前**进入轨迹（`steering` 步骤），模型据此调整方向；
+- 不修改 system prompt、不绕过工具审批、不计入 `maxSteps` 步数预算；
+- 单次运行最多排队 `app.agent.steering.max-messages`（默认 5）条，超出返回 `CONFLICT`；
+- 流式运行会额外下发 `steering` SSE 事件（`{"runId":"...","message":"..."}`）。
 
 ---
 
@@ -203,7 +270,9 @@ GET /api/kb
     "name": "default_kb",
     "description": "Mini Ragent default knowledge base",
     "createdAt": "2025-01-01T00:00:00",
-    "updatedAt": "2025-01-01T00:00:00"
+    "updatedAt": "2025-01-01T00:00:00",
+    "role": "OWNER",
+    "ownerUserId": 1
   }
 ]
 ```
@@ -213,6 +282,49 @@ GET /api/kb
 ```
 DELETE /api/kb/{kbId}
 ```
+
+仅 `owner` 可删除；`editor` 可写文档但不能删库。
+
+### 2.4 成员列表
+
+```
+GET /api/kb/{kbId}/members
+```
+
+**响应：** `KbMemberResponse` 数组，owner 排在最前（`role=OWNER`）：
+
+```json
+[
+  { "userId": 1, "username": "alice", "role": "OWNER", "owner": true },
+  { "userId": 2, "username": "bob", "role": "EDITOR", "owner": false },
+  { "userId": 3, "username": "carol", "role": "VIEWER", "owner": false }
+]
+```
+
+读权限（OWNER/EDITOR/VIEWER）即可查看成员列表。
+
+### 2.5 分享 / 修改角色
+
+```
+POST /api/kb/{kbId}/members
+Content-Type: application/json
+
+{ "username": "bob", "role": "EDITOR" }
+```
+
+`userId` 与 `username` 二选一；`role` 取 `VIEWER`（默认，只读）或 `EDITOR`（可上传/删除文档、重建索引）。
+仅 owner 可操作；重复分享同一用户按 upsert 改角色处理；不能把 owner 自己加为成员。
+
+### 2.6 移除成员
+
+```
+DELETE /api/kb/{kbId}/members/{userId}
+```
+
+仅 owner 可操作。
+
+> **权限矩阵**：OWNER（读/写/管理成员/删库）、EDITOR（读/写）、VIEWER（只读）。
+> 无任何角色访问统一返回 404（不暴露知识库存在）；VIEWER 尝试写操作返回 `FORBIDDEN`。
 
 ---
 
@@ -272,13 +384,23 @@ POST /api/documents/{docId}/index?forceReindex=false
 
 **任务状态流转：** `PENDING` → `RUNNING` → `SUCCESS` / `FAILED`
 
-**进度阶段：** `PENDING` → `PARSING` → `CHUNKING` → `EMBEDDING` → `INDEXING`
+**进度阶段：** `PENDING` → `PARSING` → `CHUNKING` → `CONTEXTUALIZING` → `EMBEDDING` → `INDEXING`
 
 ### 3.5 删除文档
 
 ```
 DELETE /api/documents/{docId}
 ```
+
+### 3.6 原文预览/下载
+
+```
+GET /api/documents/{docId}/file
+Authorization: Bearer <token>
+```
+
+返回原文件流（`Content-Disposition: inline`），前端 PDF.js 用带 Authorization 的请求读取。
+归属校验与文档详情一致：越权返回 404。
 
 ---
 
@@ -577,3 +699,57 @@ GET /api/auth/me
 ```
 
 保证同一会话的消息串行执行，避免上下文互相污染。流式接口（SSE）会在 `error` 事件中返回相同提示。
+
+---
+
+## 9. 长期记忆 `/api/memory`
+
+### 9.1 查看我的记忆
+
+```
+GET /api/memory
+```
+
+返回当前用户的记忆列表（`type/content/confidence/sourceRunId` 等）。抽取默认关闭，
+开启后由 utility 模型异步从完成对话中提取偏好/事实。
+
+### 9.2 删除我的记忆
+
+```
+DELETE /api/memory/{memoryId}
+```
+
+只允许删除当前用户自己的记录；不存在或他人记录返回 404。
+
+---
+
+## 10. 用量与质量看板
+
+> 时间参数为 ISO-8601 本地时间（`2026-11-01T00:00:00`），缺省最近 7 天，最长 90 天。
+> `/api/admin/**` 仅管理员可访问；`/api/me/usage` 所有登录用户可用（只看自己）。
+
+### 10.1 管理员概览
+
+```
+GET /api/admin/metrics/overview?from=...&to=...
+```
+
+**响应 `data`：** 运行次数/完成/失败、成功率、token、成本、平均与 P95 耗时、
+正/负反馈数与好评率。
+
+### 10.2 管理员时间序列
+
+```
+GET /api/admin/metrics/timeseries?metric=runs|tokens|cost|feedback&bucket=hour|day&from=...&to=...
+```
+
+**响应 `data`：** `[{ "bucket": "2026-11-01T00:00:00", "value": 12 }]`。
+非法 `metric` / `bucket` 返回 `BAD_REQUEST`。
+
+### 10.3 个人用量
+
+```
+GET /api/me/usage?from=...&to=...
+```
+
+**响应 `data`：** 当前用户的运行次数、token、成本、平均与 P95 耗时（只统计本人发起的 Agent 运行）。

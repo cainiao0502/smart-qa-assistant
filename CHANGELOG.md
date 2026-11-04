@@ -5,6 +5,115 @@
 
 ## [Unreleased]
 
+### Added（2026-11 可观测性与评估闭环）
+
+- **Actuator + Micrometer + OpenTelemetry**：新增 `GenAiTelemetry` 门面，按 OTel GenAI
+  语义约定记录 `gen_ai.*` span 与 token 指标；`agent_run/agent_step` 增加 trace 关联列，
+  RunDetail 可回传 traceId。默认关闭 OTLP 导出，`deploy/observability/` 提供
+  otel-collector + Prometheus + Grafana + Tempo 叠加 compose。
+- **成本字段**：`RunUsage.costUsd` + `CostCalculator` + `ai.pricing.*`；单价默认 0（未配置时不计费）。
+- **回答反馈闭环**：`run_feedback` 表 + `POST/GET /api/chat/runs/{runId}/feedback` +
+  前端赞踩按钮 + `chat.feedback.total` 指标；负反馈可导出为评估候选。
+- **评估指标扩展**：MRR@k / NDCG@k + `APP_EVAL_MIN_MRR` / `APP_EVAL_MIN_NDCG` 门禁；
+  LLM-as-judge 扩展为 RAGAS 五项（faithfulness / answerRelevancy / contextPrecision /
+  contextRecall / answerCorrectness），支持参考答案断言。
+- **Agent 轨迹评估入 CI**：`.workbuddy` 脚本迁移到 `data/eval/agent/`，CI 子集不依赖 MCP；
+  run detail 新增 `usage`，脚本不再 SSH 生产库，输出工具准确率/步数/token/P95。
+
+### Fixed（2026-11）
+
+- `embedBatch` 按 `ai.embedding.batch-size` 切批 + 指数退避；单批失败只降级该批，
+  不再一次 POST 全部切片后整体退化为 N 次串行单条调用。
+- 上下文压缩摘要请求纳入 `PromptBudget`，小窗口模型下不再因摘要输入无上限而 400。
+- `ModelRouter` 识别 `context_length_exceeded` 等长度错误：不重试、不切换候选、不污染熔断，
+  返回可操作的 400 文案。
+- RRF 去安慰剂：移除隐式 `rrfWeight`（默认恒为 0），改为显式 `fusion-mode=weighted|rrf`；
+  `rrf` 模式使用归一化真 RRF，默认仍保留有消融证据的加权融合。
+
+### Added（2026-11 评估集 v2）
+
+- **语料扩容**：`data/eval/corpus/` 12 份文档（约 1.5 万字），覆盖部署、PG/pgvector、检索、
+  Agent、MCP、权限、SLO、故障、成本、发布、产品边界、术语表。
+- **评估集扩容**：`eval-set.json` v2.0，73 条查询，分 8 类（单跳/表格/多跳/改写/英文/干扰/长尾/边界）；
+  新增 `version/description/corpus` 元数据与语料一致性校验。
+- **可复现 seed**：`EvalSeedGeneratorTest`（`-Deval.seed.generate=true`）复用生产切片器/分词器，
+  调用真实 embedding 生成 `seed.sql`（12 文档 / 37 切片 / 1024 维），不再依赖运行中的数据库。
+- **基线首次有区分度**：无阈值 recall 0.978 / precision 0.417 / MRR 0.885 / NDCG 0.907（88/90）；
+  生产阈值默认从 distance=0.4（fused=0.6，recall 0.844）放宽到 0.6（fused=0.4，recall 0.956）。
+- **CE 阈值校准**：Jina cross-encoder 下 MRR 0.891→0.966、NDCG 0.912→0.972；沿用通用阈值 0.4
+  会把 recall 压到 0.800，CE 专用 `min-fused-score=0.1` 无召回损失，已设为默认。
+- **移除 SiliconFlow 配置**：删除 chat/embedding 候选、rerank/vision 默认地址与相关 env；
+  rerank 客户端更名为通用 `RerankApiClient`，不再绑定供应商。记录见
+  `docs/benchmarks/2026-11-04-rag-eval-v2.md`。
+
+### Added（2026-11 运维与文档）
+
+- **日志关联**：`logging.pattern.correlation` 输出 traceId/spanId；Agent 运行期间 MDC
+  额外带 `runId`/`sessionId`，任何一行日志可回连到具体运行。
+- **容器健康检查**：Dockerfile 增加 `/actuator/health/liveness` HEALTHCHECK（不依赖 DB/Redis）；
+  运行镜像安装 curl 并在使用后清理 apt 缓存。
+- **发布流水线**：`release.yml`（tag `v*`）构建镜像 → Trivy 扫描报告 → SPDX SBOM → 推送 GHCR。
+- **ADR**：`docs/adr/` 记录自研 Agent Runtime、pgvector、查询改写默认关闭、混合融合、
+  工具审批、MCP 沙箱六项关键取舍。
+
+### Added（2026-11 知识库共享 / RBAC）
+
+- **`kb_member` 表 + 角色**：OWNER / EDITOR / VIEWER。owner 仍由
+  `knowledge_base.owner_user_id` 唯一决定，不在成员表重复记录。
+- **接口**：`GET/POST /api/kb/{kbId}/members`、`DELETE /api/kb/{kbId}/members/{userId}`
+  （仅 owner 可管理；支持按用户名分享、重复分享 upsert 改角色）。
+- **权限细化**：列表/详情/引用/检索对成员开放；上传、删除文档、重建索引要求 EDITOR+；
+  删库与成员管理要求 OWNER。VIEWER 写操作返回 403，非成员统一 404。
+- **检索 SQL**：向量与关键词通道的归属过滤扩展为「owner OR kb_member」，
+  共享成员能真正检索到该库的切片。
+- **前端**：知识库卡片显示共享角色徽标；owner 可打开「成员权限」对话框按用户名添加/移除成员。
+
+### Added（2026-11 用量看板）
+
+- **管理员指标接口**：`GET /api/admin/metrics/overview`（运行量/成功率/token/成本/延迟/反馈）
+  与 `GET /api/admin/metrics/timeseries`（按 hour/day 的运行、token、成本、反馈时间序列）。
+- **个人用量**：`GET /api/me/usage` 只返回当前用户的运行统计，普通用户可用。
+- **前端看板**：新增 `/dashboard`（管理员看全局，普通用户看个人），
+  纯 SVG/CSS 图表，不引入图表库。
+
+### Added（2026-11 Agent checkpoint/resume）
+
+- **运行快照**：每一步结束与工具执行前把 `AgentRunState` 写入 `agent_run.state_json`
+  并刷新 `heartbeat_at`；快照包含请求、检索结果、计划、任务进度、守卫计数、用量累计
+  与「在飞工具调用」。写入失败只降级为「不可恢复」，不阻断当前运行。
+- **启动恢复**：`AgentRunRecoveryRunner` 在启动时把遗留 `RUNNING` 标记为 `INTERRUPTED`
+  （单实例默认全量；多实例按心跳超时，可用 `app.agent.checkpoint.*` 配置）。
+- **恢复接口**：`POST /api/chat/runs/{runId}/resume`（owner-only、仅 INTERRUPTED）。
+  恢复幂等：若回答已落库只补终态；主循环已收尾则只重生成最终回答；中断时的在飞工具
+  不自动重放（落 `INTERRUPTED` 步骤，避免写操作重复副作用）。
+- **前端**：RunDetail 对 INTERRUPTED 运行显示「继续运行」按钮，恢复后刷新会话消息。
+- **运行中插话（steering）**：`POST /api/chat/runs/{runId}/steer`，消息在下一轮 Planner
+  决策前作为 `steering` 步骤进入轨迹并下发 SSE 事件；不改 system prompt、不绕过审批、
+  不计入步数预算；单次运行默认最多排队 5 条。
+- **子代理（可选，默认关闭）**：`spawn_subagent` 工具创建带独立上下文/步数预算的子 run，
+  `agent_run.parent_run_id` 记录父子关系；层级上限默认 2，子 run 只能收紧全局步数；
+  结论以工具观察回灌父 Agent，RunDetail 显示父运行。
+- **依赖**：补充 `jackson-datatype-jsr310`（快照含 `LocalDateTime`，缺失时序列化会失败）；
+  `RetrievalResult` / `ReferenceChunkResponse` / `ToolCallTraceResponse` 增加无参构造器以支持反序列化。
+
+### Added（2026-11 Phase 2/3）
+
+- **Contextual Retrieval**：`document_chunk.context_header` + `ContextualEnrichmentService`
+  （utility 角色，默认关闭）；embedding 与关键词索引使用「上下文 + 原文」，`chunk_text` 保留原文。
+- **结构化解析**：PDFBox 按页解析（页码）、`DocumentParserRouter`（PDF/图片/其他）、
+  `ChunkMetadataMapper` 写入 `page/section/type`；详情与引用透出页码/章节；前端 PDF.js 预览。
+- **检索默认值**：关键词 `ts_rank_cd` 绝对分（可选归一化）、cross-encoder 默认开启 +
+  分数缓存、HNSW `m/ef_construction/ef_search` 显式配置。
+- **MCP 安全**：`SsrfGuard` 阻断 loopback/私网/link-local/云元数据（可 allowlist）；
+  `McpSandboxRunner` 可选 Docker 包裹 stdio（断网/限额/只读）。
+- **多实例可靠性**：会话锁与限流可切 Redis（故障回退本地）；`document_task` 增加
+  `lease_owner/lease_until/attempts/next_attempt_at`，`DocumentTaskWorker` 用
+  `FOR UPDATE SKIP LOCKED` 领取并按指数退避重试。
+- **审计**：`audit_log` + `AuditService`（参数 hash / traceId）；工具调用与审批决定落审计；
+  管理端 `GET /api/admin/audit`（admin-only）。
+- **长期记忆**：`user_memory` + `UserMemoryService`（抽取默认关闭）+ Planner 系统提示注入
+  + `GET/DELETE /api/memory`。
+
 ### Added
 
 - **上下文预算（`PromptBudget`）**：单次 LLM 请求的输入预算分配器，参照 LlamaIndex

@@ -1,0 +1,20 @@
+# 架构决策记录（ADR）
+
+记录「为什么不选另一条路」，避免后来者只看到现状而重复论证。
+格式参考 Michael Nygard 的 ADR：背景 → 决策 → 后果 → 备选方案。
+
+| 编号 | 决策 | 关键约束 |
+|---|---|---|
+| [0001](0001-custom-agent-runtime.md) | 保留自研 Agent Runtime | 新能力走 `AgentTurnHook` / `ToolExecutor` 扩展点 |
+| [0002](0002-pgvector.md) | 向量检索用 PostgreSQL + pgvector | `ef_search` 必须按评估集标定；换模型要迁移维度 |
+| [0003](0003-query-rewrite-off.md) | 查询改写默认关闭 | 没有消融证据的查询理解能力不默认开 |
+| [0004](0004-hybrid-fusion.md) | 混合检索默认加权融合，RRF 为实验模式 | 切 RRF 必须重新标定阈值 |
+| [0005](0005-tool-approval.md) | MCP 工具三态人工审批，默认 fail-closed | 服务端未声明 annotations 按最保守档处理 |
+| [0006](0006-mcp-sandbox.md) | HTTP MCP 做 SSRF 防护；stdio 沙箱可选但 fail-closed | Docker 不可用时拒绝启动 stdio，而非本地执行 |
+
+## 新增 ADR 的约定
+
+- 编号递增，文件名 `NNNN-短横线标题.md`；
+- 「后果」必须同时写正面与负面；不写「没有任何缺点」这类套话；
+- 引用的评估/压测数字必须能追溯到仓库内的报告或配置注释；
+- 被推翻的决策不要删除，改为「已废弃」并新增一条说明替代方案。

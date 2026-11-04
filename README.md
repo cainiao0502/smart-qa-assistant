@@ -64,7 +64,25 @@
 ### 🔐 5. 认证与多模型
 
 - 🔑 sa-token + BCrypt 注册/登录/登出，Bearer Token，30 天会话
-- 🌐 多模型路由：minimax / siliconflow 双候选 + 健康检查 + 3 次重试
+- 🌐 多模型路由：OpenAI 兼容候选可自行追加，带健康检查、熔断与 3 次重试
+
+### 🧭 6. 生产化能力（2026-11）
+
+- 🔬 **Contextual Retrieval**：入库时为切片生成文档级上下文（默认关闭，可开关/降级）
+- 📄 **PDF 结构化解析**：PDFBox 按页提取，切片带页码/章节元数据，引用可回溯、前端可预览
+- 🧵 **多实例可靠性**：会话锁/限流可切 Redis；文档入库用 `SKIP LOCKED` outbox + 租约 + 指数重试
+- 🛡️ **MCP 安全**：HTTP/SSE SSRF 防护（私网/云元数据阻断 + allowlist）；stdio 可选 Docker 沙箱
+- 🧾 **审计与记忆**：工具调用/审批落 `audit_log`；`user_memory` 支持长期偏好注入（抽取默认关闭）
+- ♻️ **运行恢复**：每步 checkpoint 落 `agent_run.state_json`，进程中断后可从断点继续
+  （不重放已完成/在飞工具），`POST /api/chat/runs/{runId}/resume`
+- 🗣️ **运行中插话**：`POST /api/chat/runs/{runId}/steer` 在长流程中途补充约束，
+  消息进入下一轮 Planner 轨迹（不改 system prompt、不绕过审批）
+- 🧬 **子代理（可选）**：`spawn_subagent` 把独立子任务交给有独立上下文/步数预算的子 run，
+  通过 `parent_run_id` 追溯；默认关闭，层级上限防无限递归
+- 📈 **可观测性与评估**：OTel GenAI 追踪、Grafana/Langfuse、RAGAS 五项、MRR/NDCG、Agent 轨迹 CI
+- 📊 **用量看板**：`/dashboard` 管理员看运行量/成功率/成本/延迟/反馈，普通用户看个人用量
+- 👥 **知识库共享（RBAC）**：OWNER/EDITOR/VIEWER 三种角色，按用户名分享；
+  检索、文档、写操作与删库分别按角色放行
 
 ## 🛠️ 技术栈
 
@@ -212,6 +230,30 @@ npm run dev
 7. 🧩 在 Skill 页执行一次 Skill 调试
 8. 🤖 展示 Agent 运行轨迹或工具调用过程
 
+## 📈 可观测性（可选）
+
+默认只开 Actuator + Prometheus（`/actuator/health`、`/actuator/prometheus`）。需要完整
+trace 树与看板时，叠加 observability compose：
+
+```bash
+docker compose -f docker-compose.yml \
+  -f deploy/observability/docker-compose.observability.yml up -d
+```
+
+- Grafana：`http://localhost:3000`（admin/admin，含 RAGent Overview 仪表盘）
+- Prometheus：`http://localhost:9090`
+- Tempo：接收 OTLP trace，可在 Grafana 里按 traceId 查询
+- 前端 RunDetail 会展示 traceId；也可在 `.env` 打开 `APP_OTLP_TRACING_ENABLED=true` 后接入
+  Langfuse / Phoenix 等 OTLP 后端
+
+> 成本看板依赖 `ai.pricing.*`（每百万 token 单价）；默认 0 表示未配置，不会给出误导性成本数字。
+
+## 📚 架构决策记录
+
+关键取舍写在 `docs/adr/`，包含背景、决策、后果与备选方案（自研 Agent Runtime、
+pgvector、查询改写默认关闭、混合融合、工具审批、MCP 沙箱）。被推翻的决策不删除，
+新增 ADR 说明替代方案。
+
 ## 🧪 测试
 
 后端已补充核心链路单元测试（JUnit 5 + Mockito + AssertJ），覆盖：
@@ -239,15 +281,26 @@ mvn -pl ragent-bootstrap test
 
 ### RAG 评估（可选）
 
-准备评估集 `data/eval/eval-set.json`（问题 + 期望命中文档），启动后端时开启：
+评估集 v2：12 份语料 / 73 条查询（单跳、表格、多跳、改写、英文、干扰、长尾、边界），
+切片与分词复用生产实现，seed 含真实 1024 维 embedding。
 
 ```bash
-APP_EVAL_ENABLED=true mvn -pl ragent-bootstrap -am spring-boot:run
+# 生成/更新语料种子（需要 .env 里的 EMBEDDING_*）
+mvn -pl ragent-bootstrap -am test -Dtest=EvalSeedGeneratorTest -Deval.seed.generate=true
+
+APP_EVAL_ENABLED=true APP_EVAL_EXIT_AFTER_RUN=true APP_EVAL_SET_PATH=../data/eval/eval-set.json \
+  mvn -pl ragent-bootstrap spring-boot:run
 ```
 
 启动日志会输出：
-- 查询改写/重排四组合消融的文档级 recall@k / precision@k 对比；
-- 若再开启 `APP_EVAL_SEMANTIC_ENABLED=true`，追加语义级评估：对每条查询基于检索切片生成回答，用 LLM-as-judge 打分 faithfulness（忠实度/幻觉程度）与 answerRelevancy（相关性）并输出均值。
+- 消融列的 recall@k / precision@k / MRR@k / NDCG@k 对比（含生产阈值列）；
+- 若再开启 `APP_EVAL_SEMANTIC_ENABLED=true`，追加 RAGAS 五项语义评估。
+
+2026-11-04 v2 基线：
+- 未配置 rerank：recall 0.978 / MRR 0.885 / NDCG 0.907（88/90）
+- 配置 Jina cross-encoder（`min-fused-score=0.1`）：recall 0.989 / MRR 0.966 / NDCG 0.972（89/90）
+
+完整记录见 `docs/benchmarks/2026-11-04-rag-eval-v2.md`。
 
 ## 📊 适用场景
 
