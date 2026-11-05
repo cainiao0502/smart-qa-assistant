@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import ChatEmptyState from '@/components/chat/ChatEmptyState.vue'
 import ChatLoadingMessage from '@/components/chat/ChatLoadingMessage.vue'
-import SteeringBar from '@/components/chat/SteeringBar.vue'
+import Composer from '@/components/chat/Composer.vue'
 
 describe('ChatEmptyState', () => {
   it('渲染示例问题并在点击时 emit select', async () => {
@@ -24,28 +24,46 @@ describe('ChatLoadingMessage', () => {
   })
 })
 
-describe('SteeringBar', () => {
-  it('输入触发 update:modelValue，按钮在空值/发送中禁用', async () => {
-    const wrapper = mount(SteeringBar, {
-      props: { visible: true, modelValue: '', sending: false }
+describe('Composer steering', () => {
+  it('输入触发 update:steering，空值时按钮禁用，回填后可发送', async () => {
+    const wrapper = mount(Composer, {
+      props: { question: '', steeringVisible: true, steering: '', steeringSending: false }
     })
 
-    expect(wrapper.find('.steering-bar-btn').attributes('disabled')).toBeDefined()
-    await wrapper.find('.steering-bar-input').setValue('只查 2026 年')
-    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['只查 2026 年'])
-    // 受控组件：父层回填 modelValue 后按钮才可用
-    await wrapper.setProps({ modelValue: '只查 2026 年' })
-    expect(wrapper.find('.steering-bar-btn').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('.steering-submit').attributes('disabled')).toBeDefined()
+    await wrapper.find('.steering-input').setValue('只查 2026 年')
+    expect(wrapper.emitted('update:steering')?.[0]).toEqual(['只查 2026 年'])
 
-    await wrapper.find('.steering-bar-btn').trigger('click')
-    expect(wrapper.emitted('send')).toHaveLength(1)
+    await wrapper.setProps({ steering: '只查 2026 年' })
+    expect(wrapper.find('.steering-submit').attributes('disabled')).toBeUndefined()
+    await wrapper.find('.steering-submit').trigger('click')
+    expect(wrapper.emitted('send-steering')).toHaveLength(1)
   })
 
-  it('发送中禁用输入与按钮', () => {
-    const wrapper = mount(SteeringBar, {
-      props: { visible: true, modelValue: '约束', sending: true }
+  it('Enter 发送，输入法组合中不发送', async () => {
+    const wrapper = mount(Composer, {
+      props: { question: '', steeringVisible: true, steering: '约束' }
     })
-    expect(wrapper.find('.steering-bar-input').attributes('disabled')).toBeDefined()
-    expect(wrapper.find('.steering-bar-btn').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('.steering-input').trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(wrapper.emitted('send-steering')).toBeUndefined()
+
+    await wrapper.find('.steering-input').trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('send-steering')).toHaveLength(1)
+  })
+
+  it('发送中禁用插话输入与按钮', () => {
+    const wrapper = mount(Composer, {
+      props: { question: '', steeringVisible: true, steering: '约束', steeringSending: true }
+    })
+    expect(wrapper.find('.steering-input').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.steering-submit').attributes('disabled')).toBeDefined()
+  })
+
+  it('会话历史加载中禁用发送按钮', () => {
+    const wrapper = mount(Composer, {
+      props: { question: '继续', isLoading: false, isSessionLoading: true }
+    })
+    expect(wrapper.find('.send-btn').attributes('disabled')).toBeDefined()
   })
 })

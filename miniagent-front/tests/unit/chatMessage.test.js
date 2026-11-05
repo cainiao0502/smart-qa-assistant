@@ -7,6 +7,7 @@ import {
   extractSessionTitle,
   formatApprovalArgs,
   formatDateTime,
+  groupMessagesForRender,
   hasAgentSteps,
   hasApprovalArgs,
   hasReferenceSource,
@@ -134,6 +135,57 @@ describe('渲染判定与时间格式', () => {
     const formatted = formatDateTime('2026-11-04T08:05:00')
     expect(formatted).toMatch(/11/)
     expect(formatted).toMatch(/08:05|8:05/)
+  })
+})
+
+describe('groupMessagesForRender', () => {
+  it('合并同一 run 的相邻助手消息，并合并内容/来源/工具', () => {
+    const messages = [
+      { role: 'user', content: '问题' },
+      {
+        role: 'assistant',
+        runId: 'r1',
+        content: '第一段',
+        references: [{ docId: 1 }],
+        toolCalls: [{ toolName: 'a' }],
+        createdAt: '2026-11-05T00:00:00Z'
+      },
+      {
+        role: 'assistant',
+        runId: 'r1',
+        content: '第二段',
+        references: [{ docId: 2 }],
+        toolCalls: [{ toolName: 'b' }],
+        createdAt: '2026-11-05T00:00:01Z'
+      }
+    ]
+
+    const groups = groupMessagesForRender(messages)
+
+    expect(groups).toHaveLength(2)
+    expect(groups[1].indices).toEqual([1, 2])
+    expect(groups[1].message.content).toBe('第一段\n\n第二段')
+    expect(groups[1].message.references).toEqual([{ docId: 1 }, { docId: 2 }])
+    expect(groups[1].message.toolCalls).toEqual([{ toolName: 'a' }, { toolName: 'b' }])
+  })
+
+  it('不同 run、含审批/澄清或正在流式的消息不合并', () => {
+    const streaming = { role: 'assistant', runId: 'r1', content: '流式中' }
+    const messages = [
+      { role: 'assistant', runId: 'r1', content: 'A' },
+      streaming,
+      { role: 'assistant', runId: 'r2', content: 'B' },
+      { role: 'assistant', runId: 'r2', content: 'C', approval: { approvalId: 'a1' } },
+      { role: 'assistant', runId: 'r3', content: 'D', answerMode: 'clarify' },
+      { role: 'assistant', runId: 'r3', content: 'E' }
+    ]
+
+    const groups = groupMessagesForRender(messages, streaming)
+
+    expect(groups).toHaveLength(6)
+    expect(groups[1].message).toBe(streaming)
+    expect(groups[3].message.approval).toBeTruthy()
+    expect(groups[4].message.answerMode).toBe('clarify')
   })
 })
 
