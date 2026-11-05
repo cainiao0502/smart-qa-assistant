@@ -24,14 +24,16 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 非 root 运行
-RUN useradd --system --create-home ragent
-USER ragent
+# 非 root 运行。目录必须在降权之前创建并 chown：
+# 否则 USER ragent 之后再 mkdir 会因 /app 属主为 root 而失败。
+RUN useradd --system --create-home ragent \
+    && mkdir -p /app/uploads /app/data \
+    && chown -R ragent:ragent /app/uploads /app/data
 
 COPY --chown=ragent:ragent data/ data/
+USER ragent
 
 # 上传文件目录（挂载卷持久化）
-RUN mkdir -p /app/uploads /app/data
 VOLUME ["/app/uploads", "/app/data"]
 
 COPY --from=build /app/ragent-bootstrap/target/ragent-bootstrap-*.jar app.jar

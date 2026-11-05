@@ -3,7 +3,8 @@ FROM node:20-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
-RUN npm ci || npm install
+# lockfile 已提交：用 npm ci 保证可复现构建；缺失时直接失败而不是悄悄漂移
+RUN npm ci
 
 COPY . .
 RUN npm run build

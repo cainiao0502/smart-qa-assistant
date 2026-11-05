@@ -34,7 +34,7 @@ jobs:
         if: always()
         run: |
           DIR=ragent-bootstrap/target/surefire-reports
-          [ -d "$DIR" ] || { echo "no surefire reports"; exit 0; }
+          [ -d "$DIR" ] || { echo "::error title=Surefire::no reports directory — tests did not run"; exit 1; }
           sum() { grep -hoE "$1=\"[0-9]+\"" "$DIR"/*.xml | grep -oE '[0-9]+' | awk '{n+=$1} END{print n+0}'; }
           T=$(sum tests); F=$(sum failures); E=$(sum errors); S=$(sum skipped)
           echo "::notice title=Surefire summary::Tests run: $T, Failures: $F, Errors: $E, Skipped: $S"
@@ -44,8 +44,27 @@ jobs:
             attr() { grep -oE "$1=\"[0-9]+\"" "$INT_XML" | head -1 | grep -oE '[0-9]+'; }
             echo "::notice title=RAG retrieval contract (Testcontainers)::Tests run: $(attr tests), Failures: $(attr failures), Errors: $(attr errors), Skipped: $(attr skipped)"
           else
-            echo "::warning title=RAG retrieval contract::report missing — Docker/Testcontainers did not run"
+            echo "::error title=RAG retrieval contract::report missing — Docker/Testcontainers did not run"
+            exit 1
           fi
+
+          # 三个 Testcontainers 集成测试都必须真实执行：Docker 不可用时
+          # disabledWithoutDocker 会把它们静默跳过，检索 SQL / Flyway / API Key 契约失守却无人察觉
+          STATUS=0
+          for cls in RetrievalContractPostgresTest FlywayMigrationTest ApiKeyPersistenceTest; do
+            F="$DIR/TEST-com.nailinai.ragent.integration.$cls.xml"
+            if [ ! -f "$F" ]; then
+              echo "::error title=Integration tests::$cls report missing"
+              STATUS=1
+              continue
+            fi
+            SKIPPED=$(grep -oE 'skipped="[0-9]+"' "$F" | head -1 | grep -oE '[0-9]+')
+            if [ "${SKIPPED:-0}" != "0" ]; then
+              echo "::error title=Integration tests::$cls was skipped (${SKIPPED}) — Docker unavailable?"
+              STATUS=1
+            fi
+          done
+          exit $STATUS
 
       # 失败诊断以 ::error:: annotation 形式输出：surefire 失败块与 Maven 错误行
       # 在公开仓库的 check-run annotations API 上可免认证读取，CI 故障可远程定位

@@ -11,7 +11,11 @@ services:
       # 首次启动自动建表（8 张表 + pgvector 扩展 + 默认知识库种子数据）
       - ./database.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     ports:
-      - "5432:5432"
+      # 只绑定回环：本地照常连接，外网无法直接访问数据库
+      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ragent"]
       interval: 5s
@@ -21,11 +25,19 @@ services:
   redis:
     image: redis:7-alpine
     container_name: ragent-redis
-    command: ["redis-server", "--appendonly", "yes"]
+    # 未配置 SPRING_REDIS_PASSWORD 时使用本地默认口令，保证 compose 开箱可用；
+    # 生产必须通过 .env 覆盖为强口令（Redis 中存有登录会话）。
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${SPRING_REDIS_PASSWORD:-ragent-local}"]
+    environment:
+      REDISCLI_AUTH: ${SPRING_REDIS_PASSWORD:-ragent-local}
     volumes:
       - redisdata:/data
     ports:
-      - "6379:6379"
+      # 只绑定回环：Redis 中存有登录会话，不能直接暴露到外网
+      - "127.0.0.1:6379:6379"
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -46,14 +58,21 @@ services:
       # 容器网络内固定指向服务名（覆盖 .env 里的 127.0.0.1）
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ragent
       SPRING_REDIS_HOST: redis
+      # 与 redis 服务的 requirepass 保持一致
+      SPRING_REDIS_PASSWORD: ${SPRING_REDIS_PASSWORD:-ragent-local}
       TZ: ${TZ:-Asia/Shanghai}
       # CORS：浏览器经前端 nginx 同源访问 /api，无需额外来源
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:8081}
+      # 自助注册与初始管理员：本地默认仍可注册；生产在 .env 中设 false 并配置凭据
+      APP_REGISTRATION_ENABLED: ${APP_REGISTRATION_ENABLED:-true}
+      APP_BOOTSTRAP_ADMIN_USERNAME: ${APP_BOOTSTRAP_ADMIN_USERNAME:-}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:
       - uploads:/app/uploads
       - appdata:/app/data
     ports:
-      - "8080:8080"
+      # 只绑定回环；远程访问应前置 TLS 反代
+      - "127.0.0.1:8080:8080"
     restart: unless-stopped
 
   frontend:
@@ -62,7 +81,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "8081:80"
+      - "127.0.0.1:8081:80"
     restart: unless-stopped
 
 volumes:

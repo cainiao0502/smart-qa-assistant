@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.idea
+.vscode
+.playwright-cli
+playwright-report
+test-results
+shots
+tests
+*.log
+*.png
+*.iml
+s1.yaml
