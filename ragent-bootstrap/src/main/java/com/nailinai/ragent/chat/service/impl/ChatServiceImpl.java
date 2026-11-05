@@ -21,7 +21,6 @@ import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.mapper.ChatMessageMapper;
-import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.dto.response.AgentRunDetailResponse;
 import com.nailinai.ragent.dto.response.ChatResponse;
 import com.nailinai.ragent.dto.response.RetrievalResult;
@@ -69,7 +68,6 @@ public class ChatServiceImpl implements ChatService {
     private final PromptBuilder promptBuilder;
     private final ChatClient chatClient;
     private final ChatMessageMapper chatMessageMapper;
-    private final KnowledgeBaseMapper knowledgeBaseMapper;
     private final IntentClassifier intentClassifier;
     private final IntentRouter intentRouter;
     private final SessionExecutionGuard sessionExecutionGuard;
@@ -141,7 +139,6 @@ public class ChatServiceImpl implements ChatService {
                            PromptBuilder promptBuilder,
                            ChatClient chatClient,
                            ChatMessageMapper chatMessageMapper,
-                           KnowledgeBaseMapper knowledgeBaseMapper,
                            IntentClassifier intentClassifier,
                            IntentRouter intentRouter,
                            SessionExecutionGuard sessionExecutionGuard,
@@ -160,7 +157,6 @@ public class ChatServiceImpl implements ChatService {
         this.promptBuilder = promptBuilder;
         this.chatClient = chatClient;
         this.chatMessageMapper = chatMessageMapper;
-        this.knowledgeBaseMapper = knowledgeBaseMapper;
         this.intentClassifier = intentClassifier;
         this.intentRouter = intentRouter;
         this.sessionExecutionGuard = sessionExecutionGuard;

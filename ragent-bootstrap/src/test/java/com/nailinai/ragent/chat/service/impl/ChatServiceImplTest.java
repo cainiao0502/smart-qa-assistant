@@ -25,7 +25,6 @@ import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.mapper.ChatMessageMapper;
-import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.util.CitationValidator;
 import com.nailinai.ragent.util.PromptBuilder;
@@ -77,8 +76,6 @@ class ChatServiceImplTest {
     @Mock
     private ChatMessageMapper chatMessageMapper;
     @Mock
-    private KnowledgeBaseMapper knowledgeBaseMapper;
-    @Mock
     private IntentClassifier intentClassifier;
     @Mock
     private IntentRouter intentRouter;
@@ -97,7 +94,7 @@ class ChatServiceImplTest {
     void setUp() {
         service = new ChatServiceImpl(
                 memoryService, chatAgentOrchestrator, finalAnswerComposer, agentRunStore,
-                promptBuilder, chatClient, chatMessageMapper, knowledgeBaseMapper,
+                promptBuilder, chatClient, chatMessageMapper,
                 intentClassifier, intentRouter, sessionExecutionGuard, contextWindowManager,
                 guardrailManager, new CitationValidator(), sseHeartbeatExecutor, 4, 0.4, 6, false);
         lenient().when(contextWindowManager.trimHistory(any(), anyInt()))
