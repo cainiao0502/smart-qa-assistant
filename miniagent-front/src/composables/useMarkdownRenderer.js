@@ -34,7 +34,12 @@ function normalizeModelMarkdown(content) {
 // 渲染器状态放在模块级：聊天消息与运行检查器必须共享同一次 marked 初始化，
 // 否则后挂载的组件会拿到 null 实例，只能回退到纯文本转义。
 const markdownRendererVersion = ref(0)
+// 缓存按「条目数 + 字符总量」双重上限淘汰：长会话里每条消息的渲染 HTML
+// 可能有几十 KB，只按条数限制（旧实现 80 条）仍会驻留数 MB DOM 字符串。
 const markdownCache = new Map()
+const MARKDOWN_CACHE_MAX_ENTRIES = 80
+const MARKDOWN_CACHE_MAX_CHARS = 1_500_000
+let markdownCacheChars = 0
 let markedInstance = null
 let highlightInstance = null
 let markdownInitPromise = null
@@ -45,6 +50,45 @@ let lastStreamRenderedContent = ''
 let lastStreamRenderedHtml = ''
 const STREAM_RENDER_THROTTLE_MS = 60
 const STREAM_RENDER_THROTTLE_THRESHOLD = 800
+
+function cacheGet(key) {
+  if (!markdownCache.has(key)) {
+    return undefined
+  }
+  const value = markdownCache.get(key)
+  // 命中后移到末尾，保持 LRU 顺序
+  markdownCache.delete(key)
+  markdownCache.set(key, value)
+  return value
+}
+
+function cacheSet(key, html) {
+  const existing = markdownCache.get(key)
+  if (existing !== undefined) {
+    markdownCacheChars -= key.length + existing.length
+    markdownCache.delete(key)
+  }
+  markdownCache.set(key, html)
+  markdownCacheChars += key.length + html.length
+  while (
+    markdownCache.size > 1
+    && (markdownCache.size > MARKDOWN_CACHE_MAX_ENTRIES
+      || markdownCacheChars > MARKDOWN_CACHE_MAX_CHARS)
+  ) {
+    const oldestKey = markdownCache.keys().next().value
+    const oldestValue = markdownCache.get(oldestKey) || ''
+    markdownCache.delete(oldestKey)
+    markdownCacheChars -= oldestKey.length + oldestValue.length
+  }
+  if (markdownCacheChars < 0) {
+    markdownCacheChars = 0
+  }
+}
+
+function clearMarkdownCache() {
+  markdownCache.clear()
+  markdownCacheChars = 0
+}
 
 export function useMarkdownRenderer() {
   async function initializeMarkdownRenderer() {
@@ -64,16 +108,34 @@ export function useMarkdownRenderer() {
         HIGHLIGHT_LANGUAGE_LOADERS.forEach(([name], index) => {
           highlightInstance.registerLanguage(name, loadedModules[index].default)
         })
-        markedInstance.setOptions({
-          breaks: true,
-          highlight(code, language) {
-            if (language && highlightInstance?.getLanguage(language)) {
-              return highlightInstance.highlight(code, { language }).value
+        markedInstance.setOptions({ breaks: true })
+        // marked 18 已移除 highlight 选项：必须通过自定义 renderer 才能高亮代码块，
+        // 否则语言包与 CSS 全部加载了却没有任何效果。
+        markedInstance.use({
+          renderer: {
+            code(token) {
+              const text = typeof token === 'string' ? token : token?.text ?? ''
+              const rawLang = typeof token === 'string' ? '' : token?.lang ?? ''
+              const language = String(rawLang).trim().split(/\s+/)[0]
+              const safeLanguage = /^[a-zA-Z0-9+#._-]+$/.test(language) ? language : ''
+              let highlighted = ''
+              try {
+                if (safeLanguage && highlightInstance?.getLanguage(safeLanguage)) {
+                  highlighted = highlightInstance.highlight(text, { language: safeLanguage }).value
+                } else if (highlightInstance) {
+                  highlighted = highlightInstance.highlightAuto(text).value
+                }
+              } catch {
+                highlighted = ''
+              }
+              const className = safeLanguage
+                ? `hljs language-${safeLanguage}`
+                : 'hljs'
+              return `<pre><code class="${className}">${highlighted || escapeHtml(text)}</code></pre>\n`
             }
-            return highlightInstance?.highlightAuto(code).value || escapeHtml(code)
           }
         })
-        markdownCache.clear()
+        clearMarkdownCache()
         markdownRendererVersion.value += 1
       })
       .catch((error) => {
@@ -90,18 +152,15 @@ export function useMarkdownRenderer() {
     }
     const normalized = normalizeModelMarkdown(content)
     const cacheKey = `${markdownRendererVersion.value}:${normalized}`
-    if (markdownCache.has(cacheKey)) {
-      return markdownCache.get(cacheKey)
+    const cached = cacheGet(cacheKey)
+    if (cached !== undefined) {
+      return cached
     }
     // marked 不做 XSS 消毒：输出可能复述文档/工具内容，必须过 DOMPurify 再进 v-html
     const html = markedInstance
       ? sanitizeHtml(markedInstance.parse(normalized))
       : escapeHtml(normalized).replace(/\n/g, '<br>')
-    markdownCache.set(cacheKey, html)
-    if (markdownCache.size > 80) {
-      const oldestKey = markdownCache.keys().next().value
-      markdownCache.delete(oldestKey)
-    }
+    cacheSet(cacheKey, html)
     return html
   }
 

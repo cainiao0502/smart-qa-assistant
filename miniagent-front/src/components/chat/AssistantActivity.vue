@@ -46,7 +46,7 @@ const visible = computed(() => {
     || toolCount.value
     || (props.message.agentPlan && props.message.agentPlan.length)
   )
-  const abnormal = ['FAILED', 'PARTIAL', 'INTERRUPTED'].includes(statusCode.value)
+  const abnormal = ['FAILED', 'PARTIAL', 'INTERRUPTED', 'CANCELLED'].includes(statusCode.value)
   return hasAgentWork || isRunning.value || abnormal
 })
 
@@ -59,7 +59,7 @@ const dotStatus = computed(() => {
   if (isRunning.value) return 'running'
   const status = String(props.message.runStatus || '').toUpperCase()
   if (status === 'FAILED') return 'failed'
-  if (status === 'PARTIAL' || status === 'INTERRUPTED') return 'warning'
+  if (status === 'PARTIAL' || status === 'INTERRUPTED' || status === 'CANCELLED') return 'warning'
   return 'success'
 })
 

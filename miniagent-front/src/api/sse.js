@@ -122,40 +122,51 @@ export async function consumeStreamResponse(response, handlers) {
     eventName = 'message'
   }
 
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) {
-      // 有些服务端最后一行不带换行：先把残留 buffer 当作完整行消费，再派发
-      if (buffer) {
-        if (buffer.startsWith('event:')) {
-          eventName = buffer.slice(6).trim()
-        } else if (buffer.startsWith('data:')) {
-          dataLines.push(buffer.slice(5).trim())
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) {
+        // 有些服务端最后一行不带换行：先把残留 buffer 当作完整行消费，再派发
+        if (buffer) {
+          if (buffer.startsWith('event:')) {
+            eventName = buffer.slice(6).trim()
+          } else if (buffer.startsWith('data:')) {
+            dataLines.push(buffer.slice(5).trim())
+          }
+          buffer = ''
         }
-        buffer = ''
-      }
-      await dispatchEvent()
-      break
-    }
-
-    buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split(/\r?\n/)
-    buffer = lines.pop() || ''
-
-    for (const line of lines) {
-      if (!line) {
         await dispatchEvent()
-        continue
+        break
       }
 
-      if (line.startsWith('event:')) {
-        eventName = line.slice(6).trim()
-        continue
-      }
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() || ''
 
-      if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trim())
+      for (const line of lines) {
+        if (!line) {
+          await dispatchEvent()
+          continue
+        }
+
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim()
+          continue
+        }
+
+        if (line.startsWith('data:')) {
+          dataLines.push(line.slice(5).trim())
+        }
       }
     }
+  } finally {
+    // 回调抛错（如 onError）或调用方中途放弃时，必须取消并释放 reader，
+    // 否则连接一直挂着、浏览器也不复用该连接
+    try {
+      await reader.cancel()
+    } catch {
+      // 已经关闭时 cancel 会抛错，忽略
+    }
+    reader.releaseLock?.()
   }
 }

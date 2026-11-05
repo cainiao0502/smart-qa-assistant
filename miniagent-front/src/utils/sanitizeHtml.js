@@ -9,16 +9,21 @@ import DOMPurify from 'dompurify'
  * 借此注入 <img onerror>、<a href="javascript:"> 等载荷，属于 OWASP LLM01 的
  * 下游利用面。所有 marked 输出必须经过本函数再进 v-html。</p>
  *
- * <p>默认配置保留 highlight.js 的 <code>span.code class</code>、表格、链接等
- * 正常 Markdown 产物，剥除 script/事件处理器/javascript: 协议。</p>
+ * <p>除脚本/事件处理器外，还显式禁止表单类与样式类标签：DOMPurify 的 html
+ * 配置默认允许 form/input/button/style，模型或文档内容可借此渲染钓鱼表单，
+ * 或用整页样式覆盖可信 UI（点击劫持）。</p>
  */
 export function sanitizeHtml(html) {
   if (!html) {
     return html ?? ''
   }
   return DOMPurify.sanitize(html, {
-    // 链接保留 target/rel 由 DOMPurify 默认策略处理；允许的 class 交给默认规则
-    // （highlight.js 的 language-* 与代码高亮 span 均在白名单内）
-    USE_PROFILES: { html: true }
+    // 保留 highlight.js 的 class 与表格/链接等正常 Markdown 产物
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: [
+      'style', 'form', 'input', 'button', 'textarea', 'select', 'option',
+      'template', 'iframe', 'frame', 'object', 'embed', 'link', 'meta', 'base'
+    ],
+    FORBID_ATTR: ['style', 'formaction', 'action', 'method', 'ping']
   })
 }

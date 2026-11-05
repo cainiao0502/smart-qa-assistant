@@ -20,6 +20,22 @@ describe('sanitizeHtml', () => {
     expect(sanitized).not.toContain('javascript:')
   })
 
+  it('剥除表单/样式/嵌入类标签，避免钓鱼表单与整页样式覆盖', () => {
+    const html = [
+      '<style>body{display:none}</style>',
+      '<form action="https://evil.example"><input name="password"><button>提交</button></form>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<section style="position:fixed;inset:0">x</section>'
+    ].join('')
+    const sanitized = sanitizeHtml(html)
+    expect(sanitized).not.toContain('<style')
+    expect(sanitized).not.toContain('<form')
+    expect(sanitized).not.toContain('<input')
+    expect(sanitized).not.toContain('<button')
+    expect(sanitized).not.toContain('<iframe')
+    expect(sanitized).not.toContain('style=')
+  })
+
   it('空值返回空字符串', () => {
     expect(sanitizeHtml('')).toBe('')
     expect(sanitizeHtml(null)).toBe('')

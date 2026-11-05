@@ -2,7 +2,14 @@
   <Transition name="flyout">
     <div v-if="open" class="flyout-root">
       <div class="flyout-scrim" @click="$emit('close')"></div>
-      <aside ref="panelRef" class="session-flyout" aria-label="对话记录">
+      <aside
+        ref="panelRef"
+        class="session-flyout"
+        aria-label="对话记录"
+        :role="isMobile ? 'dialog' : undefined"
+        :aria-modal="isMobile ? 'true' : undefined"
+        tabindex="-1"
+      >
         <header class="flyout-header">
           <div class="flyout-heading">
             <h2 class="flyout-title">对话记录</h2>
@@ -96,11 +103,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '@/api'
+import { tokenStore } from '@/utils/auth'
 import { useToast } from '@/composables/useToast'
 import { confirm } from '@/composables/useConfirm'
+import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay } from '@/ui/overlayStack'
 import {
   clearRecentSessions,
   listRecentSessions,
@@ -129,6 +138,35 @@ const query = ref('')
 const panelRef = ref(null)
 let unsubscribe = null
 
+// 移动端这里是覆盖页面的弹层：需要 dialog 语义与焦点圈定，
+// 否则键盘 Tab 会跑到被遮住的页面里。
+const layerId = nextOverlayId()
+const mobileQuery = window.matchMedia('(max-width: 860px)')
+const isMobile = ref(mobileQuery.matches)
+let previousFocus = null
+
+const FOCUSABLE = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled])',
+  'textarea:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])'
+].join(',')
+
+function focusableElements() {
+  const nodes = panelRef.value?.querySelectorAll(FOCUSABLE) || []
+  return [...nodes].filter((element) => {
+    if (element.getAttribute('aria-hidden') === 'true') return false
+    const style = window.getComputedStyle(element)
+    return style.display !== 'none' && style.visibility !== 'hidden'
+  })
+}
+
+function onViewportChange(event) {
+  isMobile.value = event.matches
+}
+
 const currentSessionId = computed(() => {
   return typeof route.query.session === 'string' ? route.query.session : ''
 })
@@ -151,6 +189,11 @@ function mapSession(session) {
 }
 
 async function refresh() {
+  // 登录页初始化时壳层可能短暂挂载，此时没有 token，不应发起 401 请求。
+  if (!tokenStore.isLoggedIn()) {
+    sessions.value = listRecentSessions()
+    return
+  }
   loading.value = true
   try {
     const response = await chatApi.listSessions()
@@ -228,8 +271,37 @@ function formatTime(value) {
 }
 
 function onKeydown(event) {
-  if (event.key === 'Escape' && props.open) {
+  if (!props.open) return
+  // 叠开的弹层只让最上层响应
+  if (isMobile.value && !isTopOverlay(layerId)) return
+
+  if (event.key === 'Escape') {
     emit('close')
+    return
+  }
+
+  // 移动端为模态弹层：Tab 必须被圈在面板内
+  if (!isMobile.value || event.key !== 'Tab') return
+  const focusable = focusableElements()
+  if (!focusable.length) {
+    event.preventDefault()
+    panelRef.value?.focus()
+    return
+  }
+  const first = focusable[0]
+  const last = focusable[focusable.length - 1]
+  const active = document.activeElement
+  if (!panelRef.value?.contains(active)) {
+    event.preventDefault()
+    ;(event.shiftKey ? last : first).focus()
+    return
+  }
+  if (event.shiftKey && active === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && active === last) {
+    event.preventDefault()
+    first.focus()
   }
 }
 
@@ -242,31 +314,51 @@ function onPointerDown(event) {
 
 watch(
   () => props.open,
-  (value) => {
+  async (value) => {
     if (value) {
       refresh()
       document.addEventListener('pointerdown', onPointerDown, true)
+      if (isMobile.value) {
+        previousFocus = document.activeElement
+        pushOverlay(layerId)
+        await nextTick()
+        const target = focusableElements()[0] || panelRef.value
+        target?.focus?.()
+      }
     } else {
       document.removeEventListener('pointerdown', onPointerDown, true)
+      if (isMobile.value) {
+        popOverlay(layerId)
+        previousFocus?.focus?.()
+        previousFocus = null
+      }
     }
   },
   { immediate: true }
 )
 
 onMounted(() => {
-  refresh()
+  // open=true 时 immediate watcher 已负责首次刷新，避免重复请求。
+  if (!props.open) {
+    refresh()
+  }
   unsubscribe = subscribeRecentSessions((list) => {
     if (list.length || !sessions.value.length) {
       sessions.value = list
     }
   })
   document.addEventListener('keydown', onKeydown)
+  mobileQuery.addEventListener?.('change', onViewportChange)
 })
 
 onBeforeUnmount(() => {
   unsubscribe?.()
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('pointerdown', onPointerDown, true)
+  mobileQuery.removeEventListener?.('change', onViewportChange)
+  popOverlay(layerId)
+  previousFocus?.focus?.()
+  previousFocus = null
 })
 </script>
 

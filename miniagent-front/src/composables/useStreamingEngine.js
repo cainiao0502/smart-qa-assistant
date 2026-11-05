@@ -88,8 +88,8 @@ export function useStreamingEngine(options = {}) {
     if (!running) return
 
     if (buffer.length === 0) {
-      // Buffer empty, keep scheduling to stay responsive
-      scheduleFrame()
+      // 没有待渲染内容时停掉调度，等 appendChunk 再唤醒。
+      // 旧实现无条件 scheduleFrame()，会在整个等待窗口（最长 600s）以 60fps 空转。
       return
     }
 

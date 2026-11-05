@@ -90,10 +90,10 @@ function getSourceCurrentActionKey(source) {
 }
 
 function getSourceCompletedTaskKeys(source) {
-  if (Array.isArray(source?.completedTaskKeys) && source.completedTaskKeys.length) {
-    return source.completedTaskKeys.filter((item) => typeof item === 'string' && item)
-  }
-  return []
+  const raw = Array.isArray(source?.completedTaskKeys) && source.completedTaskKeys.length
+    ? source.completedTaskKeys
+    : (extractLatestTerminalArguments(source)?.completedTaskKeys || [])
+  return Array.isArray(raw) ? raw.filter((item) => typeof item === 'string' && item) : []
 }
 
 /**
@@ -386,10 +386,12 @@ function buildExecutionTasks(source) {
       const hasTerminalStep = taskSteps.some((step) => step?.stepType === 'finish' || step?.stepType === 'respond_with_gap')
       let inferredStatus = 'PENDING'
 
-      // 优先级：显式跳过 > 显式未解决 > 已完成/终端步骤 > 从步骤状态推断。
-      // 「跳过」与「未解决」必须分开：前者是模型的正当取舍，后者才是真正没交代的欠账。
+      // 优先级：显式完成 > 显式跳过 > 显式未解决 > 已完成/终端步骤 > 从步骤状态推断。
+      // finish 步骤可能同时声明「跳过」和「完成」（由最终回答直接收尾），此时应按完成计。
       const skipReason = skippedTaskKeys.get(task.key)
-      if (skipReason) {
+      if (completedTaskKeys.has(task.key)) {
+        inferredStatus = 'SUCCESS'
+      } else if (skipReason) {
         inferredStatus = 'SKIPPED'
       } else if (unresolvedTaskKeys.has(task.key)) {
         inferredStatus = 'UNFINISHED'

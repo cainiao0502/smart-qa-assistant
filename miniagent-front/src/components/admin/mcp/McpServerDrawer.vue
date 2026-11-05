@@ -98,6 +98,10 @@
 
       <section class="form-section">
         <h3 class="form-section__title">高级 JSON</h3>
+        <p class="form-hint">
+          已保存的请求头/环境变量以 ****** 回显（服务端不回传明文）。保持 ****** 不变即可沿用原值，
+          填入新值则覆盖。
+        </p>
         <label class="form-field">
           <span class="form-label">请求头 headers</span>
           <TextArea
@@ -349,6 +353,13 @@ async function submit() {
   color: var(--content-secondary);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
+}
+
+.form-hint {
+  margin: 0 0 var(--space-2);
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
 }
 
 .form-line {

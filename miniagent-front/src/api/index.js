@@ -16,12 +16,18 @@ api.interceptors.request.use(config => {
 })
 
 const UNAUTHORIZED_CODES = Object.freeze(['UNAUTHORIZED'])
+// 并发请求同时 401 时只跳转一次；否则每次都会打断当前页面
+let redirectingToLogin = false
 
 function redirectToLogin() {
   tokenStore.clear()
-  if (window.location.pathname !== '/login') {
-    window.location.href = '/login'
+  if (redirectingToLogin || window.location.pathname === '/login') {
+    return
   }
+  redirectingToLogin = true
+  // 带上当前地址，登录后可回到原页面（含 ?session= 等参数）
+  const current = `${window.location.pathname}${window.location.search}`
+  window.location.href = `/login?redirect=${encodeURIComponent(current)}`
 }
 
 // Response interceptor
@@ -80,7 +86,8 @@ export const skillApi = {
   create: (data) => api.post('/skills', data),
   update: (name, data) => api.put(`/skills/${name}`, data),
   delete: (name) => api.delete(`/skills/${name}`),
-  execute: (name, data) => api.post(`/skills/${name}/execute`, data),
+  // 技能执行可包含多次 LLM 调用，60s 默认超时不适用
+  execute: (name, data) => api.post(`/skills/${name}/execute`, data, { timeout: 600000 }),
   importFile: ({ file, name = '', overwrite = false }) => {
     const formData = new FormData()
     formData.append('file', file)
@@ -103,6 +110,8 @@ export const docApi = {
     formData.append('file', file)
     return api.post(`/kb/${kbId}/documents/upload`, formData, {
       ...config,
+      // 大文件上传不应被 60s 默认超时打断
+      timeout: config.timeout ?? 0,
       headers: {
         'Content-Type': 'multipart/form-data',
         ...(config.headers || {})
@@ -141,10 +150,7 @@ export const chatApi = {
       signal: options.signal
     }).then(res => {
       if (res.status === 401) {
-        tokenStore.clear()
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
-        }
+        redirectToLogin()
         throw new Error('未登录，请重新登录')
       }
       return res
@@ -153,7 +159,9 @@ export const chatApi = {
   getMessages: (sessionId) => api.get(`/chat/sessions/${sessionId}/messages`),
   getRunDetail: (runId) => api.get(`/chat/runs/${runId}`),
   // 从 checkpoint 继续被中断的运行（仅 run 所有者；返回恢复后的完整回答）
-  resumeRun: (runId) => api.post(`/chat/runs/${runId}/resume`),
+  // 从 checkpoint 继续被中断的运行（同步接口：返回时最终回答已落库）。
+  // 一次恢复可能跑满整个 Agent 循环，必须覆盖默认 60s 超时。
+  resumeRun: (runId) => api.post(`/chat/runs/${runId}/resume`, null, { timeout: 600000 }),
   // 运行中插话：消息在下一轮 Planner 决策前进入轨迹
   steerRun: (runId, message) => api.post(`/chat/runs/${runId}/steer`, { message }),
   listSessions: () => api.get('/chat/sessions'),

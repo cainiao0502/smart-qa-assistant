@@ -105,6 +105,11 @@ function displayValue(value) {
 
 function onRowClick(row, event) {
   if (!props.clickable) return
+  // 行内按钮/链接/输入控件自己处理交互；否则点开操作菜单的同时还会打开详情
+  const target = event?.target
+  if (target?.closest?.('button, a, input, select, textarea, [role="button"]')) {
+    return
+  }
   emit('row-click', row, event)
 }
 

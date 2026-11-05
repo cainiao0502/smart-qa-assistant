@@ -327,6 +327,11 @@ export function useChatStream({
       if (assistantMessage) {
         assistantMessage.content = assistantMessage.content
           || (isUserStopped ? '已停止生成。你可以继续补充问题，或重新发送一次。' : fallbackMessage)
+        // 流在终态之前中断：runStatus 仍停留在初始化时的 RUNNING，
+        // 消息下方会一直显示「正在执行」。这里必须落成终态。
+        if (!assistantMessage.runStatus || assistantMessage.runStatus === 'RUNNING') {
+          assistantMessage.runStatus = isUserStopped ? 'CANCELLED' : 'FAILED'
+        }
       }
       if (isUserStopped) {
         toast.success('已停止生成')
