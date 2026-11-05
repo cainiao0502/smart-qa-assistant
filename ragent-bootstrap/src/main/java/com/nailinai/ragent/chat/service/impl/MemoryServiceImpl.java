@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class MemoryServiceImpl implements MemoryService {
@@ -93,9 +94,19 @@ public class MemoryServiceImpl implements MemoryService {
     }
 
     private List<ChatMessage> enrichAgentSteps(List<ChatMessage> messages) {
+        List<String> runIds = messages.stream()
+                .filter(message -> message.getRole() == MessageRole.ASSISTANT && StringUtils.hasText(message.getRunId()))
+                .map(ChatMessage::getRunId)
+                .distinct()
+                .toList();
+        if (runIds.isEmpty()) {
+            return messages;
+        }
+        Map<String, List<com.nailinai.ragent.agent.dto.AgentStep>> stepsByRunId =
+                agentStepHistoryService.getStepsByRunIds(runIds);
         for (ChatMessage message : messages) {
             if (message.getRole() == MessageRole.ASSISTANT && StringUtils.hasText(message.getRunId())) {
-                message.setAgentSteps(agentStepHistoryService.getSteps(message.getRunId()));
+                message.setAgentSteps(stepsByRunId.getOrDefault(message.getRunId(), List.of()));
             }
         }
         return messages;

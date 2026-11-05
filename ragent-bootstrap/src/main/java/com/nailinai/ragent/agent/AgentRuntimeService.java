@@ -824,7 +824,7 @@ public class AgentRuntimeService {
             // run 永久留在 RUNNING。先落 FAILED 终态，再向上抛给聊天链路做用户侧回写。
             log.error("Agent loop failed: runId={}, completedSteps={}",
                     initialRun.getRunId(), steps.size(), loopException);
-            agentRunStore.completeRun(initialRun.getRunId(), "FAILED", null);
+            markRunFailedQuietly(initialRun.getRunId(), loopException);
             if (loopException instanceof RuntimeException runtimeException) {
                 throw runtimeException;
             }
@@ -840,75 +840,100 @@ public class AgentRuntimeService {
             org.slf4j.MDC.remove("sessionId");
         }
 
-        // 终态裁决：显式成功收尾（finish / respond_with_gap）时，run 状态只反映真实失败——
-        // 否则循环早期一次工具失败会把最终正常收尾的 run 永远钉在 PARTIAL，与事实不符。
-        // 非正常收尾路径（步数耗尽、预算/授权兜底、取消）维持循环内已设置的终态不变。
-        // 恢复「已收尾的循环」时跳过裁决：快照里的终态与收尾指令就是当时的事实，
-        // 不能因为重放判定逻辑把它改写成另一套说法。
-        if (!restoringCompletedLoop) {
-            boolean finishedCleanly = steps.stream().anyMatch(step ->
-                    ("finish".equalsIgnoreCase(step.getStepType())
-                            || "respond_with_gap".equalsIgnoreCase(step.getStepType()))
-                            && "SUCCESS".equalsIgnoreCase(step.getStatus()));
-            if (finishedCleanly) {
-                terminalStatus = anyHardFailure ? "PARTIAL" : "SUCCESS";
-            } else if (anyHardFailure && "SUCCESS".equals(terminalStatus)) {
-                terminalStatus = "PARTIAL";
+        // 循环之后的收尾装配（终态裁决 / 快照 / 引用合并 / 用量计算）同样可能失败。
+        // 若不兜底，异常会让 run 永久停在 RUNNING——调用方拿不到 orchestration，
+        // 流式链路的失败处理也无从知道 runId。
+        try {
+            // 终态裁决：显式成功收尾（finish / respond_with_gap）时，run 状态只反映真实失败——
+            // 否则循环早期一次工具失败会把最终正常收尾的 run 永远钉在 PARTIAL，与事实不符。
+            // 非正常收尾路径（步数耗尽、预算/授权兜底、取消）维持循环内已设置的终态不变。
+            // 恢复「已收尾的循环」时跳过裁决：快照里的终态与收尾指令就是当时的事实，
+            // 不能因为重放判定逻辑把它改写成另一套说法。
+            if (!restoringCompletedLoop) {
+                boolean finishedCleanly = steps.stream().anyMatch(step ->
+                        ("finish".equalsIgnoreCase(step.getStepType())
+                                || "respond_with_gap".equalsIgnoreCase(step.getStepType()))
+                                && "SUCCESS".equalsIgnoreCase(step.getStatus()));
+                if (finishedCleanly) {
+                    terminalStatus = anyHardFailure ? "PARTIAL" : "SUCCESS";
+                } else if (anyHardFailure && "SUCCESS".equals(terminalStatus)) {
+                    terminalStatus = "PARTIAL";
+                }
+                long executedActionCount = steps.stream()
+                        .filter(step -> !"plan".equalsIgnoreCase(step.getStepType()))
+                        // 插话是用户输入而非 Agent 动作，不能算进步数预算
+                        .filter(step -> !"steering".equalsIgnoreCase(step.getStepType()))
+                        .count();
+                if (executedActionCount >= effectiveMaxSteps && steps.stream().noneMatch(step -> "finish".equalsIgnoreCase(step.getStepType()) || "respond_with_gap".equalsIgnoreCase(step.getStepType()))) {
+                    finalInstruction = summaryFrom(finalInstruction, "Agent reached the max step limit. Summarize what is known and state remaining uncertainty.");
+                    terminalStatus = "PARTIAL";
+                }
             }
-            long executedActionCount = steps.stream()
-                    .filter(step -> !"plan".equalsIgnoreCase(step.getStepType()))
-                    // 插话是用户输入而非 Agent 动作，不能算进步数预算
-                    .filter(step -> !"steering".equalsIgnoreCase(step.getStepType()))
-                    .count();
-            if (executedActionCount >= effectiveMaxSteps && steps.stream().noneMatch(step -> "finish".equalsIgnoreCase(step.getStepType()) || "respond_with_gap".equalsIgnoreCase(step.getStepType()))) {
-                finalInstruction = summaryFrom(finalInstruction, "Agent reached the max step limit. Summarize what is known and state remaining uncertainty.");
-                terminalStatus = "PARTIAL";
-            }
+
+            // 主循环收尾快照：此刻进程若在生成最终回答前挂掉，重启后可直接复用收尾指令，
+            // 不必重新跑一遍 Planner（也就不会重复消耗 token）。
+            saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys, skippedTaskKeys,
+                    unresolvedTaskKeys, toolCallsPerTask, guardBlockCount, approvalBlockCount,
+                    budgetExhaustedTaskKeys, answerMode, finalInstruction, true, terminalStatus,
+                    lastStepIndex, llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
+                    anyHardFailure, toolCalls, extraReferences, supplementalContexts, null,
+                    accumulatedDurationMs, loopStartMs);
+
+            List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(effectiveRetrieval.getChunks(), extraReferences);
+
+            AgentRun run = runBuilder
+                    .status(terminalStatus)
+                    .updatedAt(LocalDateTime.now())
+                    .build();
+
+            long loopDurationMs = accumulatedDurationMs + (System.currentTimeMillis() - loopStartMs);
+            RunUsage baseUsage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens, loopDurationMs);
+            java.math.BigDecimal costUsd = costCalculator == null
+                    ? java.math.BigDecimal.ZERO
+                    : costCalculator.estimate(baseUsage);
+            RunUsage usage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
+                    loopDurationMs, costUsd);
+            int cacheHitRate = inputTokens > 0 ? Math.round(cachedTokens * 100f / inputTokens) : 0;
+            log.info("Agent loop finished: runId={}, status={}, steps={}, llmCalls={}, "
+                            + "inputTokens={} (cached={}, hitRate={}%), outputTokens={} (reasoning={}), loopDurationMs={}",
+                    initialRun.getRunId(), terminalStatus, steps.size(), llmCalls,
+                    inputTokens, cachedTokens, cacheHitRate, outputTokens, reasoningTokens, loopDurationMs);
+
+            return AgentRuntimeResult.builder()
+                    .run(run)
+                    .plan(plan)
+                    .currentActionKey(currentActionKey)
+                    .completedTaskKeys(List.copyOf(completedTaskKeys))
+                    .steps(steps)
+                    .toolCalls(toolCalls)
+                    .references(references)
+                    .retrievalResult(effectiveRetrieval)
+                    .supplementalContexts(List.copyOf(supplementalContexts))
+                    .finalInstruction(finalInstruction)
+                    .answerMode(answerMode)
+                    .usage(usage)
+                    .build();
+        } catch (RuntimeException | Error postLoopFailure) {
+            log.error("Agent post-loop finalization failed: runId={}",
+                    initialRun.getRunId(), postLoopFailure);
+            markRunFailedQuietly(initialRun.getRunId(), postLoopFailure);
+            throw postLoopFailure;
         }
+    }
 
-        // 主循环收尾快照：此刻进程若在生成最终回答前挂掉，重启后可直接复用收尾指令，
-        // 不必重新跑一遍 Planner（也就不会重复消耗 token）。
-        saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys, skippedTaskKeys,
-                unresolvedTaskKeys, toolCallsPerTask, guardBlockCount, approvalBlockCount,
-                budgetExhaustedTaskKeys, answerMode, finalInstruction, true, terminalStatus,
-                lastStepIndex, llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
-                anyHardFailure, toolCalls, extraReferences, supplementalContexts, null,
-                accumulatedDurationMs, loopStartMs);
-
-        List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(effectiveRetrieval.getChunks(), extraReferences);
-
-        AgentRun run = runBuilder
-                .status(terminalStatus)
-                .updatedAt(LocalDateTime.now())
-                .build();
-
-        long loopDurationMs = accumulatedDurationMs + (System.currentTimeMillis() - loopStartMs);
-        RunUsage baseUsage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens, loopDurationMs);
-        java.math.BigDecimal costUsd = costCalculator == null
-                ? java.math.BigDecimal.ZERO
-                : costCalculator.estimate(baseUsage);
-        RunUsage usage = new RunUsage(llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens,
-                loopDurationMs, costUsd);
-        int cacheHitRate = inputTokens > 0 ? Math.round(cachedTokens * 100f / inputTokens) : 0;
-        log.info("Agent loop finished: runId={}, status={}, steps={}, llmCalls={}, "
-                        + "inputTokens={} (cached={}, hitRate={}%), outputTokens={} (reasoning={}), loopDurationMs={}",
-                initialRun.getRunId(), terminalStatus, steps.size(), llmCalls,
-                inputTokens, cachedTokens, cacheHitRate, outputTokens, reasoningTokens, loopDurationMs);
-
-        return AgentRuntimeResult.builder()
-                .run(run)
-                .plan(plan)
-                .currentActionKey(currentActionKey)
-                .completedTaskKeys(List.copyOf(completedTaskKeys))
-                .steps(steps)
-                .toolCalls(toolCalls)
-                .references(references)
-                .retrievalResult(effectiveRetrieval)
-                .supplementalContexts(List.copyOf(supplementalContexts))
-                .finalInstruction(finalInstruction)
-                .answerMode(answerMode)
-                .usage(usage)
-                .build();
+    /**
+     * 尽力把 run 落成 FAILED 终态，且绝不让落库失败掩盖原始异常。
+     *
+     * <p>调用点都在异常路径上：此时用户真正需要的是原始错误（planner 超时、DB 故障等），
+     * 终结状态只是兜底。若 completeRun 再失败，记录并把异常挂到原始异常上。</p>
+     */
+    private void markRunFailedQuietly(String runId, Throwable original) {
+        try {
+            agentRunStore.completeRun(runId, "FAILED", null);
+        } catch (RuntimeException persistFailure) {
+            original.addSuppressed(persistFailure);
+            log.error("Failed to persist FAILED status for runId={}", runId, persistFailure);
+        }
     }
 
     /**

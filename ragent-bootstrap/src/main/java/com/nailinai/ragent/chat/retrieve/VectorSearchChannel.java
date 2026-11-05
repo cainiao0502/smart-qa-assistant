@@ -53,7 +53,10 @@ public class VectorSearchChannel implements SearchChannel {
             log.error("vector channel skipped: query embedding dimension {} does not match expected {} "
                             + "(embedding model changed? restore the model or re-index all documents). kbId={}",
                     literalDim, expectedEmbeddingDim, request.kbId());
-            return List.of();
+            // 上报为通道故障而不是「正常返回空」：否则混合检索静默退化为纯关键词，
+            // 响应里的 degradedChannels 却是空的，调用方无从得知质量已下降。
+            throw new IllegalStateException("vector channel skipped: embedding dimension mismatch ("
+                    + literalDim + " != " + expectedEmbeddingDim + ")");
         }
 
         int effectiveMultiplier = options == null
@@ -81,7 +84,8 @@ public class VectorSearchChannel implements SearchChannel {
         } catch (RuntimeException ex) {
             log.warn("vector search failed for kbId={}, embeddingLiteral={}: {}",
                     request.kbId(), summarizeLiteral(request.embeddingLiteral()), ex.getMessage());
-            return List.of();
+            // 交给 MultiChannelRetriever 记为 degraded；返回空列表会被误判为「通道正常但无命中」
+            throw new IllegalStateException("vector channel failed: " + ex.getMessage(), ex);
         }
     }
 

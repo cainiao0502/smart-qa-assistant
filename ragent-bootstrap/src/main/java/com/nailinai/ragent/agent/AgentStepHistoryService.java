@@ -34,6 +34,19 @@ public class AgentStepHistoryService {
                 .toList();
     }
 
+    /** 批量版 {@link #getSteps(String)}：避免会话详情页按消息逐条查询。 */
+    public Map<String, List<AgentStep>> getStepsByRunIds(List<String> runIds) {
+        if (runIds == null || runIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<AgentStep>> grouped = new java.util.LinkedHashMap<>();
+        for (AgentStepEntity entity : agentStepMapper.selectByRunIds(runIds)) {
+            grouped.computeIfAbsent(entity.getRunId(), key -> new java.util.ArrayList<>())
+                    .add(toDto(entity));
+        }
+        return grouped;
+    }
+
     public List<AgentPlanItem> extractLatestPlan(List<AgentStep> steps) {
         if (steps == null || steps.isEmpty()) {
             return List.of();

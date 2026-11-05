@@ -23,9 +23,10 @@ public interface DocumentTaskMapper {
      */
     @Insert("""
             INSERT INTO document_task (doc_id, kb_id, status, progress, error_message,
-                parse_duration_ms, chunk_duration_ms, embed_duration_ms, index_duration_ms, retry_count)
+                parse_duration_ms, chunk_duration_ms, embed_duration_ms, index_duration_ms, retry_count, force_reindex)
             VALUES (#{docId}, #{kbId}, #{status}, #{progress}, #{errorMessage},
-                #{parseDurationMs}, #{chunkDurationMs}, #{embedDurationMs}, #{indexDurationMs}, #{retryCount})
+                #{parseDurationMs}, #{chunkDurationMs}, #{embedDurationMs}, #{indexDurationMs}, #{retryCount},
+                COALESCE(#{forceReindex}, FALSE))
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(DocumentTask task);
@@ -45,6 +46,7 @@ public interface DocumentTaskMapper {
                    lease_until AS leaseUntil,
                    attempts,
                    next_attempt_at AS nextAttemptAt,
+                   force_reindex AS forceReindex,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE id = #{id}
@@ -66,6 +68,7 @@ public interface DocumentTaskMapper {
                    lease_until AS leaseUntil,
                    attempts,
                    next_attempt_at AS nextAttemptAt,
+                   force_reindex AS forceReindex,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE doc_id = #{docId}
@@ -91,6 +94,7 @@ public interface DocumentTaskMapper {
                    lease_until AS leaseUntil,
                    attempts,
                    next_attempt_at AS nextAttemptAt,
+                   force_reindex AS forceReindex,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM document_task
             WHERE (status = 'FAILED' AND retry_count < #{maxRetry})
@@ -185,6 +189,7 @@ public interface DocumentTaskMapper {
                       t.retry_count AS "retryCount", t.attempts,
                       t.lease_owner AS "leaseOwner", t.lease_until AS "leaseUntil",
                       t.next_attempt_at AS "nextAttemptAt",
+                      t.force_reindex AS "forceReindex",
                       t.created_at AS "createdAt", t.updated_at AS "updatedAt"
             """)
     DocumentTask claimNext(@Param("leaseOwner") String leaseOwner,

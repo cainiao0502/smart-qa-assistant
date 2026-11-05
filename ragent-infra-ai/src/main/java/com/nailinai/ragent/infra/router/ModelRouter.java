@@ -106,6 +106,12 @@ public class ModelRouter implements ChatClient {
             }
             final String currentProvider = provider;
             try {
+                // 每个候选独立判定失败：上一候选的错误不能污染本轮。
+                // 否则候选 A 失败、候选 B 成功时，lastError 仍非空会让循环继续到候选 C
+                // （重流一遍回答），或在没有候选 C 时于 onComplete 之后又发 onError。
+                // 重置放在熔断 continue 之后，被跳过的候选不会抹掉真实错误。
+                lastError.error = null;
+                lastError.fatal = false;
                 final boolean[] completed = {false};
                 // 跟踪本候选是否已向底层 callback 转发过任何内容（正文或思考流）。
                 // 一旦转发过，中途失败就不能再切换候选重流：否则候选 A 的半截输出

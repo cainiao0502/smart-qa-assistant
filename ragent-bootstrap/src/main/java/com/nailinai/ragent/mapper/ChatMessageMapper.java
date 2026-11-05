@@ -62,15 +62,23 @@ public interface ChatMessageMapper {
     int deleteByKbId(Long kbId);
 
     @Select("""
-            SELECT session_id AS "sessionId",
+            SELECT s.session_id AS "sessionId",
                    COUNT(*) AS "messageCount",
-                   MIN(content) FILTER (WHERE role = 'USER') AS title,
-                   MAX(kb_id) AS "kbId",
-                   MAX(created_at) AS "lastActivityAt"
-            FROM chat_message
-            WHERE owner_user_id = #{ownerUserId}
-            GROUP BY session_id
-            ORDER BY MAX(created_at) DESC
+                   (
+                       SELECT m2.content
+                       FROM chat_message m2
+                       WHERE m2.session_id = s.session_id AND m2.role = 'USER'
+                       ORDER BY m2.created_at ASC, m2.id ASC
+                       LIMIT 1
+                   ) AS title,
+                   MAX(s.kb_id) AS "kbId",
+                   MAX(k.name) AS "kbName",
+                   MAX(s.created_at) AS "lastActivityAt"
+            FROM chat_message s
+            LEFT JOIN knowledge_base k ON k.id = s.kb_id
+            WHERE s.owner_user_id = #{ownerUserId}
+            GROUP BY s.session_id
+            ORDER BY MAX(s.created_at) DESC
             """)
     List<Map<String, Object>> selectSessionSummaries(Long ownerUserId);
 

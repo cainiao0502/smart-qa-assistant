@@ -20,7 +20,6 @@ import com.nailinai.ragent.chat.intent.IntentRouter;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.dto.request.ChatRequest;
-import com.nailinai.ragent.entity.KnowledgeBase;
 import com.nailinai.ragent.mapper.ChatMessageMapper;
 import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.dto.response.AgentRunDetailResponse;
@@ -246,6 +245,7 @@ public class ChatServiceImpl implements ChatService {
         }
 
         ChatAgentOrchestrator.ToolOrchestrationResult orchestration = outcome.orchestration();
+        boolean statusPersisted = false;
         try {
             // 引用真实性校验：模型可能编造 references 里不存在的「片段#N」引用，
             // 交给用户前剔除（同步路径的修正对用户完全可见）
@@ -254,6 +254,7 @@ public class ChatServiceImpl implements ChatService {
                     orchestration.getReferences());
             agentRunStore.completeRun(orchestration.getRunId(), orchestration.getRunStatus(), answer,
                     orchestration.getUsage());
+            statusPersisted = true;
 
             memoryService.saveAssistantMessage(
                     request.getSessionId(),
@@ -280,7 +281,11 @@ public class ChatServiceImpl implements ChatService {
                     .traceId(orchestration.getTraceId())
                     .build();
         } catch (RuntimeException exception) {
-            agentRunStore.completeRun(orchestration.getRunId(), "FAILED", null);
+            // 终态已写过就不要再改写成 FAILED：否则「回答已落库、仅后续写消息失败」
+            // 会把一次成功运行降级，并把用量/成本列清空。
+            if (!statusPersisted && orchestration != null) {
+                completeRunFailedQuietly(orchestration.getRunId(), exception);
+            }
             throw exception;
         }
     }
@@ -328,6 +333,11 @@ public class ChatServiceImpl implements ChatService {
         assertSessionOwner(recentMessages);
         memoryService.saveUserMessage(request.getSessionId(), request.getKbId(), request.getQuestion());
         ChatAgentOrchestrator.ToolOrchestrationResult orchestration = null;
+        // 运行创建后、orchestration 赋值前也可能抛异常（例如路由装配阶段）。
+        // 用 onRunCreated 记下 runId，失败处理才能把这条 RUNNING 记录终结掉。
+        java.util.concurrent.atomic.AtomicReference<String> createdRunId =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        boolean statusPersisted = false;
         StringBuilder answerBuilder = new StringBuilder();
         StreamState streamState = new StreamState();
         AtomicBoolean cancelSignal = new AtomicBoolean(false);
@@ -367,6 +377,7 @@ public class ChatServiceImpl implements ChatService {
             AgentRuntimeListener runtimeListener = new AgentRuntimeListener() {
                 @Override
                 public void onRunCreated(com.nailinai.ragent.agent.dto.AgentRun run) {
+                    createdRunId.set(run.getRunId());
                     if (streamState.isDisconnected()) {
                         return;
                     }
@@ -560,6 +571,7 @@ public class ChatServiceImpl implements ChatService {
             }
             agentRunStore.completeRun(orchestration.getRunId(), orchestration.getRunStatus(), answer,
                     orchestration.getUsage());
+            statusPersisted = true;
             send(sink, "run_status", Map.of(
                     "runId", orchestration.getRunId(),
                     "status", orchestration.getRunStatus()
@@ -601,7 +613,8 @@ public class ChatServiceImpl implements ChatService {
             sink.complete();
         } catch (Exception ex) {
             try {
-                handleStreamingFailure(request, sink, orchestration, answerBuilder.toString().trim(), ex);
+                handleStreamingFailure(request, sink, orchestration, answerBuilder.toString().trim(),
+                        createdRunId.get(), statusPersisted, ex);
                 if (!isClientDisconnect(ex)) {
                     Map<String, Object> errorPayload = new LinkedHashMap<>();
                     errorPayload.put("message", ex.getMessage() == null ? "stream chat failed" : ex.getMessage());
@@ -644,13 +657,9 @@ public class ChatServiceImpl implements ChatService {
             Number messageCount = (Number) row.get("messageCount");
             Object kbIdObj = row.get("kbId");
             Long kbId = kbIdObj instanceof Number ? ((Number) kbIdObj).longValue() : null;
-            String kbName = "";
-            if (kbId != null) {
-                KnowledgeBase kb = knowledgeBaseMapper.selectById(kbId);
-                if (kb != null) {
-                    kbName = kb.getName();
-                }
-            }
+            // kbName 已由 SQL join 带出：此前每个会话各查一次知识库，会话多时是 N+1
+            Object kbNameObj = row.get("kbName");
+            String kbName = kbNameObj instanceof String name ? name : "";
             // MyBatis 的 Map 结果里 timestamp 列是 java.sql.Timestamp，
             // 直接强转 LocalDateTime 会 ClassCastException（接口 500 → 前端降级到旧缓存）
             Object lastActivityObj = row.get("lastActivityAt");
@@ -1157,15 +1166,29 @@ public class ChatServiceImpl implements ChatService {
                                         ChatStreamSink sink,
                                         ChatAgentOrchestrator.ToolOrchestrationResult orchestration,
                                         String partialAnswer,
+                                        String createdRunId,
+                                        boolean statusPersisted,
                                         Exception exception) {
-        if (orchestration == null) {
+        // 终态已经落库：失败只发生在后续发送/落消息阶段，不能把 SUCCESS 改写成 FAILED
+        if (statusPersisted) {
+            return;
+        }
+
+        // orchestration 为空时（运行已创建但路由装配失败）仍要终结那条 RUNNING 记录
+        String runId = orchestration != null ? orchestration.getRunId() : createdRunId;
+        if (!StringUtils.hasText(runId)) {
             return;
         }
 
         try {
             boolean hasPartialAnswer = StringUtils.hasText(partialAnswer);
             String fallbackStatus = hasPartialAnswer ? "PARTIAL" : "FAILED";
-            agentRunStore.completeRun(orchestration.getRunId(), fallbackStatus, hasPartialAnswer ? partialAnswer : null);
+            agentRunStore.completeRun(runId, fallbackStatus, hasPartialAnswer ? partialAnswer : null);
+
+            if (orchestration == null) {
+                // 没有引用/工具轨迹可安全落库，但终态已经写入
+                return;
+            }
 
             if (hasPartialAnswer && !isClientDisconnect(exception)) {
                 memoryService.saveAssistantMessage(
@@ -1187,7 +1210,20 @@ public class ChatServiceImpl implements ChatService {
         } catch (Exception cleanupException) {
             // 调用方已经在外层兜底 complete，但这里如果把 DB 故障等再抛上去，
             // 会覆盖掉原始异常上下文并可能跳过后续 sendEvent。记录后吞掉。
-            log.warn("failed to persist partial result for runId={}", orchestration.getRunId(), cleanupException);
+            log.warn("failed to persist partial result for runId={}", runId, cleanupException);
+        }
+    }
+
+    /** 尽力写 FAILED 终态；落库失败只记录并挂到原始异常上，绝不掩盖原始错误。 */
+    private void completeRunFailedQuietly(String runId, Throwable original) {
+        if (!StringUtils.hasText(runId)) {
+            return;
+        }
+        try {
+            agentRunStore.completeRun(runId, "FAILED", null);
+        } catch (RuntimeException persistFailure) {
+            original.addSuppressed(persistFailure);
+            log.warn("failed to persist FAILED status for runId={}", runId, persistFailure);
         }
     }
 

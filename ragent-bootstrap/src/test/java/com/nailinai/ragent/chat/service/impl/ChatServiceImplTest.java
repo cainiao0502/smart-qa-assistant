@@ -1,11 +1,14 @@
 package com.nailinai.ragent.chat.service.impl;
 
 import com.nailinai.ragent.agent.AgentRunStore;
+import com.nailinai.ragent.agent.AgentRuntimeListener;
 import com.nailinai.ragent.agent.AgentSteeringQueue;
 import com.nailinai.ragent.agent.ChatAgentOrchestrator;
 import com.nailinai.ragent.agent.FinalAnswerComposer;
+import com.nailinai.ragent.agent.dto.AgentRun;
 import com.nailinai.ragent.agent.dto.AgentRunState;
 import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.chat.service.ChatStreamSink;
 import com.nailinai.ragent.entity.AgentRunEntity;
 import com.nailinai.ragent.chat.guardrail.GuardrailManager;
 import com.nailinai.ragent.chat.guardrail.GuardrailResult;
@@ -43,7 +46,9 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -219,6 +224,54 @@ class ChatServiceImplTest {
                 .isInstanceOf(RuntimeException.class)
                 .hasMessageContaining("compose failed");
         verify(agentRunStore).completeRun("run-1", "FAILED", null);
+    }
+
+    @Test
+    @DisplayName("终态已写成功后落消息失败：不得把 SUCCESS 改写成 FAILED")
+    void agentFailureAfterCompleteRun_shouldNotOverwriteSuccess() {
+        when(guardrailManager.validate(any())).thenReturn(GuardrailResult.pass());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        when(intentClassifier.classify(any())).thenReturn(new IntentDecision(Intent.KB, null));
+
+        ChatAgentOrchestrator.ToolOrchestrationResult orchestration = buildOrchestration();
+        when(intentRouter.route(any(), any(), any())).thenReturn(IntentRouter.RoutingOutcome.agent(orchestration));
+        when(finalAnswerComposer.composeAnswer(anyString())).thenReturn("编排回答");
+        doThrow(new RuntimeException("persist failed")).when(memoryService)
+                .saveAssistantMessage(anyString(), any(), anyString(), anyString(), anyString(), anyString());
+
+        assertThatThrownBy(() -> service.chat(buildRequest()))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("persist failed");
+
+        verify(agentRunStore).completeRun(
+                org.mockito.ArgumentMatchers.eq("run-1"),
+                org.mockito.ArgumentMatchers.eq("SUCCESS"),
+                org.mockito.ArgumentMatchers.eq("编排回答"),
+                any());
+        verify(agentRunStore, never()).completeRun(
+                org.mockito.ArgumentMatchers.eq("run-1"),
+                org.mockito.ArgumentMatchers.eq("FAILED"),
+                org.mockito.ArgumentMatchers.nullable(String.class));
+    }
+
+    @Test
+    @DisplayName("流式：运行已创建但路由装配失败时，仍把该 run 落为 FAILED")
+    void streamFailureBeforeOrchestration_shouldCompleteCreatedRunFailed() {
+        when(guardrailManager.validate(any())).thenReturn(GuardrailResult.pass());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        when(memoryService.getRecentMessages(anyString(), anyInt())).thenReturn(List.of());
+        when(intentClassifier.classify(any())).thenReturn(new IntentDecision(Intent.KB, null));
+        when(intentRouter.route(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            AgentRuntimeListener listener = invocation.getArgument(3);
+            listener.onRunCreated(AgentRun.builder().runId("run-stream").status("RUNNING").build());
+            throw new IllegalStateException("route failed");
+        });
+
+        ChatStreamSink sink = mock(ChatStreamSink.class);
+        service.streamChat(buildRequest(), sink);
+
+        verify(agentRunStore).completeRun("run-stream", "FAILED", null);
+        verify(sink).complete();
     }
 
     @Test

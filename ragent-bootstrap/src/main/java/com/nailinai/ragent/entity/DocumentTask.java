@@ -52,4 +52,12 @@ public class DocumentTask extends BaseEntity {
     private Integer attempts;
     /** 下次可重试时间（指数退避） */
     private java.time.LocalDateTime nextAttemptAt;
+
+    /**
+     * 是否强制重建索引。
+     *
+     * <p>worker 领取任务后必须知道这一点：此前 worker 固定传 true，
+     * 导致对已 INDEXED 文档的普通「索引」也会重新解析并调用 embedding 计费。</p>
+     */
+    private Boolean forceReindex;
 }

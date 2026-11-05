@@ -34,7 +34,10 @@ public class LocalFileStorageService implements FileStorageService {
             if (!target.startsWith(uploadRoot)) {
                 throw new IllegalStateException("resolved path escapes upload dir");
             }
-            Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
+            // try-with-resources 关闭上传流：容器临时文件在 Windows 上不关闭会一直占用
+            try (var input = file.getInputStream()) {
+                Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+            }
             return target.toString();
         } catch (IOException ex) {
             throw new IllegalStateException("failed to save file", ex);

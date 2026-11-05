@@ -16,7 +16,14 @@ public interface DocumentTaskService {
      * @param kbId  知识库 ID
      * @return 创建的任务对象，id 已被自动回填
      */
-    DocumentTask createTask(Long docId, Long kbId);
+    default DocumentTask createTask(Long docId, Long kbId) {
+        return createTask(docId, kbId, false);
+    }
+
+    /**
+     * 创建任务并记录是否强制重建索引（worker 领取后据此跳过「已索引」短路）。
+     */
+    DocumentTask createTask(Long docId, Long kbId, boolean forceReindex);
 
     /**
      * 按任务 ID 查询任务详情，前端轮询时使用。

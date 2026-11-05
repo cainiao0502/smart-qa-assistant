@@ -61,7 +61,8 @@ public class DocumentTaskWorker {
     @Scheduled(fixedDelayString = "${app.document.worker.poll-interval-ms:2000}",
             initialDelayString = "${app.document.worker.initial-delay-ms:3000}")
     public void poll() {
-        for (int i = 0; i < permits.availablePermits(); i++) {
+        // 每轮 acquire 后 availablePermits 会减少：旧写法把它当循环上界，并发 N 时实际只领 N-1 个
+        while (true) {
             if (!permits.tryAcquire()) {
                 return;
             }
@@ -87,7 +88,9 @@ public class DocumentTaskWorker {
     private void runTask(DocumentTask task, String leaseOwner) {
         Long taskId = task.getId();
         try {
-            documentTaskService.executeSync(taskId, task.getDocId(), true);
+            // 尊重任务自身声明的 force 语义：普通「索引」不应重新解析/embedding 已索引文档
+            boolean forceReindex = Boolean.TRUE.equals(task.getForceReindex());
+            documentTaskService.executeSync(taskId, task.getDocId(), forceReindex);
             handleCompletion(taskId, leaseOwner, null);
         } catch (Throwable ex) {
             log.error("Document task {} failed unexpectedly", taskId, ex);

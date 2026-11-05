@@ -1,6 +1,7 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.dto.AgentPlanItem;
+import com.nailinai.ragent.agent.dto.AgentRun;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
 import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.agent.dto.PlannerCurrentAction;
@@ -14,11 +15,13 @@ import com.nailinai.ragent.entity.DocumentChunk;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.infra.chat.ToolSpec;
+import com.nailinai.ragent.observability.CostCalculator;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -29,9 +32,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -91,6 +98,43 @@ class AgentRuntimeServiceTest {
         assertThat(result.getSteps())
                 .anyMatch(step -> "finish".equals(step.getStepType()) && "SUCCESS".equals(step.getStatus()));
         verify(agentRunStore).createRun(any());
+    }
+
+    @Test
+    @DisplayName("循环后收尾装配失败：run 落 FAILED，原始异常不被吞")
+    void postLoopFailure_shouldMarkRunFailedAndRethrow() {
+        PlannerDecision decision = finishDecision("task_final", "这是最终回答", planOf("task_final"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList())).thenReturn(decision);
+        CostCalculator costCalculator = mock(CostCalculator.class);
+        when(costCalculator.estimate(any())).thenThrow(new IllegalStateException("pricing down"));
+        service.setCostCalculator(costCalculator);
+
+        assertThatThrownBy(() -> service.run(buildRequest(), List.of(), buildRetrievalResult()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("pricing down");
+
+        ArgumentCaptor<AgentRun> runCaptor = ArgumentCaptor.forClass(AgentRun.class);
+        verify(agentRunStore).createRun(runCaptor.capture());
+        verify(agentRunStore).completeRun(runCaptor.getValue().getRunId(), "FAILED", null);
+    }
+
+    @Test
+    @DisplayName("落 FAILED 终态本身失败时，仍抛出原始异常并把 DB 错误挂到 suppressed")
+    void failureToPersistFailedStatus_shouldNotMaskOriginal() {
+        PlannerDecision decision = finishDecision("task_final", "这是最终回答", planOf("task_final"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList())).thenReturn(decision);
+        CostCalculator costCalculator = mock(CostCalculator.class);
+        when(costCalculator.estimate(any())).thenThrow(new IllegalStateException("pricing down"));
+        service.setCostCalculator(costCalculator);
+        doThrow(new RuntimeException("db down"))
+                .when(agentRunStore).completeRun(anyString(), eq("FAILED"), any());
+
+        assertThatThrownBy(() -> service.run(buildRequest(), List.of(), buildRetrievalResult()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("pricing down")
+                .satisfies(ex -> assertThat(ex.getSuppressed())
+                        .extracting(Throwable::getMessage)
+                        .contains("db down"));
     }
 
     @Test

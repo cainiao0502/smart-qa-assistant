@@ -47,7 +47,7 @@ public interface DocumentMapper {
 
     @Update("""
             UPDATE document
-            SET content = #{content},
+            SET content = COALESCE(#{content}, content),
                 status = #{status},
                 error_message = #{errorMessage},
                 updated_at = CURRENT_TIMESTAMP

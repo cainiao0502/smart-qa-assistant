@@ -89,7 +89,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     }
 
     @Override
-    public DocumentTask createTask(Long docId, Long kbId) {
+    public DocumentTask createTask(Long docId, Long kbId, boolean forceReindex) {
         DocumentTask task = new DocumentTask();
         task.setDocId(docId);
         task.setKbId(kbId);
@@ -97,6 +97,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
         task.setProgress(TaskProgress.PENDING);
         task.setErrorMessage(null);
         task.setRetryCount(0);
+        task.setForceReindex(forceReindex);
         // insert 后自增主键自动回填到 task.id
         documentTaskMapper.insert(task);
         return task;
@@ -292,7 +293,11 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
 
     /** 更新文档状态为失败，并记录错误信息 */
     private void failDocumentStatus(Document document, String content, String errorMessage) {
-        document.setContent(content);
+        // 解析阶段失败时 content 为 null：实体上仍是加载时读到的旧全文，
+        // 绝不能把它覆盖成 NULL（否则重新索引一个损坏文件会清空已可用的内容）。
+        if (content != null) {
+            document.setContent(content);
+        }
         document.setStatus(DocumentStatus.FAILED);
         document.setErrorMessage(errorMessage);
         documentMapper.update(document);

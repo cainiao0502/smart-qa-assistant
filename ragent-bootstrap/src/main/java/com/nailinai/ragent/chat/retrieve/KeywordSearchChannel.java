@@ -105,7 +105,8 @@ public class KeywordSearchChannel implements SearchChannel {
         } catch (RuntimeException ex) {
             log.warn("keyword search failed for kbId={}, query={}: {}",
                     request.kbId(), request.effectiveQuery(), ex.getMessage());
-            return List.of();
+            // 交给 MultiChannelRetriever 记为 degraded；返回空列表会被误判为「通道正常但无命中」
+            throw new IllegalStateException("keyword channel failed: " + ex.getMessage(), ex);
         }
     }
 
