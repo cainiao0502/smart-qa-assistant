@@ -1,15 +1,17 @@
 import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { chatApi } from '@/api'
+import { useToast } from '@/composables/useToast'
 
 /**
- * 运行详情对话框与断点续跑。
+ * 运行检查器抽屉与断点续跑。
  */
 export function useChatRunDetail({ route, router, sessionId, reloadSession }) {
-  const runDetailDialogVisible = ref(false)
+  const toast = useToast()
+  const runInspectorOpen = ref(false)
   const runDetailLoading = ref(false)
   const runDetailResuming = ref(false)
   const runDetail = ref(null)
+  let runDetailRequestId = 0
 
   async function openRunDetail(message) {
     if (!message?.runId) {
@@ -31,18 +33,23 @@ export function useChatRunDetail({ route, router, sessionId, reloadSession }) {
       return
     }
 
-    runDetailDialogVisible.value = true
+    const requestId = ++runDetailRequestId
+    runInspectorOpen.value = true
     runDetailLoading.value = true
     runDetail.value = null
 
     try {
       const response = await chatApi.getRunDetail(runId)
+      if (requestId !== runDetailRequestId) return
       runDetail.value = response.data || null
     } catch (error) {
-      ElMessage.error(error.message || '加载运行详情失败')
-      runDetailDialogVisible.value = false
+      if (requestId !== runDetailRequestId) return
+      toast.error(error.message || '加载运行详情失败')
+      runInspectorOpen.value = false
     } finally {
-      runDetailLoading.value = false
+      if (requestId === runDetailRequestId) {
+        runDetailLoading.value = false
+      }
     }
   }
 
@@ -56,14 +63,14 @@ export function useChatRunDetail({ route, router, sessionId, reloadSession }) {
     try {
       const response = await chatApi.resumeRun(runId)
       if (response?.data?.answer) {
-        ElMessage.success('运行已恢复')
+        toast.success('运行已恢复')
       }
       if (sessionId.value) {
         await reloadSession(sessionId.value)
       }
       await openRunDetailById(runId)
     } catch (error) {
-      ElMessage.error(error.message || '恢复运行失败')
+      toast.error(error.message || '恢复运行失败')
     } finally {
       runDetailResuming.value = false
     }
@@ -77,13 +84,13 @@ export function useChatRunDetail({ route, router, sessionId, reloadSession }) {
         await openRunDetailById(value)
         return
       }
-      runDetailDialogVisible.value = false
+      runInspectorOpen.value = false
       runDetail.value = null
     }
   )
 
   watch(
-    () => runDetailDialogVisible.value,
+    () => runInspectorOpen.value,
     async (visible) => {
       if (visible) return
       if (route.query.run) {
@@ -95,7 +102,7 @@ export function useChatRunDetail({ route, router, sessionId, reloadSession }) {
   )
 
   return {
-    runDetailDialogVisible,
+    runInspectorOpen,
     runDetailLoading,
     runDetailResuming,
     runDetail,

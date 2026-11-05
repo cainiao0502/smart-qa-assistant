@@ -1,7 +1,7 @@
-import { ElMessage } from 'element-plus'
 import { chatApi } from '@/api'
 import { consumeStreamResponse, extractResponseError } from '@/api/sse'
 import { applyAgentPlan, createAssistantMessage, upsertAgentStep } from '@/utils/chatMessage'
+import { useToast } from '@/composables/useToast'
 
 const STREAM_CONNECT_TIMEOUT_MS = 30000
 const STREAM_IDLE_TIMEOUT_MS = 600000
@@ -31,6 +31,7 @@ export function useChatStream({
   buildChatPayload,
   sortAgentSteps
 }) {
+  const toast = useToast()
   let currentAbortController = null
 
   function generateSessionId() {
@@ -57,8 +58,10 @@ export function useChatStream({
 
   function flushStreamDelta() {
     streamingEngine.flush()
-    if (streamingMessage.value) {
-      streamingMessage.value.content = streamingEngine.displayedContent.value
+    const displayed = streamingEngine.displayedContent.value
+    // 停止/超时可能发生在首字之前：此时 displayed 为空，不能覆盖 catch 写入的兜底文案
+    if (streamingMessage.value && displayed) {
+      streamingMessage.value.content = displayed
     }
   }
 
@@ -68,37 +71,19 @@ export function useChatStream({
   }
 
   async function sendMessage() {
-    if (!question.value.trim() || isLoading.value) {
+    const content = question.value.trim()
+    if (!content || isLoading.value || currentAbortController) {
       return
     }
 
-    const isNewConversation = !sessionId.value
-    if (isNewConversation) {
-      isSendingFirstMessage.value = true
-      sessionId.value = generateSessionId()
-      await router.replace({ path: '/', query: { session: sessionId.value } })
-    }
-
-    const content = question.value.trim()
-    const payload = buildChatPayload(content)
-    question.value = ''
-    messages.value.push({
-      kbId: selectedKbId.value,
-      role: 'user',
-      content,
-      createdAt: new Date().toISOString(),
-      _isNew: true
-    })
-    syncSessionSummary()
-    await scrollToBottom(true)
-
-    messages.value.push(createAssistantMessage(selectedKbId.value))
-    const assistantMessage = messages.value[messages.value.length - 1]
-    streamingMessage.value = assistantMessage
-    resetStreamCache()
+    // 先同步进入发送态：后面有多个 await，若不先置位，连续两次 Enter 会并发启动两条流，
+    // 第二条会覆盖 currentAbortController，而第一条的 finally 又会清掉第二条的状态。
     isLoading.value = true
     const abortController = new AbortController()
     currentAbortController = abortController
+    const steeringAtStart = steeringDraft.value
+    const isNewConversation = !sessionId.value
+    let assistantMessage = null
     let streamTimer = 0
     let hasReceivedStreamEvent = false
 
@@ -112,6 +97,39 @@ export function useChatStream({
     }
 
     try {
+      if (isNewConversation) {
+        isSendingFirstMessage.value = true
+        sessionId.value = generateSessionId()
+      }
+
+      const payload = buildChatPayload(content)
+      question.value = ''
+      messages.value.push({
+        kbId: selectedKbId.value,
+        role: 'user',
+        content,
+        createdAt: new Date().toISOString(),
+        _isNew: true
+      })
+      syncSessionSummary()
+
+      if (isNewConversation) {
+        await router.replace({ path: '/', query: { session: sessionId.value } })
+      }
+      if (abortController.signal.aborted || currentAbortController !== abortController) {
+        return
+      }
+      await scrollToBottom(true)
+      // 停止/切会话可能发生在首字之前：此时不能再往（可能已被清空的）消息数组里塞空气泡。
+      if (abortController.signal.aborted || currentAbortController !== abortController) {
+        return
+      }
+
+      messages.value.push(createAssistantMessage(selectedKbId.value))
+      assistantMessage = messages.value[messages.value.length - 1]
+      streamingMessage.value = assistantMessage
+      resetStreamCache()
+
       resetStreamTimer(STREAM_CONNECT_TIMEOUT_MS)
       const streamResponse = await chatApi.stream(payload, {
         signal: abortController.signal
@@ -121,7 +139,6 @@ export function useChatStream({
         throw new Error(await extractResponseError(streamResponse))
       }
 
-      hasReceivedStreamEvent = true
       resetStreamTimer()
 
       await consumeStreamResponse(streamResponse, {
@@ -221,7 +238,7 @@ export function useChatStream({
           hasReceivedStreamEvent = true
           resetStreamTimer()
           if (streamPayload?.message) {
-            ElMessage.success('插话已送达，Agent 将在下一轮决策中采纳')
+            toast.success('插话已送达，Agent 将在下一轮决策中采纳')
           }
         },
         onToolCalls(streamPayload) {
@@ -286,7 +303,9 @@ export function useChatStream({
         }
       })
 
-      flushStreamDelta()
+      if (currentAbortController === abortController) {
+        flushStreamDelta()
+      }
 
       if (!assistantMessage.content.trim()) {
         throw new Error('模型暂时没有返回有效回答，请稍后重试')
@@ -294,35 +313,51 @@ export function useChatStream({
 
       syncSessionSummary()
     } catch (error) {
+      // 已被新一次发送/切会话取代的旧流不再写消息、不再弹错误。
+      if (currentAbortController !== abortController) {
+        return
+      }
       const isAbortError = error?.name === 'AbortError' || error?.message === 'stream-timeout'
       const isUserStopped = error?.message === 'user-stop'
-      const fallbackMessage = hasReceivedStreamEvent
-        ? '回答生成中断了，已保留当前已返回的内容。你可以继续追问，或重新发送一次。'
-        : '回答等待超时了，当前没有收到模型返回内容。请稍后重试，或检查后端日志。'
-      assistantMessage.content = assistantMessage.content
-        || (isUserStopped ? '已停止生成。你可以继续补充问题，或重新发送一次。' : fallbackMessage)
+      const fallbackMessage = isAbortError
+        ? (hasReceivedStreamEvent
+            ? '回答生成中断了，已保留当前已返回的内容。你可以继续追问，或重新发送一次。'
+            : '回答等待超时了，当前没有收到模型返回内容。请稍后重试，或检查后端日志。')
+        : (error?.message || '获取回答失败')
+      if (assistantMessage) {
+        assistantMessage.content = assistantMessage.content
+          || (isUserStopped ? '已停止生成。你可以继续补充问题，或重新发送一次。' : fallbackMessage)
+      }
       if (isUserStopped) {
-        ElMessage.success('已停止生成')
+        toast.success('已停止生成')
       } else {
-        ElMessage.error(isAbortError ? '流式回答超时，已停止等待' : (error.message || '获取回答失败'))
+        toast.error(isAbortError ? '流式回答超时，已停止等待' : (error.message || '获取回答失败'))
       }
     } finally {
-      flushStreamDelta()
-      if (streamingMessage.value) {
-        streamingMessage.value.content = streamingEngine.displayedContent.value
-      }
-      streamingEngine.reset()
-      thinkingTransition.reset()
+      const ownsStream = currentAbortController === abortController
       if (streamTimer) {
         window.clearTimeout(streamTimer)
       }
-      currentAbortController = null
-      isLoading.value = false
-      isSendingFirstMessage.value = false
-      streamingMessage.value = null
-      activeRunId.value = ''
-      steeringDraft.value = ''
-      await scrollToBottom()
+      if (ownsStream) {
+        flushStreamDelta()
+        const displayed = streamingEngine.displayedContent.value
+        if (streamingMessage.value && displayed) {
+          streamingMessage.value.content = displayed
+        }
+        streamingEngine.reset()
+        thinkingTransition.reset()
+        currentAbortController = null
+        isLoading.value = false
+        isSendingFirstMessage.value = false
+        streamingMessage.value = null
+        activeRunId.value = ''
+        if (steeringDraft.value === steeringAtStart) {
+          steeringDraft.value = ''
+        }
+      }
+      if (ownsStream) {
+        await scrollToBottom()
+      }
     }
   }
 

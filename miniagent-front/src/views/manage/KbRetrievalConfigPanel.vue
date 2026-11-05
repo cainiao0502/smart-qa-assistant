@@ -1,147 +1,339 @@
 <template>
   <section class="retrieval-page">
-    <header class="retrieval-header">
-      <div class="header-copy">
-        <h1>检索配置</h1>
-        <p>按知识库覆盖全局检索参数；未覆盖的字段继续继承 <code>app.rag.*</code>。</p>
-      </div>
-      <div class="header-actions">
-        <el-select
-          v-model="selectedKbId"
-          class="kb-select"
+    <AdminPageHeader
+      title="检索配置"
+      description="按知识库覆盖全局检索参数，未覆盖字段继承全局"
+    >
+      <template #actions>
+        <SelectMenu
+          :model-value="selectedKbId"
+          :options="kbOptions"
+          searchable
           placeholder="选择知识库"
+          label="选择知识库"
+          class="retrieval-kb-select"
           :disabled="!kbs.length"
-          @change="loadConfig"
+          @update:model-value="selectKb"
+        />
+        <IconButton
+          label="刷新检索配置"
+          :disabled="!selectedKbId || loading"
+          @click="loadConfig"
         >
-          <el-option v-for="kb in kbs" :key="kb.id" :label="kb.name" :value="kb.id" />
-        </el-select>
-        <el-button :disabled="!selectedKbId" :loading="loading" @click="loadConfig">刷新</el-button>
-        <el-button
-          type="primary"
-          :disabled="!config || !selectedKbId"
-          :loading="saving"
-          @click="save"
-        >
-          保存
-        </el-button>
-        <el-button :disabled="!config?.overrides" @click="reset">恢复全部继承</el-button>
-      </div>
-    </header>
-
-    <div v-if="!kbs.length" class="retrieval-empty">
-      当前账号还没有可管理的知识库。
-    </div>
-    <div v-else-if="!selectedKbId" class="retrieval-empty">
-      请选择一个知识库。
-    </div>
-
-    <div v-else v-loading="loading" class="retrieval-body">
-      <template v-if="config">
-        <section class="config-card">
-          <header class="card-header">
-            <div>
-              <h2>KB 级覆盖</h2>
-              <p>勾选「继承全局」时提交 null，后端按全局默认解析。</p>
-            </div>
-            <el-tag v-if="config.overrides" type="success" effect="plain">已配置</el-tag>
-            <el-tag v-else type="info" effect="plain">全部继承</el-tag>
-          </header>
-
-          <div class="config-list">
-            <div v-for="field in fields" :key="field.key" class="config-row">
-              <div class="row-label">
-                <span>{{ field.label }}</span>
-                <el-checkbox v-model="inherit[field.key]">继承全局</el-checkbox>
-              </div>
-              <div class="row-control">
-                <el-input-number
-                  v-if="field.type === 'number'"
-                  v-model="form[field.key]"
-                  :min="field.min"
-                  :max="field.max"
-                  :step="field.step"
-                  :precision="field.precision ?? 0"
-                  :disabled="inherit[field.key]"
-                  controls-position="right"
-                />
-                <el-switch v-else v-model="form[field.key]" :disabled="inherit[field.key]" />
-                <span class="global-hint">全局：{{ formatConfigValue(config.global[field.key]) }}</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section class="effective-card">
-          <header class="card-header">
-            <div>
-              <h2>当前生效值</h2>
-              <p>请求显式 topK / scoreThreshold 仍会覆盖这里的值。</p>
-            </div>
-          </header>
-          <div class="effective-grid">
-            <div v-for="field in fields" :key="`effective-${field.key}`" class="effective-item">
-              <span>{{ field.label }}</span>
-              <strong>{{ formatConfigValue(config.effective[field.key]) }}</strong>
-            </div>
-          </div>
-          <p v-if="config.overrides?.updatedAt" class="updated-at">
-            上次更新：{{ formatDate(config.overrides.updatedAt) }}
-          </p>
-        </section>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
       </template>
+    </AdminPageHeader>
+
+    <div class="retrieval-body">
+      <div class="retrieval-inner">
+        <div v-if="loadingKbs || loading" class="retrieval-loading">
+          <Skeleton :rows="8" />
+        </div>
+
+        <div v-else-if="listError" class="ui-error-banner" role="alert">
+          <span class="ui-error-banner__text">{{ listError }}</span>
+          <div class="ui-error-banner__actions">
+            <Button variant="secondary" size="sm" @click="loadKbs">重试</Button>
+          </div>
+        </div>
+
+        <EmptyState
+          v-else-if="!kbs.length"
+          title="没有可管理的知识库"
+          description="当前账号还没有可管理的知识库。"
+        />
+
+        <EmptyState
+          v-else-if="!selectedKbId"
+          title="请选择一个知识库"
+          description="选择知识库后，可以覆盖其检索参数。"
+        />
+
+        <div v-else-if="loadError" class="ui-error-banner" role="alert">
+          <span class="ui-error-banner__text">{{ loadError }}</span>
+          <div class="ui-error-banner__actions">
+            <Button variant="secondary" size="sm" @click="loadConfig">重试</Button>
+          </div>
+        </div>
+
+        <template v-else-if="config">
+          <div class="retrieval-status">
+            <div class="retrieval-status__main">
+              <StatusBadge
+                :tone="overrideCount ? 'accent' : 'neutral'"
+                :label="overrideCount ? `已覆盖 ${overrideCount} 项` : '全部继承全局'"
+              />
+              <span class="retrieval-status__text">
+                共 {{ fields.length }} 项 · 未覆盖字段继承全局（app.rag.*）；请求显式 topK / scoreThreshold 仍会优先。
+              </span>
+              <Chip v-if="dirty" tone="warning">有未保存修改</Chip>
+            </div>
+            <span v-if="config.overrides?.updatedAt" class="retrieval-status__time">
+              上次更新 {{ formatDate(config.overrides.updatedAt, { withTime: true }) }}
+            </span>
+          </div>
+
+          <Accordion v-model="openGroups" :items="groupItems" class="retrieval-accordion">
+            <template #badge-recall>
+              <Chip :tone="groupCounts.recall ? 'accent' : 'neutral'">
+                {{ groupCounts.recall ? `${groupCounts.recall} 项覆盖` : '全部继承' }}
+              </Chip>
+            </template>
+            <template #badge-channels>
+              <Chip :tone="groupCounts.channels ? 'accent' : 'neutral'">
+                {{ groupCounts.channels ? `${groupCounts.channels} 项覆盖` : '全部继承' }}
+              </Chip>
+            </template>
+            <template #badge-rerank>
+              <Chip :tone="groupCounts.rerank ? 'accent' : 'neutral'">
+                {{ groupCounts.rerank ? `${groupCounts.rerank} 项覆盖` : '全部继承' }}
+              </Chip>
+            </template>
+            <template #badge-expansion>
+              <Chip :tone="groupCounts.expansion ? 'accent' : 'neutral'">
+                {{ groupCounts.expansion ? `${groupCounts.expansion} 项覆盖` : '全部继承' }}
+              </Chip>
+            </template>
+
+            <template #body-recall>
+              <RetrievalFieldRow
+                v-for="field in groupFields.recall"
+                :key="field.key"
+                :field="field"
+                v-model="form[field.key]"
+                v-model:inherit="inherit[field.key]"
+                :global-value="config.global?.[field.key]"
+                :effective-value="effectiveValue(field)"
+              />
+            </template>
+
+            <template #body-channels>
+              <RetrievalFieldRow
+                v-for="field in groupFields.channels"
+                :key="field.key"
+                :field="field"
+                v-model="form[field.key]"
+                v-model:inherit="inherit[field.key]"
+                :global-value="config.global?.[field.key]"
+                :effective-value="effectiveValue(field)"
+              />
+            </template>
+
+            <template #body-rerank>
+              <RetrievalFieldRow
+                v-for="field in groupFields.rerank"
+                :key="field.key"
+                :field="field"
+                v-model="form[field.key]"
+                v-model:inherit="inherit[field.key]"
+                :global-value="config.global?.[field.key]"
+                :effective-value="effectiveValue(field)"
+              />
+            </template>
+
+            <template #body-expansion>
+              <RetrievalFieldRow
+                v-for="field in groupFields.expansion"
+                :key="field.key"
+                :field="field"
+                v-model="form[field.key]"
+                v-model:inherit="inherit[field.key]"
+                :global-value="config.global?.[field.key]"
+                :effective-value="effectiveValue(field)"
+              />
+            </template>
+          </Accordion>
+        </template>
+      </div>
     </div>
+
+    <footer v-if="config && !loading && selectedKbId" class="retrieval-save">
+      <div class="retrieval-save__inner">
+        <div class="retrieval-save__state">
+          <StatusBadge
+            :tone="dirty ? 'warning' : 'neutral'"
+            :dot="dirty"
+            :label="dirty ? '有未保存修改' : '所有修改已保存'"
+          />
+        </div>
+        <div class="retrieval-save__actions">
+          <Button
+            variant="ghost"
+            size="sm"
+            :disabled="!config?.overrides || saving"
+            @click="reset"
+          >
+            重置为继承
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            :loading="saving"
+            :disabled="!dirty || loading"
+            @click="save"
+          >
+            保存
+          </Button>
+        </div>
+      </div>
+    </footer>
   </section>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { kbApi, kbRetrievalApi } from '@/api'
+import { confirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
 import {
   buildFormState,
   buildInheritState,
-  buildRetrievalPayload,
-  formatConfigValue
+  buildRetrievalPayload
 } from '@/utils/retrievalConfig'
+import { formatDate } from '@/utils/format'
+import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import RetrievalFieldRow from '@/components/admin/retrieval/RetrievalFieldRow.vue'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import Chip from '@/ui/Chip.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import SelectMenu from '@/ui/SelectMenu.vue'
+import Accordion from '@/ui/Accordion.vue'
+import Skeleton from '@/ui/Skeleton.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+
+const toast = useToast()
 
 const fields = [
-  { key: 'topK', label: '召回条数 topK', type: 'number', min: 1, max: 20, step: 1 },
+  {
+    key: 'topK',
+    group: 'recall',
+    label: '召回条数 topK',
+    description: '送入上下文的最大切片数',
+    type: 'number',
+    min: 1,
+    max: 20,
+    step: 1
+  },
   {
     key: 'scoreThreshold',
+    group: 'recall',
     label: '融合分下限 scoreThreshold',
+    description: '融合得分低于此值的切片会被丢弃',
     type: 'number',
+    control: 'slider',
     min: 0,
     max: 1,
     step: 0.05,
     precision: 2
   },
-  { key: 'queryRewriteEnabled', label: '查询改写', type: 'boolean' },
-  { key: 'vectorEnabled', label: '向量通道', type: 'boolean' },
-  { key: 'keywordEnabled', label: '关键词通道', type: 'boolean' },
+  {
+    key: 'queryRewriteEnabled',
+    group: 'recall',
+    label: '查询改写',
+    description: '用 utility 模型改写问题以提升召回',
+    type: 'boolean'
+  },
+  {
+    key: 'vectorEnabled',
+    group: 'channels',
+    label: '向量通道',
+    description: '启用向量语义通道',
+    type: 'boolean'
+  },
+  {
+    key: 'keywordEnabled',
+    group: 'channels',
+    label: '关键词通道',
+    description: '启用关键词通道',
+    type: 'boolean'
+  },
   {
     key: 'keywordMinScore',
+    group: 'channels',
     label: '关键词最低分',
+    description: '关键词通道最低相关性分数',
     type: 'number',
+    control: 'slider',
     min: 0,
     max: 1,
     step: 0.01,
     precision: 2
   },
-  { key: 'diversityMaxPerDoc', label: '每文档席位上限', type: 'number', min: 0, max: 10, step: 1 },
-  { key: 'rerankEnabled', label: '重排', type: 'boolean' },
-  { key: 'candidateMultiplier', label: '候选倍数', type: 'number', min: 1, max: 10, step: 1 },
-  { key: 'crossEncoderEnabled', label: 'Cross-Encoder', type: 'boolean' },
+  {
+    key: 'diversityMaxPerDoc',
+    group: 'channels',
+    label: '每文档席位上限',
+    description: '单篇文档最多占用的切片席位，0 表示不限',
+    type: 'number',
+    min: 0,
+    max: 10,
+    step: 1
+  },
+  {
+    key: 'rerankEnabled',
+    group: 'rerank',
+    label: '重排',
+    description: '对候选切片执行重排',
+    type: 'boolean'
+  },
+  {
+    key: 'candidateMultiplier',
+    group: 'rerank',
+    label: '候选倍数',
+    description: '候选召回量相对 topK 的倍数',
+    type: 'number',
+    min: 1,
+    max: 10,
+    step: 1
+  },
+  {
+    key: 'crossEncoderEnabled',
+    group: 'rerank',
+    label: 'Cross-Encoder',
+    description: '使用 Cross-Encoder 精排',
+    type: 'boolean'
+  },
   {
     key: 'crossEncoderMinFusedScore',
+    group: 'rerank',
     label: 'CE 融合分阈值',
+    description: 'CE 精排后的融合分阈值',
     type: 'number',
+    control: 'slider',
     min: 0,
     max: 1,
     step: 0.01,
     precision: 2
   },
-  { key: 'contextExpansionEnabled', label: '上下文扩展', type: 'boolean' },
-  { key: 'contextExpansionWindow', label: '扩展窗口', type: 'number', min: 0, max: 5, step: 1 }
+  {
+    key: 'contextExpansionEnabled',
+    group: 'expansion',
+    label: '上下文扩展',
+    description: '命中切片时扩展相邻上下文',
+    type: 'boolean'
+  },
+  {
+    key: 'contextExpansionWindow',
+    group: 'expansion',
+    label: '扩展窗口',
+    description: '向前后扩展的切片窗口',
+    type: 'number',
+    min: 0,
+    max: 5,
+    step: 1
+  }
+]
+
+const groupItems = [
+  { key: 'recall', title: '召回', hint: 'topK · 阈值 · 查询改写' },
+  { key: 'channels', title: '通道', hint: '向量 / 关键词 / 多样性' },
+  { key: 'rerank', title: '重排', hint: '重排 / 候选倍数 / CE' },
+  { key: 'expansion', title: '扩展', hint: '相邻上下文窗口' }
 ]
 
 const kbs = ref([])
@@ -149,260 +341,275 @@ const selectedKbId = ref(null)
 const config = ref(null)
 const form = reactive({})
 const inherit = reactive({})
+const loadingKbs = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const loadError = ref('')
+const listError = ref('')
+const savedSignature = ref('')
+const openGroups = ref(['recall', 'channels', 'rerank', 'expansion'])
+let kbRequestId = 0
+let configRequestId = 0
+
+const kbOptions = computed(() => {
+  return kbs.value.map((kb) => ({
+    value: kb.id,
+    label: kb.name,
+    hint: kb.description || ''
+  }))
+})
+
+const groupFields = computed(() => {
+  const groups = { recall: [], channels: [], rerank: [], expansion: [] }
+  fields.forEach((field) => groups[field.group].push(field))
+  return groups
+})
+
+const overrideCount = computed(() => {
+  return fields.filter((field) => !inherit[field.key]).length
+})
+
+const groupCounts = computed(() => {
+  const counts = { recall: 0, channels: 0, rerank: 0, expansion: 0 }
+  fields.forEach((field) => {
+    if (!inherit[field.key]) counts[field.group] += 1
+  })
+  return counts
+})
+
+const payloadSignature = computed(() => {
+  return JSON.stringify(buildRetrievalPayload(fields, form, inherit))
+})
+
+const dirty = computed(() => Boolean(config.value) && payloadSignature.value !== savedSignature.value)
+
+function effectiveValue(field) {
+  if (config.value?.effective && field.key in config.value.effective) {
+    return config.value.effective[field.key]
+  }
+  return inherit[field.key] ? config.value?.global?.[field.key] : form[field.key]
+}
 
 onMounted(loadKbs)
 
 async function loadKbs() {
+  const requestId = ++kbRequestId
+  loadingKbs.value = true
+  listError.value = ''
   try {
     const response = await kbApi.list()
+    if (requestId !== kbRequestId) return
     kbs.value = response.data || []
     if (kbs.value.length) {
       selectedKbId.value = kbs.value[0].id
       await loadConfig()
     }
   } catch (error) {
-    ElMessage.error(error.message || '加载知识库失败')
+    if (requestId !== kbRequestId) return
+    listError.value = error.message || '加载知识库失败'
+  } finally {
+    if (requestId === kbRequestId) {
+      loadingKbs.value = false
+    }
   }
 }
 
 async function loadConfig() {
-  if (!selectedKbId.value) {
-    return
-  }
+  if (!selectedKbId.value) return
+  const kbId = selectedKbId.value
+  const requestId = ++configRequestId
   loading.value = true
+  loadError.value = ''
   try {
-    const response = await kbRetrievalApi.get(selectedKbId.value)
+    const response = await kbRetrievalApi.get(kbId)
+    // 切换知识库后，旧请求不能覆盖新库的配置。
+    if (requestId !== configRequestId || kbId !== selectedKbId.value) return
     config.value = response.data
     Object.assign(inherit, buildInheritState(fields, response.data?.overrides || {}))
     Object.assign(form, buildFormState(fields, response.data?.overrides || {}, response.data?.global || {}))
+    savedSignature.value = JSON.stringify(buildRetrievalPayload(fields, form, inherit))
   } catch (error) {
+    if (requestId !== configRequestId || kbId !== selectedKbId.value) return
     config.value = null
-    ElMessage.error(error.message || '加载检索配置失败')
+    savedSignature.value = ''
+    loadError.value = error.message || '加载检索配置失败'
   } finally {
-    loading.value = false
+    if (requestId === configRequestId) {
+      loading.value = false
+    }
   }
 }
 
+function selectKb(kbId) {
+  if (kbId === selectedKbId.value) return
+  selectedKbId.value = kbId
+  config.value = null
+  loadError.value = ''
+  savedSignature.value = ''
+  loadConfig()
+}
+
 async function save() {
-  if (!config.value || !selectedKbId.value) {
-    return
-  }
+  if (!config.value || !selectedKbId.value) return
+  const kbId = selectedKbId.value
   saving.value = true
   try {
-    await kbRetrievalApi.update(
-      selectedKbId.value,
-      buildRetrievalPayload(fields, form, inherit)
-    )
-    ElMessage.success('检索配置已保存')
-    await loadConfig()
+    await kbRetrievalApi.update(kbId, buildRetrievalPayload(fields, form, inherit))
+    toast.success('检索配置已保存')
+    if (kbId === selectedKbId.value) {
+      await loadConfig()
+    }
   } catch (error) {
-    ElMessage.error(error.message || '保存检索配置失败')
+    toast.error(error.message || '保存检索配置失败')
   } finally {
     saving.value = false
   }
 }
 
 async function reset() {
-  try {
-    await ElMessageBox.confirm('确定删除该知识库的全部检索覆盖？所有字段将继承全局。', '恢复继承', {
-      type: 'warning',
-      confirmButtonText: '恢复继承',
-      cancelButtonText: '取消'
-    })
-  } catch {
-    return
-  }
-  try {
-    await kbRetrievalApi.reset(selectedKbId.value)
-    ElMessage.success('已恢复全部继承')
-    await loadConfig()
-  } catch (error) {
-    ElMessage.error(error.message || '重置检索配置失败')
-  }
-}
+  const kbId = selectedKbId.value
+  if (!kbId) return
+  const ok = await confirm({
+    title: '恢复继承',
+    message: '确定删除该知识库的全部检索覆盖？所有字段将继承全局。',
+    confirmText: '恢复继承',
+    tone: 'danger'
+  })
+  if (!ok) return
 
-function formatDate(value) {
-  if (!value) {
-    return '-'
+  try {
+    await kbRetrievalApi.reset(kbId)
+    toast.success('已恢复全部继承')
+    if (kbId === selectedKbId.value) {
+      await loadConfig()
+    }
+  } catch (error) {
+    toast.error(error.message || '重置检索配置失败')
   }
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN')
 }
 </script>
 
 <style scoped>
 .retrieval-page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--content-padding);
+  overflow: hidden;
+  background: var(--surface-2);
 }
 
-.retrieval-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 14px;
-}
-
-.header-copy h1 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
-  font-size: var(--text-2xl);
-  color: var(--text-primary);
-}
-
-.header-copy p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.header-copy code {
-  font-family: var(--font-mono);
-  color: var(--primary-strong);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.kb-select {
+.retrieval-kb-select {
   width: 240px;
 }
 
 .retrieval-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(260px, 0.7fr);
-  gap: var(--shell-gap);
-  align-items: start;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
-.config-card,
-.effective-card {
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-xs);
-  padding: 16px;
+.retrieval-inner {
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px 20px 24px;
 }
 
-.card-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+.retrieval-loading {
+  padding: 8px 0;
 }
 
-.card-header h2 {
-  margin: 0 0 4px;
-  font-size: var(--text-lg);
-  color: var(--text-primary);
-}
-
-.card-header p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.config-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.config-row {
+.retrieval-status {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-muted);
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.row-label {
+.retrieval-status__main {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-.row-label > span {
-  font-size: var(--text-sm);
-  color: var(--text-primary);
+.retrieval-status__text {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+  line-height: 1.55;
 }
 
-.row-control {
+.retrieval-status__time {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.retrieval-accordion {
+  margin-top: 6px;
+}
+
+.retrieval-save {
+  flex: none;
+  border-top: 1px solid var(--stroke-subtle);
+  background: var(--surface-2);
+}
+
+.retrieval-save__inner {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  flex-shrink: 0;
+  width: 100%;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 10px 20px;
 }
 
-.global-hint {
-  min-width: 72px;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  text-align: right;
-}
-
-.effective-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.effective-item {
+.retrieval-save__state {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-muted);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-.effective-item span {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.effective-item strong {
-  color: var(--text-primary);
+.retrieval-save__count {
+  color: var(--content-muted);
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
-}
-
-.updated-at {
-  margin: 12px 0 0;
-  color: var(--text-muted);
   font-size: var(--text-xs);
 }
 
-.retrieval-empty {
-  padding: 24px;
-  border: 1px dashed var(--border-light);
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+.retrieval-save__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-@media (max-width: 1080px) {
-  .retrieval-body {
-    grid-template-columns: 1fr;
+@media (max-width: 720px) {
+  .retrieval-kb-select {
+    width: 100%;
   }
 
-  .retrieval-header {
-    flex-direction: column;
+  .retrieval-inner {
+    padding: 12px;
+  }
+
+  .retrieval-status {
+    align-items: flex-start;
+  }
+
+  .retrieval-save__inner {
+    flex-wrap: wrap;
+    padding: 10px 12px;
+  }
+
+  .retrieval-save__actions {
+    margin-left: auto;
   }
 }
 </style>

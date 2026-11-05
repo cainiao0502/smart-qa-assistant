@@ -1,5 +1,6 @@
-import { ElNotification } from 'element-plus'
+import { useToast } from '@/composables/useToast'
 
+const toast = useToast()
 const ERROR_THROTTLE_MS = 3000
 const recentErrors = new Map()
 
@@ -43,12 +44,9 @@ export function showGlobalError(error, title = '操作失败') {
   const message = formatMessage(error)
   if (isThrottled(message)) return
 
-  ElNotification({
-    title,
-    message,
-    type: 'error',
-    duration: 5000,
-    position: 'top-right'
+  toast.toast(`${title}：${message}`, {
+    type: 'danger',
+    duration: 5000
   })
 }
 

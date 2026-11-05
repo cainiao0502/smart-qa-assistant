@@ -1,345 +1,415 @@
 <template>
-  <section class="skill-page">
-    <div class="skill-shell">
-      <header class="skill-toolbar">
-        <div class="toolbar-copy">
-          <h1>Skill 管理</h1>
-          <p>支持导入、创建、编辑和删除本地 `SKILL.md`，并区分 Prompt Skill 与可执行 Skill。</p>
-        </div>
-        <div class="skill-toolbar-actions">
-          <el-upload
-            class="skill-upload"
-            :auto-upload="false"
-            :show-file-list="false"
-            accept=".md,text/markdown"
-            :on-change="handleImportSelect"
-          >
-            <el-button :loading="importing">导入 MD</el-button>
-          </el-upload>
-          <el-button type="primary" @click="openCreateDialog">新建 Skill</el-button>
-          <el-button :loading="reloading" @click="reloadSkills">重新加载</el-button>
-        </div>
-      </header>
+  <section class="skill-workspace">
+    <AdminPageHeader
+      title="Skill"
+      description="注册、调试与维护提示词型能力"
+    >
+      <template #actions>
+        <Button variant="primary" size="sm" @click="openCreateDialog">
+          <template #icon>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </template>
+          新建 Skill
+        </Button>
+        <IconButton label="导入 SKILL.md" :disabled="importing" @click="triggerImport">
+          <Spinner v-if="importing" :size="14" />
+          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 11V2.6m0 0L4.6 6M8 2.6 11.4 6M2.8 11.5V13a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+        <IconButton label="重新加载 Skills" :disabled="reloading" @click="reloadSkills">
+          <Spinner v-if="reloading" :size="14" />
+          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+      </template>
+    </AdminPageHeader>
 
-      <div class="skill-layout">
-        <section class="skill-list-panel">
-          <div class="skill-list-header">
-            <span>本地 Skills</span>
-            <small>{{ filteredSkills.length }} / {{ skills.length }}</small>
+    <input
+      ref="fileInputRef"
+      class="hidden-file-input"
+      type="file"
+      accept=".md,text/markdown"
+      @change="onImportFileChange"
+    />
+
+    <SplitPane list-width="280px">
+      <template #list>
+        <div class="skill-list-toolbar">
+          <TextField
+            v-model="skillSearchKeyword"
+            placeholder="搜索 skill"
+            clearable
+            aria-label="搜索 Skill"
+          />
+          <span class="skill-list-count">{{ filteredSkills.length }} / {{ skills.length }}</span>
+        </div>
+
+        <div class="skill-list-body">
+          <div v-if="listError" class="ui-error-banner" role="alert">
+            <span class="ui-error-banner__text">{{ listError }}</span>
+            <div class="ui-error-banner__actions">
+              <Button variant="secondary" size="sm" @click="loadSkills()">重试</Button>
+            </div>
           </div>
 
-          <el-input
-            v-model="skillSearchKeyword"
-            class="skill-search"
-            clearable
-            placeholder="搜索 skill 名称、标题或描述"
-          />
+          <Skeleton v-if="listLoading" :rows="6" />
 
-          <div v-if="filteredSkills.length" class="skill-list">
+          <template v-else-if="filteredSkills.length">
             <button
               v-for="skill in filteredSkills"
               :key="skill.name"
               type="button"
               class="skill-item"
-              :class="{ active: selectedSkillName === skill.name }"
+              :class="{ 'is-selected': selectedSkillName === skill.name }"
               @click="selectSkill(skill.name)"
             >
-              <div class="skill-item-top">
-                <strong>{{ skill.title || skill.name }}</strong>
-                <el-tag size="small" :type="skill.executable ? 'success' : 'info'" effect="plain">
-                  {{ skill.executable ? '可执行' : 'Prompt' }}
-                </el-tag>
-              </div>
-              <span>{{ skill.description || '暂无描述' }}</span>
-              <div class="skill-item-meta">
+              <span class="skill-item__top">
+                <StatusDot :status="skill.executable ? 'success' : 'idle'" :pulse="false" />
+                <strong :title="skill.title || skill.name">{{ skill.title || skill.name }}</strong>
+              </span>
+              <span class="skill-item__desc">{{ skill.description || '暂无描述' }}</span>
+              <span class="skill-item__meta">
                 <code>{{ skill.name }}</code>
                 <code v-if="skill.toolName">{{ skill.toolName }}</code>
-              </div>
+              </span>
             </button>
-          </div>
-
-          <div v-else class="skill-empty">
-            {{ skills.length ? '没有匹配的 skill，试试别的关键词。' : '还没有本地 skill。可以导入 `SKILL.md`，也可以手动创建。' }}
-          </div>
-        </section>
-
-        <section class="skill-detail-panel">
-          <template v-if="detailLoading">
-            <el-skeleton :rows="10" animated />
           </template>
 
-          <template v-else-if="skillDetail">
-            <div class="skill-detail-header">
-              <div class="detail-title-block">
-                <div class="detail-title-row">
-                  <h2>{{ skillDetail.title || skillDetail.name }}</h2>
-                  <el-tag size="small" :type="skillDetail.executable ? 'success' : 'info'" effect="plain">
-                    {{ skillDetail.executable ? '可执行 Skill' : 'Prompt Skill' }}
-                  </el-tag>
-                </div>
-                <p>{{ skillDetail.description || '暂无描述' }}</p>
-              </div>
-              <code class="skill-name-code">{{ skillDetail.name }}</code>
-            </div>
+          <EmptyState
+            v-else-if="skills.length"
+            title="没有匹配的 Skill"
+            description="换个关键词，或清空搜索。"
+          />
+          <EmptyState
+            v-else-if="!listError"
+            title="还没有本地 Skill"
+            description="可以从右上角新建，或导入 SKILL.md。"
+          />
+        </div>
+      </template>
 
-            <div class="meta-grid">
-              <div class="meta-card">
-                <span>来源</span>
-                <code>{{ skillDetail.sourcePath }}</code>
-              </div>
-              <div class="meta-card">
-                <span>Tool Name</span>
-                <code>{{ skillDetail.toolName || '-' }}</code>
-              </div>
-              <div class="meta-card">
-                <span>Executor</span>
-                <code>{{ skillDetail.executorType || '-' }}</code>
-              </div>
-            </div>
-
-            <div class="detail-actions">
-              <el-button @click="openEditDialog">编辑</el-button>
-              <el-button type="danger" plain :loading="deleting" @click="deleteCurrentSkill">删除</el-button>
-            </div>
-
-            <div v-if="skillDetail.executable" class="debug-panel">
-              <div class="debug-panel-header">
-                <div>
-                  <strong>调试执行</strong>
-                  <p>直接对当前可执行 skill 发起一次调试调用，查看输出和 trace。</p>
-                </div>
-                <el-tag size="small" type="success" effect="plain">
-                  {{ skillDetail.executorType || 'executable' }}
-                </el-tag>
-              </div>
-
-              <div class="debug-grid">
-                <el-form-item label="问题" class="debug-span-2">
-                  <el-input
-                    v-model="debugForm.question"
-                    type="textarea"
-                    :autosize="{ minRows: 3, maxRows: 5 }"
-                    placeholder="例如：基于这个 skill 的规则，给出一个实现建议。"
-                  />
-                </el-form-item>
-
-                <template v-if="hasDebugSchema">
-                  <div
-                    v-for="field in debugSchemaFields"
-                    :key="field.key"
-                    class="schema-field"
-                    :class="{ 'debug-span-2': field.type !== 'boolean' && !field.enumValues }"
-                  >
-                    <span class="schema-label">
-                      {{ field.title }}
-                      <span v-if="field.required" class="schema-required">*</span>
-                    </span>
-                    <span v-if="field.description" class="schema-description">{{ field.description }}</span>
-                    <span v-if="field.tipText" class="schema-tip">{{ field.tipText }}</span>
-                    <el-select
-                      v-if="field.enumValues"
-                      v-model="debugSchemaValues[field.key]"
-                      class="schema-control"
-                      @change="clearDebugValidationError(field.key)"
-                    >
-                      <el-option
-                        v-for="option in field.enumValues"
-                        :key="String(option)"
-                        :label="String(option)"
-                        :value="option"
-                      />
-                    </el-select>
-                    <el-switch
-                      v-else-if="field.type === 'boolean'"
-                      v-model="debugSchemaValues[field.key]"
-                      @change="clearDebugValidationError(field.key)"
-                    />
-                    <el-input-number
-                      v-else-if="field.type === 'number' || field.type === 'integer'"
-                      v-model="debugSchemaValues[field.key]"
-                      :step="field.type === 'integer' ? 1 : 0.1"
-                      :precision="field.type === 'integer' ? 0 : 2"
-                      class="schema-control"
-                      @change="clearDebugValidationError(field.key)"
-                    />
-                    <el-input
-                      v-else
-                      v-model="debugSchemaValues[field.key]"
-                      class="schema-control"
-                      @input="clearDebugValidationError(field.key)"
-                    />
-                    <span v-if="debugValidationErrors[field.key]" class="schema-error">
-                      {{ debugValidationErrors[field.key] }}
-                    </span>
-                  </div>
-                  <div class="debug-span-2 preview-block">
-                    <span class="debug-result-label">参数预览</span>
-                    <pre class="debug-result-box">{{ generatedArgumentsPreview }}</pre>
-                  </div>
-                </template>
-
-                <el-form-item v-else label="参数 JSON" class="debug-span-2">
-                  <el-input
-                    v-model="debugForm.argumentsText"
-                    type="textarea"
-                    :autosize="{ minRows: 4, maxRows: 8 }"
-                    placeholder='例如：{"language":"java","mode":"review"}'
-                  />
-                </el-form-item>
-              </div>
-
-              <div class="debug-actions">
-                <el-button type="primary" :loading="debugging" @click="runSkillDebug">
-                  调试执行
-                </el-button>
-                <el-button :loading="savingDebugSample" @click="saveDebugSample">
-                  保存为样例
-                </el-button>
-                <el-button @click="resetDebugForm">清空</el-button>
-              </div>
-
-              <div v-if="debugResult" class="debug-result">
-                <div class="debug-result-section">
-                  <span class="debug-result-label">摘要</span>
-                  <div class="debug-result-box">{{ debugResult.summary || '-' }}</div>
-                </div>
-                <div class="debug-result-section">
-                  <span class="debug-result-label">输出</span>
-                  <pre class="debug-result-box">{{ debugResult.output || '-' }}</pre>
-                </div>
-                <div class="debug-result-section">
-                  <span class="debug-result-label">Trace</span>
-                  <pre class="debug-result-box">{{ formatDebugTrace(debugResult.trace) }}</pre>
-                </div>
-              </div>
-            </div>
-
-            <div class="skill-content">
-              <pre>{{ skillDetail.content }}</pre>
-            </div>
-          </template>
-
-          <div v-else class="skill-detail-empty">
-            选择左侧一个 skill 查看详情。
-          </div>
-        </section>
+      <div v-if="detailLoading" class="skill-detail">
+        <div class="skill-detail-loading">
+          <Skeleton :rows="10" />
+        </div>
       </div>
-    </div>
 
-    <el-dialog
-      v-model="editorDialogVisible"
-      :title="editorMode === 'create' ? '新建 Skill' : '编辑 Skill'"
-      width="760px"
-      destroy-on-close
-    >
-      <el-form label-position="top" class="editor-form">
+      <div v-else-if="detailError" class="skill-detail">
+        <div class="ui-error-banner" role="alert">
+          <span class="ui-error-banner__text">{{ detailError }}</span>
+          <div class="ui-error-banner__actions">
+            <Button variant="secondary" size="sm" @click="selectSkill(selectedSkillName)">重试</Button>
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="skillDetail" class="skill-detail">
+        <header class="skill-detail-head">
+          <div class="skill-detail-title">
+            <h2>{{ skillDetail.title || skillDetail.name }}</h2>
+            <div class="skill-detail-badges">
+              <StatusBadge
+                :label="skillDetail.executable ? '可执行 Skill' : 'Prompt Skill'"
+                :tone="skillDetail.executable ? 'success' : 'neutral'"
+              />
+              <code class="skill-name">{{ skillDetail.name }}</code>
+            </div>
+            <p>{{ skillDetail.description || '暂无描述' }}</p>
+          </div>
+
+          <div class="skill-detail-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              :disabled="!skillDetail.executable"
+              @click="openDebugDrawer"
+            >
+              调试
+            </Button>
+            <KebabMenu
+              :items="detailMenuItems"
+              label="Skill 操作"
+              @select="handleDetailMenu"
+            />
+          </div>
+        </header>
+
+        <div class="skill-detail-body">
+          <DescriptionList :items="detailMetaItems" dense />
+
+          <div class="skill-schema">
+            <span class="skill-section-label">参数 Schema</span>
+            <span class="skill-schema__summary">{{ schemaSummary }}</span>
+          </div>
+
+          <p v-if="!skillDetail.executable" class="skill-hint">
+            该 Skill 为 Prompt 型，仅注入提示词，不支持调试执行。
+          </p>
+
+          <Accordion v-model="contentOpen" :items="contentItems" class="skill-content-accordion">
+            <template #body-content>
+              <CodeBlock
+                :code="skillDetail.content || ''"
+                language="markdown"
+                max-height="46vh"
+              />
+            </template>
+          </Accordion>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else
+        title="选择一个 Skill"
+        description="左侧选择一个 Skill 查看详情、参数与内容。"
+      />
+    </SplitPane>
+
+    <Drawer v-model="editorDrawerOpen" :title="editorMode === 'create' ? '新建 Skill' : '编辑 Skill'" width="580px">
+      <template #eyebrow>
+        <span class="drawer-note">Skill 由 SKILL.md 与可选参数 Schema 组成</span>
+      </template>
+
+      <div class="editor-form">
         <div class="form-grid">
-          <el-form-item label="Skill 名称">
-            <el-input v-model="editorForm.name" placeholder="例如：codeagent 或 api-helper" />
-          </el-form-item>
-
-          <el-form-item label="标题">
-            <el-input v-model="editorForm.title" placeholder="例如：Code Agent" />
-          </el-form-item>
-
-          <el-form-item label="描述" class="form-span-2">
-            <el-input
-              v-model="editorForm.description"
-              type="textarea"
-              :autosize="{ minRows: 2, maxRows: 4 }"
-              placeholder="一句话说明这个 skill 用来做什么。"
-            />
-          </el-form-item>
-
-          <el-form-item label="Tool Name">
-            <el-input v-model="editorForm.toolName" placeholder="留空表示普通 Prompt Skill" />
-          </el-form-item>
-
-          <el-form-item label="Executor Type">
-            <el-input v-model="editorForm.executorType" placeholder="例如：llm_transform" />
-          </el-form-item>
-
-          <el-form-item label="参数 Schema JSON" class="form-span-2">
-            <el-input
-              v-model="editorForm.debugArgumentsSchemaJson"
-              type="textarea"
-              :autosize="{ minRows: 4, maxRows: 8 }"
-              placeholder='例如：{"type":"object","properties":{"language":{"type":"string","title":"语言","enum":["java","python"]},"strict":{"type":"boolean","title":"严格模式"}}}'
-            />
-          </el-form-item>
-
-          <el-form-item label="Markdown 内容" class="form-span-2">
-            <el-input
-              v-model="editorForm.content"
-              type="textarea"
-              :autosize="{ minRows: 12, maxRows: 18 }"
-              placeholder="# Skill Title&#10;&#10;在这里填写 skill 正文。"
-            />
-          </el-form-item>
+          <TextField v-model="editorForm.name" label="Skill 名称" placeholder="例如：codeagent 或 api-helper" />
+          <TextField v-model="editorForm.title" label="标题" placeholder="例如：Code Agent" />
         </div>
 
-        <el-checkbox v-if="editorMode === 'create'" v-model="editorForm.overwrite">
-          如果同名已存在则覆盖
-        </el-checkbox>
-      </el-form>
+        <TextField
+          v-model="editorForm.description"
+          label="描述"
+          placeholder="一句话说明这个 skill 用来做什么。"
+        />
+
+        <div class="form-grid">
+          <TextField v-model="editorForm.toolName" label="Tool Name" placeholder="留空表示普通 Prompt Skill" />
+          <TextField v-model="editorForm.executorType" label="Executor Type" placeholder="例如：llm_transform" />
+        </div>
+
+        <label class="form-field">
+          <span class="form-label">参数 Schema JSON</span>
+          <TextArea
+            v-model="editorForm.debugArgumentsSchemaJson"
+            class="mono-area"
+            :rows="5"
+            :max-rows="10"
+            placeholder='{"type":"object","properties":{"language":{"type":"string","title":"语言","enum":["java","python"]}}}'
+            aria-label="参数 Schema JSON"
+          />
+        </label>
+
+        <label class="form-field">
+          <span class="form-label">Markdown 内容</span>
+          <TextArea
+            v-model="editorForm.content"
+            class="mono-area"
+            :rows="12"
+            :max-rows="20"
+            placeholder="# Skill Title&#10;&#10;在这里填写 skill 正文。"
+            aria-label="Skill Markdown 内容"
+          />
+        </label>
+
+        <div v-if="editorMode === 'create'" class="form-switch">
+          <span>如果同名已存在则覆盖</span>
+          <Switch v-model="editorForm.overwrite" label="同名覆盖" />
+        </div>
+      </div>
 
       <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="editorDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="submitEditor">
-            {{ editorMode === 'create' ? '创建 Skill' : '保存修改' }}
-          </el-button>
-        </div>
+        <Button variant="ghost" size="sm" @click="editorDrawerOpen = false">取消</Button>
+        <Button variant="primary" size="sm" :loading="saving" @click="submitEditor">
+          {{ editorMode === 'create' ? '创建 Skill' : '保存修改' }}
+        </Button>
       </template>
-    </el-dialog>
+    </Drawer>
 
-    <el-dialog
-      v-model="importDialogVisible"
-      title="导入 Skill"
-      width="540px"
-      destroy-on-close
-    >
-      <el-form label-position="top">
-        <el-form-item label="文件">
-          <el-input :model-value="pendingImport.fileName" disabled />
-        </el-form-item>
-        <el-form-item label="Skill 名称">
-          <el-input v-model="pendingImport.name" placeholder="默认使用文件名" />
-        </el-form-item>
-        <el-checkbox v-model="pendingImport.overwrite">如果同名已存在则覆盖</el-checkbox>
-      </el-form>
+    <Drawer v-model="importDrawerOpen" title="导入 Skill" width="500px">
+      <template #eyebrow>
+        <span class="drawer-note">从本地 SKILL.md 导入，可指定名称与覆盖策略</span>
+      </template>
+
+      <div class="editor-form">
+        <TextField :model-value="pendingImport.fileName" label="文件" disabled />
+        <TextField v-model="pendingImport.name" label="Skill 名称" placeholder="默认使用文件名" />
+        <div class="form-switch">
+          <span>如果同名已存在则覆盖</span>
+          <Switch v-model="pendingImport.overwrite" label="同名覆盖" />
+        </div>
+      </div>
 
       <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="clearPendingImport">取消</el-button>
-          <el-button type="primary" :loading="importing" @click="confirmImport">开始导入</el-button>
-        </div>
+        <Button variant="ghost" size="sm" @click="clearPendingImport">取消</Button>
+        <Button variant="primary" size="sm" :loading="importing" @click="confirmImport">开始导入</Button>
       </template>
-    </el-dialog>
+    </Drawer>
+
+    <Drawer v-model="debugDrawerOpen" title="调试执行" width="600px">
+      <template #eyebrow>
+        <span class="drawer-note">{{ skillDetail?.executorType || 'executable' }} · 直接对当前 Skill 发起一次调试调用</span>
+      </template>
+
+      <div class="debug-form">
+        <label class="form-field">
+          <span class="form-label">问题</span>
+          <TextArea
+            v-model="debugForm.question"
+            :rows="3"
+            :max-rows="5"
+            placeholder="例如：基于这个 skill 的规则，给出一个实现建议。"
+            aria-label="调试问题"
+          />
+        </label>
+
+        <template v-if="hasDebugSchema">
+          <div class="debug-grid">
+            <div
+              v-for="field in debugSchemaFields"
+              :key="field.key"
+              class="schema-field"
+              :class="{ 'debug-span-2': field.type !== 'boolean' && !field.enumValues }"
+            >
+              <span class="schema-label">
+                {{ field.title }}
+                <span v-if="field.required" class="schema-required">*</span>
+              </span>
+              <span v-if="field.description" class="schema-description">{{ field.description }}</span>
+              <span v-if="field.tipText" class="schema-tip">{{ field.tipText }}</span>
+
+              <SelectMenu
+                v-if="field.enumValues"
+                :model-value="debugSchemaValues[field.key]"
+                :options="field.enumValues.map((value) => ({ value, label: String(value) }))"
+                :label="field.title"
+                @update:model-value="(value) => { debugSchemaValues[field.key] = value; clearDebugValidationError(field.key) }"
+              />
+              <Switch
+                v-else-if="field.type === 'boolean'"
+                :model-value="Boolean(debugSchemaValues[field.key])"
+                :label="field.title"
+                @update:model-value="(value) => { debugSchemaValues[field.key] = value; clearDebugValidationError(field.key) }"
+              />
+              <TextField
+                v-else-if="field.type === 'number' || field.type === 'integer'"
+                :model-value="String(debugSchemaValues[field.key] ?? '')"
+                type="number"
+                :aria-label="field.title"
+                @update:model-value="(value) => { debugSchemaValues[field.key] = value; clearDebugValidationError(field.key) }"
+              />
+              <TextField
+                v-else
+                :model-value="String(debugSchemaValues[field.key] ?? '')"
+                :aria-label="field.title"
+                @update:model-value="(value) => { debugSchemaValues[field.key] = value; clearDebugValidationError(field.key) }"
+              />
+
+              <span v-if="debugValidationErrors[field.key]" class="schema-error">
+                {{ debugValidationErrors[field.key] }}
+              </span>
+            </div>
+
+            <div class="debug-span-2 preview-block">
+              <span class="debug-result-label">参数预览</span>
+              <CodeBlock :code="generatedArgumentsPreview" language="json" max-height="220px" />
+            </div>
+          </div>
+        </template>
+
+        <label v-else class="form-field">
+          <span class="form-label">参数 JSON</span>
+          <TextArea
+            v-model="debugForm.argumentsText"
+            class="mono-area"
+            :rows="4"
+            :max-rows="8"
+            placeholder='例如：{"language":"java","mode":"review"}'
+            aria-label="调试参数 JSON"
+          />
+        </label>
+
+        <div class="debug-actions">
+          <Button variant="primary" size="sm" :loading="debugging" @click="runSkillDebug">调试执行</Button>
+          <Button variant="secondary" size="sm" :loading="savingDebugSample" @click="saveDebugSample">
+            保存为样例
+          </Button>
+          <Button variant="ghost" size="sm" @click="resetDebugForm">清空</Button>
+        </div>
+
+        <div v-if="debugResult" class="debug-result">
+          <div class="debug-result-section">
+            <span class="debug-result-label">摘要</span>
+            <p>{{ debugResult.summary || '-' }}</p>
+          </div>
+          <div class="debug-result-section">
+            <span class="debug-result-label">输出</span>
+            <CodeBlock :code="debugResult.output || '-'" language="text" max-height="260px" />
+          </div>
+          <div class="debug-result-section">
+            <span class="debug-result-label">Trace</span>
+            <CodeBlock :code="formatDebugTrace(debugResult.trace)" language="json" max-height="260px" />
+          </div>
+        </div>
+      </div>
+    </Drawer>
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { skillApi } from '@/api'
+import { confirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
+import { formatDate } from '@/utils/format'
+import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import SplitPane from '@/components/admin/SplitPane.vue'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import StatusDot from '@/ui/StatusDot.vue'
+import TextField from '@/ui/TextField.vue'
+import TextArea from '@/ui/TextArea.vue'
+import SelectMenu from '@/ui/SelectMenu.vue'
+import Switch from '@/ui/Switch.vue'
+import Spinner from '@/ui/Spinner.vue'
+import Skeleton from '@/ui/Skeleton.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+import DescriptionList from '@/ui/DescriptionList.vue'
+import Accordion from '@/ui/Accordion.vue'
+import CodeBlock from '@/ui/CodeBlock.vue'
+import KebabMenu from '@/ui/KebabMenu.vue'
+import Drawer from '@/ui/Drawer.vue'
+
+const toast = useToast()
 
 const skills = ref([])
 const skillSearchKeyword = ref('')
 const selectedSkillName = ref('')
 const skillDetail = ref(null)
 const detailLoading = ref(false)
+const listLoading = ref(false)
+const listError = ref('')
+const detailError = ref('')
+let listRequestId = 0
+let detailRequestId = 0
 const reloading = ref(false)
 const importing = ref(false)
 const saving = ref(false)
-const deleting = ref(false)
 const debugging = ref(false)
 const savingDebugSample = ref(false)
 
-const editorDialogVisible = ref(false)
+const editorDrawerOpen = ref(false)
 const editorMode = ref('create')
-const importDialogVisible = ref(false)
+const importDrawerOpen = ref(false)
+const debugDrawerOpen = ref(false)
 const editingOriginalName = ref('')
+const fileInputRef = ref(null)
+const contentOpen = ref([])
 
 const editorForm = reactive({
   name: '',
@@ -368,11 +438,22 @@ const debugSchemaValues = reactive({})
 const debugResult = ref(null)
 const debugValidationErrors = ref({})
 
+const detailMenuItems = [
+  { key: 'edit', label: '编辑' },
+  { key: 'delete', label: '删除', danger: true, separatorBefore: true }
+]
+
+const contentItems = computed(() => [
+  {
+    key: 'content',
+    title: 'Skill 内容',
+    hint: `${(skillDetail.value?.content || '').length} 字符`
+  }
+])
+
 const filteredSkills = computed(() => {
   const keyword = skillSearchKeyword.value.trim().toLowerCase()
-  if (!keyword) {
-    return skills.value
-  }
+  if (!keyword) return skills.value
   return skills.value.filter((skill) => {
     return [skill.name, skill.title, skill.description]
       .filter(Boolean)
@@ -380,10 +461,39 @@ const filteredSkills = computed(() => {
   })
 })
 
-function parseSchemaDefinition(schemaText) {
-  if (!schemaText || !schemaText.trim()) {
-    return null
+const detailMetaItems = computed(() => {
+  const detail = skillDetail.value
+  if (!detail) return []
+  const items = [
+    { label: '来源', value: detail.sourcePath || '—' },
+    { label: 'Tool Name', value: detail.toolName || '—', mono: true },
+    { label: 'Executor', value: detail.executorType || '—', mono: true }
+  ]
+  if (detail.createdAt) {
+    items.push({ label: '创建时间', value: formatDate(detail.createdAt, { withTime: true }) })
   }
+  if (detail.updatedAt) {
+    items.push({ label: '更新时间', value: formatDate(detail.updatedAt, { withTime: true }) })
+  }
+  return items
+})
+
+const schemaSummary = computed(() => {
+  const raw = skillDetail.value?.debugArgumentsSchemaJson
+  if (!raw || !String(raw).trim()) return '未定义参数 Schema'
+  try {
+    const schema = parseSchemaDefinition(raw)
+    if (!schema) return 'Schema 不是 object 结构'
+    const fields = debugSchemaFields.value.length
+    const required = new Set(schema.required || []).size
+    return `${fields} 个字段 · ${required} 个必填`
+  } catch {
+    return 'Schema JSON 格式不正确'
+  }
+})
+
+function parseSchemaDefinition(schemaText) {
+  if (!schemaText || !schemaText.trim()) return null
   const parsed = JSON.parse(schemaText)
   if (!parsed || parsed.type !== 'object' || typeof parsed.properties !== 'object') {
     return null
@@ -462,23 +572,17 @@ function syncDebugFormFromDetail() {
 
 function coerceSchemaValue(field, value) {
   if (field.type === 'number' || field.type === 'integer') {
-    if (value === '' || value === null || value === undefined) {
-      return null
-    }
+    if (value === '' || value === null || value === undefined) return null
     const numericValue = Number(value)
     return Number.isFinite(numericValue) ? numericValue : null
   }
-  if (field.type === 'boolean') {
-    return Boolean(value)
-  }
+  if (field.type === 'boolean') return Boolean(value)
   return value ?? ''
 }
 
 function buildFieldTipText(definition, required) {
   const tips = []
-  if (required) {
-    tips.push('Required')
-  }
+  if (required) tips.push('Required')
   if (Array.isArray(definition?.enum) && definition.enum.length) {
     tips.push(`Options: ${definition.enum.join(' / ')}`)
   }
@@ -502,36 +606,25 @@ function buildFieldTipText(definition, required) {
   }
   return tips.join('  |  ')
 }
+
 function clearDebugValidationError(fieldKey) {
-  if (!fieldKey || !debugValidationErrors.value[fieldKey]) {
-    return
-  }
+  if (!fieldKey || !debugValidationErrors.value[fieldKey]) return
   const nextErrors = { ...debugValidationErrors.value }
   delete nextErrors[fieldKey]
   debugValidationErrors.value = nextErrors
 }
 
 function buildDefaultSchemaValue(field) {
-  if (field.defaultValue !== undefined && field.defaultValue !== null) {
-    return field.defaultValue
-  }
-  if (field.enumValues?.length) {
-    return field.enumValues[0]
-  }
-  if (field.type === 'boolean') {
-    return false
-  }
-  if (field.type === 'number' || field.type === 'integer') {
-    return 0
-  }
+  if (field.defaultValue !== undefined && field.defaultValue !== null) return field.defaultValue
+  if (field.enumValues?.length) return field.enumValues[0]
+  if (field.type === 'boolean') return false
+  if (field.type === 'number' || field.type === 'integer') return 0
   return ''
 }
 
 function hydrateDebugSchemaValues() {
   Object.keys(debugSchemaValues).forEach((key) => delete debugSchemaValues[key])
-  if (!hasDebugSchema.value) {
-    return
-  }
+  if (!hasDebugSchema.value) return
 
   let parsedArguments = {}
   if (debugForm.argumentsText.trim()) {
@@ -551,35 +644,54 @@ function hydrateDebugSchemaValues() {
 }
 
 function normalizeImportedName(fileName) {
-  return String(fileName || '')
-    .replace(/\.md$/i, '')
-    .trim()
+  return String(fileName || '').replace(/\.md$/i, '').trim()
 }
 
 async function loadSkills(preferredName = '') {
-  const response = await skillApi.list()
-  skills.value = response.data || []
-  const nextName = preferredName || selectedSkillName.value || skills.value[0]?.name || ''
-  selectedSkillName.value = nextName
-  if (nextName) {
-    await selectSkill(nextName)
-  } else {
-    skillDetail.value = null
+  const requestId = ++listRequestId
+  listLoading.value = true
+  listError.value = ''
+  try {
+    const response = await skillApi.list()
+    if (requestId !== listRequestId) return
+    skills.value = response.data || []
+    const nextName = preferredName || selectedSkillName.value || skills.value[0]?.name || ''
+    selectedSkillName.value = nextName
+    if (nextName) {
+      await selectSkill(nextName)
+    } else {
+      skillDetail.value = null
+    }
+  } catch (error) {
+    if (requestId !== listRequestId) return
+    listError.value = error.message || '加载 Skill 列表失败'
+  } finally {
+    if (requestId === listRequestId) {
+      listLoading.value = false
+    }
   }
 }
 
 async function selectSkill(name) {
   if (!name) return
+  const requestId = ++detailRequestId
   selectedSkillName.value = name
   detailLoading.value = true
+  detailError.value = ''
   try {
     const response = await skillApi.getDetail(name)
+    if (requestId !== detailRequestId || selectedSkillName.value !== name) return
     skillDetail.value = response.data || null
+    contentOpen.value = []
     syncDebugFormFromDetail()
   } catch (error) {
-    ElMessage.error(error.message || '加载 skill 详情失败')
+    if (requestId !== detailRequestId || selectedSkillName.value !== name) return
+    skillDetail.value = null
+    detailError.value = error.message || '加载 skill 详情失败'
   } finally {
-    detailLoading.value = false
+    if (requestId === detailRequestId) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -588,9 +700,9 @@ async function reloadSkills() {
   try {
     await skillApi.reload()
     await loadSkills(selectedSkillName.value)
-    ElMessage.success('Skills 已重新加载')
+    toast.success('Skills 已重新加载')
   } catch (error) {
-    ElMessage.error(error.message || '重新加载 skills 失败')
+    toast.error(error.message || '重新加载 skills 失败')
   } finally {
     reloading.value = false
   }
@@ -600,13 +712,11 @@ function openCreateDialog() {
   editorMode.value = 'create'
   editingOriginalName.value = ''
   resetEditorForm()
-  editorDialogVisible.value = true
+  editorDrawerOpen.value = true
 }
 
 function openEditDialog() {
-  if (!skillDetail.value) {
-    return
-  }
+  if (!skillDetail.value) return
   editorMode.value = 'edit'
   editingOriginalName.value = skillDetail.value.name
   editorForm.name = skillDetail.value.name || ''
@@ -617,22 +727,23 @@ function openEditDialog() {
   editorForm.debugArgumentsSchemaJson = skillDetail.value.debugArgumentsSchemaJson || ''
   editorForm.content = skillDetail.value.content || ''
   editorForm.overwrite = false
-  editorDialogVisible.value = true
+  editorDrawerOpen.value = true
 }
 
 async function submitEditor() {
   if (!editorForm.name.trim()) {
-    ElMessage.warning('请先填写 Skill 名称')
+    toast.warning('请先填写 Skill 名称')
     return
   }
   if (editorForm.debugArgumentsSchemaJson.trim()) {
     try {
       parseSchemaDefinition(editorForm.debugArgumentsSchemaJson)
-    } catch (error) {
-      ElMessage.error('参数 Schema JSON 格式不正确')
+    } catch {
+      toast.error('参数 Schema JSON 格式不正确')
       return
     }
   }
+
   saving.value = true
   try {
     const payload = {
@@ -650,58 +761,55 @@ async function submitEditor() {
     const response = editorMode.value === 'create'
       ? await skillApi.create(payload)
       : await skillApi.update(editingOriginalName.value, payload)
-    editorDialogVisible.value = false
+    editorDrawerOpen.value = false
     await loadSkills(response.data?.name || payload.name)
-    ElMessage.success(editorMode.value === 'create' ? 'Skill 已创建' : 'Skill 已更新')
+    toast.success(editorMode.value === 'create' ? 'Skill 已创建' : 'Skill 已更新')
   } catch (error) {
-    ElMessage.error(error.message || (editorMode.value === 'create' ? '创建 skill 失败' : '更新 skill 失败'))
+    toast.error(error.message || (editorMode.value === 'create' ? '创建 skill 失败' : '更新 skill 失败'))
   } finally {
     saving.value = false
   }
 }
 
 async function deleteCurrentSkill() {
-  if (!skillDetail.value?.name) {
-    return
-  }
-  await ElMessageBox.confirm(
-    `确定删除 skill “${skillDetail.value.name}” 吗？这会删除对应目录下的 SKILL.md。`,
-    '删除 Skill',
-    {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    }
-  )
-  deleting.value = true
+  if (!skillDetail.value?.name) return
+  const ok = await confirm({
+    title: '删除 Skill',
+    message: `确定删除 skill “${skillDetail.value.name}” 吗？这会删除对应目录下的 SKILL.md。`,
+    confirmText: '删除',
+    tone: 'danger'
+  })
+  if (!ok) return
+
   try {
     const deletedName = skillDetail.value.name
     await skillApi.delete(deletedName)
     selectedSkillName.value = ''
     skillDetail.value = null
     await loadSkills('')
-    ElMessage.success(`Skill ${deletedName} 已删除`)
+    toast.success(`Skill ${deletedName} 已删除`)
   } catch (error) {
-    ElMessage.error(error.message || '删除 skill 失败')
-  } finally {
-    deleting.value = false
+    toast.error(error.message || '删除 skill 失败')
   }
 }
 
-function handleImportSelect(uploadFile) {
-  const file = uploadFile?.raw
-  if (!file) {
-    return
-  }
+function triggerImport() {
+  fileInputRef.value?.click()
+}
+
+function onImportFileChange(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
   pendingImport.file = file
   pendingImport.fileName = file.name
   pendingImport.name = normalizeImportedName(file.name)
   pendingImport.overwrite = false
-  importDialogVisible.value = true
+  importDrawerOpen.value = true
 }
 
 function clearPendingImport() {
-  importDialogVisible.value = false
+  importDrawerOpen.value = false
   pendingImport.file = null
   pendingImport.fileName = ''
   pendingImport.name = ''
@@ -710,7 +818,7 @@ function clearPendingImport() {
 
 async function confirmImport() {
   if (!pendingImport.file) {
-    ElMessage.warning('请先选择要导入的文件')
+    toast.warning('请先选择要导入的文件')
     return
   }
   importing.value = true
@@ -723,12 +831,18 @@ async function confirmImport() {
     const created = response.data
     clearPendingImport()
     await loadSkills(created?.name || '')
-    ElMessage.success('Skill 已导入')
+    toast.success('Skill 已导入')
   } catch (error) {
-    ElMessage.error(error.message || '导入 skill 失败')
+    toast.error(error.message || '导入 skill 失败')
   } finally {
     importing.value = false
   }
+}
+
+function openDebugDrawer() {
+  if (!skillDetail.value?.executable) return
+  syncDebugFormFromDetail()
+  debugDrawerOpen.value = true
 }
 
 function parseDebugArguments() {
@@ -743,9 +857,7 @@ function parseDebugArguments() {
     return result
   }
   const text = debugForm.argumentsText.trim()
-  if (!text) {
-    return {}
-  }
+  if (!text) return {}
   return JSON.parse(text)
 }
 
@@ -813,22 +925,21 @@ function formatDebugTrace(trace) {
 }
 
 async function runSkillDebug() {
-  if (!skillDetail.value?.name) {
-    return
-  }
+  if (!skillDetail.value?.name) return
   if (!debugForm.question.trim()) {
-    ElMessage.warning('请先填写调试问题')
+    toast.warning('请先填写调试问题')
     return
   }
+
   let argumentsPayload = {}
   try {
     if (hasDebugSchema.value && !validateSchemaArguments()) {
-      ElMessage.warning('请先修正参数表单中的校验问题')
+      toast.warning('请先修正参数表单中的校验问题')
       return
     }
     argumentsPayload = parseDebugArguments()
-  } catch (error) {
-    ElMessage.error('参数 JSON 格式不正确')
+  } catch {
+    toast.error('参数 JSON 格式不正确')
     return
   }
 
@@ -839,32 +950,30 @@ async function runSkillDebug() {
       arguments: argumentsPayload
     })
     debugResult.value = response.data || null
-    ElMessage.success('Skill 调试执行完成')
+    toast.success('Skill 调试执行完成')
   } catch (error) {
-    ElMessage.error(error.message || '调试执行失败')
+    toast.error(error.message || '调试执行失败')
   } finally {
     debugging.value = false
   }
 }
 
 async function saveDebugSample() {
-  if (!skillDetail.value?.name) {
-    return
-  }
+  if (!skillDetail.value?.name) return
   if (!debugForm.question.trim() && !debugForm.argumentsText.trim() && !hasDebugSchema.value) {
-    ElMessage.warning('请先填写调试样例')
+    toast.warning('请先填写调试样例')
     return
   }
 
   let parsedArguments = {}
   try {
     if (hasDebugSchema.value && !validateSchemaArguments()) {
-      ElMessage.warning('请先修正参数表单中的校验问题')
+      toast.warning('请先修正参数表单中的校验问题')
       return
     }
     parsedArguments = parseDebugArguments()
-  } catch (error) {
-    ElMessage.error('参数 JSON 格式不正确')
+  } catch {
+    toast.error('参数 JSON 格式不正确')
     return
   }
 
@@ -884,306 +993,288 @@ async function saveDebugSample() {
     })
     skillDetail.value = response.data || skillDetail.value
     syncDebugFormFromDetail()
-    ElMessage.success('调试样例已保存')
+    toast.success('调试样例已保存')
   } catch (error) {
-    ElMessage.error(error.message || '保存调试样例失败')
+    toast.error(error.message || '保存调试样例失败')
   } finally {
     savingDebugSample.value = false
   }
+}
+
+function handleDetailMenu(command) {
+  if (command === 'edit') openEditDialog()
+  if (command === 'delete') deleteCurrentSkill()
 }
 
 onMounted(async () => {
   try {
     await loadSkills()
   } catch (error) {
-    ElMessage.error(error.message || '初始化 skill 页面失败')
+    toast.error(error.message || '初始化 skill 页面失败')
   }
 })
 </script>
 
 <style scoped>
-.skill-page {
+.skill-workspace {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.skill-list-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--stroke-subtle);
+}
+
+.skill-list-toolbar :deep(.ui-field) {
+  flex: 1;
+}
+
+.skill-list-count {
+  flex: none;
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.skill-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-hover) var(--ease-standard),
+    border-color var(--dur-hover) var(--ease-standard);
+}
+
+.skill-item:hover {
+  background: var(--surface-2);
+}
+
+.skill-item.is-selected {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: var(--elevation-inset-accent);
+}
+
+.skill-item__top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.skill-item__top strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.skill-item__desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 14px;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.skill-item__meta {
+  display: flex;
+  gap: 6px;
+  padding-left: 14px;
+  flex-wrap: wrap;
+}
+
+.skill-item__meta code {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+
+.skill-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.skill-shell {
-  height: 100%;
-  min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 16px;
-  padding: 16px;
-  border-radius: 24px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(246, 250, 255, 0.98));
-  border: 1px solid rgba(198, 212, 230, 0.55);
+.skill-detail-loading {
+  padding: 16px 20px;
 }
 
-.skill-toolbar {
+.skill-detail-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(191, 210, 230, 0.42);
+  flex: none;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.toolbar-copy h1 {
-  margin: 0 0 8px;
-  font-size: 24px;
-  color: var(--text-primary);
-}
-
-.toolbar-copy p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 13px;
-}
-
-.skill-toolbar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.skill-upload {
-  display: inline-flex;
-}
-
-.skill-layout {
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
-  gap: 16px;
-}
-
-.skill-list-panel,
-.skill-detail-panel {
-  min-height: 0;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(194, 211, 228, 0.4);
-  padding: 16px;
-}
-
-.skill-list-panel {
+.skill-detail-title {
   display: flex;
   flex-direction: column;
-}
-
-.skill-list-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.skill-list-header small {
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
-.skill-search {
-  margin-bottom: 12px;
-}
-
-.skill-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow: auto;
-  contain: layout;
-}
-
-.skill-item {
-  border: 1px solid rgba(209, 221, 235, 0.7);
-  border-radius: 12px;
-  background: rgba(247, 250, 255, 0.96);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-  content-visibility: auto;
-  contain-intrinsic-size: 96px;
-}
-
-.skill-item.active {
-  background: linear-gradient(135deg, rgba(225, 238, 255, 0.98), rgba(239, 246, 255, 0.96));
-  border-color: rgba(180, 203, 230, 0.72);
-}
-
-.skill-item-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.skill-item strong {
-  color: var(--text-primary);
-  font-size: 13px;
-}
-
-.skill-item span {
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.skill-item-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.skill-item code,
-.skill-name-code,
-.meta-card code {
-  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
-}
-
-.skill-item code {
-  color: var(--text-muted);
-  font-size: 11px;
-  padding: 3px 6px;
-  border-radius: 8px;
-  background: rgba(236, 243, 250, 0.92);
-}
-
-.skill-empty,
-.skill-detail-empty {
-  display: grid;
-  place-items: center;
-  min-height: 180px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  text-align: center;
-}
-
-.skill-detail-panel {
-  overflow: auto;
-}
-
-.skill-detail-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  align-items: flex-start;
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  padding-bottom: 12px;
-  margin-bottom: 4px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.88));
-}
-
-.detail-title-block {
+  gap: 4px;
   min-width: 0;
 }
 
-.detail-title-row {
+.skill-detail-title h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.skill-detail-badges {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   flex-wrap: wrap;
-  margin-bottom: 8px;
 }
 
-.skill-detail-header h2 {
-  margin: 0;
-  font-size: 22px;
-  color: var(--text-primary);
+.skill-name {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
-.skill-detail-header p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 13px;
-  line-height: 1.6;
+.skill-detail-title p {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+  line-height: 1.55;
 }
 
-.skill-name-code {
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: rgba(236, 243, 250, 0.92);
-  color: var(--text-muted);
-  font-size: 11px;
+.skill-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
-.meta-grid {
-  margin-top: 16px;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.meta-card {
+.skill-detail-body {
   display: flex;
   flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.skill-schema {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(247, 250, 255, 0.96);
-  border: 1px solid rgba(209, 221, 235, 0.7);
-  content-visibility: auto;
-  contain-intrinsic-size: 90px;
 }
 
-.meta-card span {
-  color: var(--text-muted);
-  font-size: 12px;
+.skill-section-label {
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 
-.meta-card code {
-  color: var(--text-primary);
-  font-size: 11px;
-  word-break: break-all;
+.skill-schema__summary {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
-.detail-actions {
-  margin-top: 16px;
+.skill-hint {
+  padding: 9px 12px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.skill-content-accordion {
+  margin-top: 2px;
+}
+
+.drawer-note {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.editor-form,
+.debug-form {
   display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 16px;
 }
 
-.debug-panel {
-  margin-top: 16px;
-  padding: 16px;
-  border-radius: 12px;
-  background: rgba(247, 250, 255, 0.96);
-  border: 1px solid rgba(209, 221, 235, 0.7);
-  content-visibility: auto;
-  contain-intrinsic-size: 360px;
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
 }
 
-.debug-panel-header {
+.form-field {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.form-switch {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
 }
 
-.debug-panel-header strong {
-  color: var(--text-primary);
-  font-size: 14px;
-}
-
-.debug-panel-header p {
-  margin: 6px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
+.mono-area {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
 }
 
 .debug-grid {
@@ -1199,150 +1290,101 @@ onMounted(async () => {
 .schema-field {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .schema-label {
-  color: var(--text-primary);
-  font-size: 12px;
-  font-weight: 700;
+  color: var(--content-primary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.schema-required {
+  margin-left: 3px;
+  color: var(--status-danger);
 }
 
 .schema-description {
-  color: var(--text-muted);
-  font-size: 11px;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
 .schema-tip {
-  color: #8d7b4f;
-  font-size: 11px;
+  color: var(--status-warning);
+  font-size: var(--text-xs);
   line-height: 1.5;
 }
 
-.schema-required {
-  margin-left: 4px;
-  color: var(--danger-color);
-}
-
-.schema-control {
-  width: 100%;
-}
-
 .schema-error {
-  color: var(--danger-color);
-  font-size: 11px;
-  line-height: 1.4;
+  color: var(--status-danger);
+  font-size: var(--text-xs);
 }
 
 .preview-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+}
+
+.debug-result-label {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
 }
 
 .debug-actions {
-  margin-top: 10px;
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .debug-result {
-  margin-top: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
+  padding-top: 4px;
+  border-top: 1px solid var(--stroke-subtle);
 }
 
 .debug-result-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
-.debug-result-label {
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.debug-result-box {
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(209, 221, 235, 0.7);
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.skill-content {
-  margin-top: 16px;
-  content-visibility: auto;
-  contain-intrinsic-size: 320px;
-}
-
-.skill-content pre {
-  margin: 0;
-  padding: 16px 18px;
-  border-radius: 12px;
-  background: rgba(247, 250, 255, 0.96);
-  border: 1px solid rgba(209, 221, 235, 0.7);
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.editor-form {
-  padding-top: 4px;
-}
-
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.form-span-2 {
-  grid-column: 1 / -1;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
+.debug-result-section p {
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  line-height: 1.6;
 }
 
 @media (max-width: 900px) {
-  .skill-layout {
-    grid-template-columns: 1fr;
-  }
-
-  .skill-toolbar {
+  .skill-detail-head {
     flex-direction: column;
-    align-items: stretch;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
   }
 
-  .skill-toolbar-actions {
-    width: 100%;
+  .skill-detail-body {
+    padding: 12px 14px 18px;
   }
 
-  .meta-grid,
+  .skill-list-toolbar {
+    padding: 8px;
+  }
+}
+
+@media (max-width: 720px) {
   .form-grid,
   .debug-grid {
     grid-template-columns: 1fr;
   }
 
-  .form-span-2,
   .debug-span-2 {
     grid-column: auto;
   }
 }
 </style>
-

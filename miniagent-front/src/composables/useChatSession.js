@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
 import { chatApi, docApi, kbApi, skillApi } from '@/api'
+import { useToast } from '@/composables/useToast'
 import {
   extractSessionPreview,
   extractSessionTitle,
@@ -23,6 +23,7 @@ export const DEFAULT_RETRIEVAL_OPTIONS = () => ({
  * 聊天页的会话/知识库/技能/文档状态与加载逻辑。
  */
 export function useChatSession({ route, router, scrollToBottom, feedback }) {
+  const toast = useToast()
   const { resetFeedback, loadFeedbackForMessages } = feedback
 
   const selectedKbId = ref(null)
@@ -33,30 +34,16 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
   const messages = ref([])
   const sessionId = ref('')
   const retrievalOptions = ref(DEFAULT_RETRIEVAL_OPTIONS())
+  const isSessionLoading = ref(false)
 
   let sessionSyncTimer = 0
-
-  const selectedKbModel = computed({
-    get: () => selectedKbId.value ?? NO_KB,
-    set: (value) => {
-      selectedKbId.value = (!value || value === NO_KB) ? null : value
-    }
-  })
+  let sessionLoadEpoch = 0
 
   const currentKnowledgeBaseName = computed(() => {
     return knowledgeBases.value.find((item) => item.id === selectedKbId.value)?.name || '通用助手'
   })
 
   const isKnowledgeBaseMode = computed(() => selectedKbId.value !== null && selectedKbId.value !== undefined)
-
-const toolbarDescription = computed(() => {
-  return isKnowledgeBaseMode.value ? '基于知识库检索结果生成回答' : '通用助手 · 快速对话模式'
-})
-
-  const selectedExecutableSkillCount = computed(() => {
-    const selected = new Set(selectedSkillNames.value)
-    return availableSkills.value.filter((item) => item.executable && selected.has(item.name)).length
-  })
 
   function syncSessionSummary() {
     if (!sessionId.value || !messages.value.length) {
@@ -126,6 +113,10 @@ const toolbarDescription = computed(() => {
     }
 
     const response = await docApi.list(kbId)
+    // 快速切换知识库时，慢请求不能覆盖新库的文档列表
+    if (kbId !== selectedKbId.value) {
+      return
+    }
     const documents = response.data || []
     availableDocuments.value = documents
 
@@ -133,25 +124,48 @@ const toolbarDescription = computed(() => {
     retrievalOptions.value.documentIds = retrievalOptions.value.documentIds.filter((id) => validDocIds.has(id))
   }
 
+  function invalidateSessionLoad() {
+    sessionLoadEpoch += 1
+    isSessionLoading.value = false
+  }
+
   async function loadSessionMessages(targetSessionId) {
     if (!targetSessionId) {
+      invalidateSessionLoad()
       messages.value = []
       sessionId.value = ''
       return
     }
 
-    const response = await chatApi.getMessages(targetSessionId)
-    const historyMessages = (response.data || []).map(normalizeMessage)
-    messages.value = historyMessages
-    sessionId.value = targetSessionId
-    resetFeedback()
-    loadFeedbackForMessages(historyMessages)
+    const epoch = ++sessionLoadEpoch
+    isSessionLoading.value = true
+    try {
+      const response = await chatApi.getMessages(targetSessionId)
+      // 切换会话/发送新消息会让 epoch 前进，慢返回的历史不能覆盖新状态。
+      if (epoch !== sessionLoadEpoch) {
+        return
+      }
+      const historyMessages = (response.data || []).map(normalizeMessage)
+      messages.value = historyMessages
+      sessionId.value = targetSessionId
+      resetFeedback()
+      loadFeedbackForMessages(historyMessages)
 
-    const matchedKbId = response.data?.[0]?.kbId
-    selectedKbId.value = matchedKbId ?? null
+      const matchedKbId = response.data?.[0]?.kbId
+      selectedKbId.value = matchedKbId ?? null
 
-    syncSessionSummary()
-    await scrollToBottom(true)
+      syncSessionSummary()
+      await scrollToBottom(true)
+    } catch (error) {
+      if (epoch !== sessionLoadEpoch) {
+        return
+      }
+      throw error
+    } finally {
+      if (epoch === sessionLoadEpoch) {
+        isSessionLoading.value = false
+      }
+    }
   }
 
   async function initializeSessionFromRoute() {
@@ -162,11 +176,12 @@ const toolbarDescription = computed(() => {
         await loadSessionMessages(routeSessionId)
         return
       } catch (error) {
-        ElMessage.error(error.message || '恢复历史会话失败')
+        toast.error(error.message || '恢复历史会话失败')
         removeRecentSession(routeSessionId)
       }
     }
 
+    invalidateSessionLoad()
     sessionId.value = ''
     messages.value = []
     selectedKbId.value = null
@@ -199,6 +214,7 @@ const toolbarDescription = computed(() => {
   }
 
   function clearSessionState() {
+    invalidateSessionLoad()
     messages.value = []
     sessionId.value = ''
     selectedKbId.value = null
@@ -214,9 +230,13 @@ const toolbarDescription = computed(() => {
       try {
         await fetchDocuments(kbId)
       } catch (error) {
+        // 已切到新知识库时，旧请求的失败不应清空新库的文档列表。
+        if (kbId !== selectedKbId.value) {
+          return
+        }
         availableDocuments.value = []
         retrievalOptions.value.documentIds = []
-        ElMessage.error(error.message || '加载文档列表失败')
+        toast.error(error.message || '加载文档列表失败')
       }
 
       if (messages.value.length) {
@@ -235,11 +255,9 @@ const toolbarDescription = computed(() => {
     messages,
     sessionId,
     retrievalOptions,
-    selectedKbModel,
+    isSessionLoading,
     currentKnowledgeBaseName,
     isKnowledgeBaseMode,
-    toolbarDescription,
-    selectedExecutableSkillCount,
     syncSessionSummary,
     flushSessionSummary,
     fetchKnowledgeBases,
@@ -247,6 +265,7 @@ const toolbarDescription = computed(() => {
     fetchDocuments,
     loadSessionMessages,
     initializeSessionFromRoute,
+    invalidateSessionLoad,
     buildChatPayload,
     resetRetrievalOptions,
     clearSessionState

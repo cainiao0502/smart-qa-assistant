@@ -1,130 +1,74 @@
 <template>
   <section class="chat-page">
-    <div class="chat-shell glass-panel">
-      <header class="chat-toolbar">
-        <div class="toolbar-left">
-          <span class="toolbar-title">
-            <span class="chip-dot"></span>
-            智能问答
-          </span>
-          <span class="toolbar-desc">{{ toolbarDescription }}</span>
-        </div>
+    <ChatHeader
+      :title="headerTitle"
+      @new-chat="startNewChat"
+    />
 
-        <div class="chat-header-actions">
+    <MessageList
+      ref="messageListRef"
+      :messages="messages"
+      :streaming-message="streamingMessage"
+      :streaming-has-content="streamingMessageHasContent"
+      :is-loading="isLoading"
+      :thinking-content="thinkingContent"
+      :thinking-transition="thinkingTransition"
+      :format-date-time="formatDateTime"
+      :render-markdown="renderMarkdown"
+      :render-stream-markdown="renderStreamMarkdown"
+      :feedback-rating="feedbackRating"
+      :prompts="exampleQuestions"
+      @open-run="openRunDetail"
+      @open-sources="openRunDetail($event, 'sources')"
+      @copy="copyMessage"
+      @feedback="submitFeedback"
+      @approval="submitApproval"
+      @select-prompt="useExample"
+    />
 
-          <el-select
-            v-model="selectedKbModel"
-            class="kb-select"
-            placeholder="通用助手（不使用知识库）"
-            clearable
-          >
-            <el-option
-              label="通用助手（不使用知识库）"
-              :value="NO_KB"
-            />
-            <el-option
-              v-for="kb in knowledgeBases"
-              :key="kb.id"
-              :label="kb.name"
-              :value="kb.id"
-            />
-          </el-select>
-
-          <el-button plain class="ghost-btn" @click="toggleRetrievalSettings">
-            <el-icon><Operation /></el-icon>
-            {{ isKnowledgeBaseMode ? '检索设置' : '对话设置' }}
-          </el-button>
-
-          <el-button plain class="ghost-btn" @click="resetConversation">
-            <el-icon><Plus /></el-icon>
-            新对话
-          </el-button>
-        </div>
-      </header>
-
-      <Transition name="retrieval-expand">
-      <RetrievalSettings
-        v-if="showRetrievalSettings"
-        :visible="showRetrievalSettings"
-        :retrieval-options="retrievalOptions"
-        @update:retrieval-options="retrievalOptions = $event"
-        v-model:selected-skill-names="selectedSkillNames"
-        :available-skills="availableSkills"
-        :available-documents="availableDocuments"
-        :is-knowledge-base-mode="isKnowledgeBaseMode"
-        :selected-kb-id="selectedKbId"
-        @reset="resetRetrievalOptions"
-      />
-      </Transition>
-
-      <main ref="messagesContainer" class="chat-main">
-        <ChatEmptyState
-          v-if="!messages.length && !isLoading"
-          :prompts="exampleQuestions"
-          @select="useExample"
-        />
-
-        <section v-else class="message-list">
-          <template v-for="(message, index) in messages" :key="`${message?.role || 'unknown'}-${index}-${message?.createdAt || ''}`">
-            <ChatMessageItem
-              v-if="shouldRenderMessage(message, streamingMessage)"
-              :message="message"
-              :is-streaming="isStreamingMessage(message, streamingMessage)"
-              :thinking-content="thinkingContent"
-              :thinking-transition="thinkingTransition"
-              :format-date-time="formatDateTime"
-              :render-markdown="renderMarkdown"
-              :render-stream-markdown="renderStreamMarkdown"
-              :feedback-rating="feedbackRating"
-              @open-run="openRunDetail"
-              @copy="copyMessage"
-              @feedback="submitFeedback"
-              @approval="submitApproval"
-            />
-          </template>
-
-          <ChatLoadingMessage v-if="isLoading && !streamingMessageHasContent" />
-
-          <div ref="messagesEndRef" class="messages-end-anchor" aria-hidden="true"></div>
-        </section>
-
-        <button
-          v-if="showScrollToBottom"
-          type="button"
-          class="scroll-to-latest-btn"
-          @click="scrollToBottom(true)"
-        >
-          回到底部
-        </button>
-      </main>
-
-      <SteeringBar
-        :visible="isLoading && Boolean(activeRunId)"
-        v-model="steeringDraft"
-        :sending="steeringSending"
-        @send="sendSteering"
-      />
-
-      <ChatInput
-        :question="question"
-        @update:question="question = $event"
+    <div class="chat-footer">
+      <Composer
+        ref="composerRef"
+        v-model:question="question"
         :is-loading="isLoading"
+        :is-session-loading="isSessionLoading"
         :is-knowledge-base-mode="isKnowledgeBaseMode"
-        :current-knowledge-base-name="currentKnowledgeBaseName"
-        :selected-skill-names="selectedSkillNames"
-        :selected-executable-skill-count="selectedExecutableSkillCount"
-        :retrieval-options="retrievalOptions"
-        :session-id="sessionId"
-        @send="sendMessage"
+        :kb-name="currentKnowledgeBaseName"
+        :context-summary="contextSummary"
+        :steering="steeringDraft"
+        :steering-sending="steeringSending"
+        :steering-visible="isLoading && Boolean(activeRunId)"
+        @update:steering="steeringDraft = $event"
+        @send="handleSend"
+        @send-steering="sendSteering"
         @stop="stopGenerating"
+        @open-context="contextOpen = true"
       />
     </div>
 
-    <RunDetailDialog
-      v-model:visible="runDetailDialogVisible"
+    <ContextDrawer
+      v-model="contextOpen"
+      :knowledge-bases="knowledgeBases"
+      :selected-kb-id="selectedKbId"
+      :retrieval-options="retrievalOptions"
+      :selected-skill-names="selectedSkillNames"
+      :available-skills="availableSkills"
+      :available-documents="availableDocuments"
+      :is-knowledge-base-mode="isKnowledgeBaseMode"
+      @update:selected-kb-id="selectedKbId = $event"
+      @update:retrieval-options="retrievalOptions = $event"
+      @update:selected-skill-names="selectedSkillNames = $event"
+      @reset="resetRetrievalOptions"
+    />
+
+    <RunInspectorDrawer
+      v-model="runInspectorOpen"
       :loading="runDetailLoading"
       :resuming="runDetailResuming"
       :detail="runDetail"
+      :references="inspectorMessage?.references || []"
+      :retrieval-config="inspectorMessage?.retrievalConfig || null"
+      :initial-tab="inspectorInitialTab"
       @resume="resumeRunFromDetail"
     />
   </section>
@@ -133,54 +77,42 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { chatApi } from '@/api'
-import { consumeStreamResponse, extractResponseError } from '@/api/sse'
-import RunDetailDialog from '@/components/RunDetailDialog.vue'
-import RetrievalSettings from '@/components/RetrievalSettings.vue'
-import ChatInput from '@/components/ChatInput.vue'
-import ChatEmptyState from '@/components/chat/ChatEmptyState.vue'
-import ChatLoadingMessage from '@/components/chat/ChatLoadingMessage.vue'
-import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
-import SteeringBar from '@/components/chat/SteeringBar.vue'
-import { useExecutionTasks } from '@/composables/useExecutionTasks'
+import { useToast } from '@/composables/useToast'
+import ChatHeader from '@/components/chat/ChatHeader.vue'
+import MessageList from '@/components/chat/MessageList.vue'
+import Composer from '@/components/chat/Composer.vue'
+import ContextDrawer from '@/components/chat/ContextDrawer.vue'
+import RunInspectorDrawer from '@/components/chat/RunInspectorDrawer.vue'
 import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 import { useStreamingEngine } from '@/composables/useStreamingEngine'
-import { useSmoothScroller } from '@/composables/useSmoothScroller'
 import { useThinkingTransition } from '@/composables/useThinkingTransition'
 import { useChatFeedback } from '@/composables/useChatFeedback'
-import { NO_KB, useChatSession } from '@/composables/useChatSession'
+import { useChatSession } from '@/composables/useChatSession'
 import { useChatRunDetail } from '@/composables/useChatRunDetail'
 import { useChatStream } from '@/composables/useChatStream'
-import {
-  formatDateTime,
-  isStreamingMessage,
-  shouldRenderMessage
-} from '@/utils/chatMessage'
+import { formatDateTime } from '@/utils/chatMessage'
 import { copyMessage, submitApproval } from '@/utils/chatActions'
-import {
-  CopyDocument,
-  Operation,
-  Plus,
-  User
-} from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
 
 const question = ref('')
 const isLoading = ref(false)
-const messagesContainer = ref(null)
-const messagesEndRef = ref(null)
 const isSendingFirstMessage = ref(false)
 const streamingMessage = ref(null)
-const showRetrievalSettings = ref(false)
 const activeRunId = ref('')
 const steeringDraft = ref('')
 const steeringSending = ref(false)
+const messageListRef = ref(null)
+const composerRef = ref(null)
+const inspectorMessage = ref(null)
+const inspectorInitialTab = ref('overview')
 
 const feedback = useChatFeedback()
 const { feedbackRating, submitFeedback } = feedback
+
 const {
   selectedKbId,
   selectedSkillNames,
@@ -190,11 +122,9 @@ const {
   messages,
   sessionId,
   retrievalOptions,
-  selectedKbModel,
+  isSessionLoading,
   currentKnowledgeBaseName,
   isKnowledgeBaseMode,
-  toolbarDescription,
-  selectedExecutableSkillCount,
   syncSessionSummary,
   flushSessionSummary,
   fetchKnowledgeBases,
@@ -207,16 +137,20 @@ const {
 } = useChatSession({ route, router, scrollToBottom, feedback })
 
 const {
-  runDetailDialogVisible,
+  runInspectorOpen,
   runDetailLoading,
   runDetailResuming,
   runDetail,
-  openRunDetail,
+  openRunDetail: requestOpenRunDetail,
   openRunDetailById,
   resumeRunFromDetail
 } = useChatRunDetail({ route, router, sessionId, reloadSession: loadSessionMessages })
 
-const { sortAgentSteps } = useExecutionTasks()
+function openRunDetail(message, initialTab = 'overview') {
+  inspectorMessage.value = message || null
+  inspectorInitialTab.value = initialTab
+  requestOpenRunDetail(message)
+}
 
 const exampleQuestions = [
   { title: '快速开始', text: '这个知识库能帮我解决哪些典型问题？' },
@@ -233,15 +167,8 @@ const {
   resetStreamCache
 } = useMarkdownRenderer()
 
-// Streaming engine composables
 const streamingEngine = useStreamingEngine({ normalSpeed: 2, fastSpeed: 7, fastThreshold: 100, latencyThreshold: 200 })
-const smoothScroller = useSmoothScroller()
 const thinkingTransition = useThinkingTransition()
-
-const showScrollToBottom = smoothScroller.showScrollToBottom
-
-let scrollStateFrame = 0
-
 const thinkingContent = thinkingTransition.thinkingContent
 
 const { sendMessage, stopGenerating } = useChatStream({
@@ -262,26 +189,72 @@ const { sendMessage, stopGenerating } = useChatStream({
   scrollToBottom,
   syncSessionSummary,
   buildChatPayload,
-  sortAgentSteps
+  sortAgentSteps: (steps) => [...steps].sort((a, b) => (a?.stepIndex ?? 0) - (b?.stepIndex ?? 0))
 })
 
-function toggleRetrievalSettings() {
-  showRetrievalSettings.value = !showRetrievalSettings.value
+const headerTitle = computed(() => {
+  const firstUser = messages.value.find((message) => message.role === 'user')
+  const text = firstUser?.content?.replace(/\s+/g, ' ').trim()
+  if (!text) return '新对话'
+  return text.length > 30 ? `${text.slice(0, 30)}…` : text
+})
+
+const contextSummary = computed(() => {
+  const parts = []
+  if (isKnowledgeBaseMode.value) {
+    parts.push(`TopK ${retrievalOptions.value.topK}`)
+  }
+  if (selectedSkillNames.value.length) {
+    parts.push(`${selectedSkillNames.value.length} Skill`)
+  }
+  if (retrievalOptions.value.documentIds.length) {
+    parts.push(`${retrievalOptions.value.documentIds.length} 文档`)
+  }
+  return parts.join(' · ')
+})
+
+const contextOpen = computed({
+  get: () => route.query.panel === 'context',
+  set: (value) => {
+    if (value) {
+      router.replace({ path: '/', query: { ...route.query, panel: 'context' } })
+    } else {
+      const nextQuery = { ...route.query }
+      delete nextQuery.panel
+      router.replace({ path: '/', query: nextQuery })
+    }
+  }
+})
+
+async function scrollToBottom(force = false) {
+  await nextTick()
+  messageListRef.value?.scrollToBottom(Boolean(force))
+}
+
+function handleSend() {
+  if (isSessionLoading.value) {
+    return
+  }
+  sendMessage()
+  nextTick(() => composerRef.value?.focus())
 }
 
 function useExample(text) {
   question.value = text
+  nextTick(() => composerRef.value?.focus())
 }
 
-async function resetConversation() {
+function startNewChat() {
   stopGenerating()
   question.value = ''
   clearSessionState()
-  await router.replace({ path: '/' })
+  inspectorMessage.value = null
+  inspectorInitialTab.value = 'overview'
+  if (route.query.panel || route.query.run || route.query.session) {
+    router.replace({ path: '/' })
+  }
 }
 
-
-// 运行中插话：只投递到服务端队列，由下一轮 Planner 决策前统一采纳
 async function sendSteering() {
   const message = steeringDraft.value.trim()
   if (!message || !activeRunId.value || steeringSending.value) {
@@ -292,19 +265,14 @@ async function sendSteering() {
     await chatApi.steerRun(activeRunId.value, message)
     steeringDraft.value = ''
   } catch (error) {
-    ElMessage.error(error.message || '插话失败')
+    toast.error(error.message || '插话失败')
   } finally {
     steeringSending.value = false
   }
 }
 
-async function scrollToBottom(force = false) {
-  await nextTick()
-  if (force) {
-    smoothScroller.scrollToBottom()
-  } else {
-    smoothScroller.onContentUpdated()
-  }
+function onNewChatEvent() {
+  startNewChat()
 }
 
 watch(
@@ -313,42 +281,37 @@ watch(
     if (value === oldValue) return
     if (isSendingFirstMessage.value && value === sessionId.value) return
     if (value === sessionId.value && (messages.value.length || isLoading.value)) return
+    // 切换会话时先终止在飞流：否则旧流会继续写一条已不在列表里的消息，
+    // 新会话还会继承 isLoading / activeRunId 的中间态。
+    if (isLoading.value) {
+      stopGenerating()
+      activeRunId.value = ''
+    }
     await initializeSessionFromRoute()
   }
 )
 
 watch(
-  () => [messages.value.length, isLoading.value],
-  async () => {
-    await scrollToBottom()
+  () => streamingEngine.displayedContent.value,
+  (content) => {
+    if (!streamingMessage.value || !content) return
+    streamingMessage.value.content = content
   },
   { flush: 'post' }
 )
 
-// Single watcher: sync stream content + trigger scroll together.
-// Merging avoids a second reactive trigger — previously the content write
-// fired a separate watcher just to call onContentUpdated, which already
-// throttles internally (100ms).
-watch(
-  () => streamingEngine.displayedContent.value,
-  (newContent) => {
-    if (!streamingMessage.value || !newContent) {
-      return
-    }
-    streamingMessage.value.content = newContent
-    smoothScroller.onContentUpdated()
-  },
-  { flush: 'post' }
-)
+watch(runInspectorOpen, (open) => {
+  if (!open) {
+    inspectorMessage.value = null
+    inspectorInitialTab.value = 'overview'
+  }
+})
 
 onMounted(async () => {
-  // Bind smooth scroller to messages container
-  if (messagesContainer.value) {
-    smoothScroller.bindContainer(messagesContainer.value)
-  }
+  window.addEventListener('ragent:new-chat', onNewChatEvent)
   try {
     initializeMarkdownRenderer().catch(() => {
-      ElMessage.warning('Markdown 渲染组件加载稍慢，已先使用轻量预览')
+      toast.warning('Markdown 渲染组件加载稍慢，已先使用轻量预览')
     })
     await fetchKnowledgeBases()
     await fetchSkills()
@@ -357,18 +320,36 @@ onMounted(async () => {
       await openRunDetailById(route.query.run)
     }
   } catch (error) {
-    ElMessage.error(error.message || '初始化聊天页面失败')
+    toast.error(error.message || '初始化聊天页面失败')
   }
 })
 
 onBeforeUnmount(() => {
-  smoothScroller.unbind()
-  if (scrollStateFrame) {
-    window.cancelAnimationFrame(scrollStateFrame)
-  }
   flushSessionSummary()
   stopGenerating()
+  window.removeEventListener('ragent:new-chat', onNewChatEvent)
 })
 </script>
 
-<style src="../assets/chat-view.css"></style>
+<style scoped>
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.chat-footer {
+  flex: none;
+  background: var(--surface-2);
+}
+
+.chat-page :deep(.message-row) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+</style>

@@ -4,7 +4,20 @@
     <meta charset="UTF-8">
     <link rel="icon" href="/favicon.ico">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>智能问答 Ragent · 知识助手</title>
+    <meta name="description" content="Ragent · 面向知识库的 Agent / RAG 工作台">
+    <title>Ragent · 知识助手工作台</title>
+    <script>
+      // 首屏前应用主题，避免亮暗切换闪烁；auto 也解析成具体主题
+      (function () {
+        try {
+          var saved = localStorage.getItem('ragent.theme')
+          var theme = saved === 'light' || saved === 'dark'
+            ? saved
+            : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+          document.documentElement.dataset.theme = theme
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>

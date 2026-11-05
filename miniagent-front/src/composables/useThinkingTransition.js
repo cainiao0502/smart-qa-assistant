@@ -15,11 +15,19 @@ export function useThinkingTransition() {
   const showEllipsis = ref(false)
   const isTransitioning = ref(false)
 
-  let ellipsisTimer = null
   let lastThinkingChunkTime = 0
   let ellipsisCheckInterval = null
+  let transitionTimer = null
+
+  function clearTransitionTimer() {
+    if (transitionTimer) {
+      clearTimeout(transitionTimer)
+      transitionTimer = null
+    }
+  }
 
   function startThinking() {
+    clearTransitionTimer()
     phase.value = 'thinking'
     thinkingContent.value = ''
     showEllipsis.value = false
@@ -41,14 +49,18 @@ export function useThinkingTransition() {
     phase.value = 'transitioning'
     isTransitioning.value = true
 
-    // Fade out thinking (200ms), then fade in answer (150ms)
-    setTimeout(() => {
+    // Fade out thinking (200ms), then fade in answer (150ms)。
+    // 定时器必须在 reset 时取消，否则下一次流会停在 answering 而跳过 thinking。
+    clearTransitionTimer()
+    transitionTimer = setTimeout(() => {
+      transitionTimer = null
       phase.value = 'answering'
       isTransitioning.value = false
     }, 200)
   }
 
   function reset() {
+    clearTransitionTimer()
     phase.value = 'idle'
     thinkingContent.value = ''
     showEllipsis.value = false
@@ -75,14 +87,11 @@ export function useThinkingTransition() {
       clearInterval(ellipsisCheckInterval)
       ellipsisCheckInterval = null
     }
-    if (ellipsisTimer) {
-      clearTimeout(ellipsisTimer)
-      ellipsisTimer = null
-    }
   }
 
   onBeforeUnmount(() => {
     stopEllipsisCheck()
+    clearTransitionTimer()
   })
 
   return {

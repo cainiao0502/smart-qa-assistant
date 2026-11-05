@@ -1,5 +1,3 @@
-import { ref } from 'vue'
-
 const executionTaskCache = new WeakMap()
 
 function sortAgentSteps(steps) {
@@ -253,7 +251,17 @@ function resolveExecutionStatus(source) {
   return 'RUNNING'
 }
 
-function buildExecutionTaskCacheSignature(source, steps, explicitPlan, currentActionKey, completedTaskKeys, executionStatus, finalContent) {
+function buildExecutionTaskCacheSignature(
+  source,
+  steps,
+  explicitPlan,
+  currentActionKey,
+  completedTaskKeys,
+  skippedTaskKeys,
+  unresolvedTaskKeys,
+  executionStatus,
+  finalContent
+) {
   const stepSignature = steps.map((step) => [
     step?.stepIndex ?? '',
     step?.stepType ?? '',
@@ -268,6 +276,20 @@ function buildExecutionTaskCacheSignature(source, steps, explicitPlan, currentAc
     task?.description ?? ''
   ].join(':')).join('|')
   const completedSignature = Array.from(completedTaskKeys).join('|')
+  const skippedSignature = Array.from(skippedTaskKeys.entries())
+    .map(([key, reason]) => `${key}:${reason}`)
+    .join('|')
+  const unresolvedSignature = Array.from(unresolvedTaskKeys).join('|')
+  // 计划可能还没落成 step，仅有 toolCalls 更新；签名必须覆盖它，否则会命中旧缓存。
+  const toolSignature = (Array.isArray(source?.toolCalls) ? source.toolCalls : [])
+    .map((tool) => [
+      tool?.toolName ?? '',
+      tool?.status ?? '',
+      tool?.durationMs ?? '',
+      tool?.source ?? ''
+    ].join(':'))
+    .join('|')
+
   return [
     source?.runId ?? '',
     source?.status ?? '',
@@ -275,9 +297,12 @@ function buildExecutionTaskCacheSignature(source, steps, explicitPlan, currentAc
     executionStatus,
     currentActionKey ?? '',
     completedSignature,
+    skippedSignature,
+    unresolvedSignature,
     finalContent ? '1' : '0',
     planSignature,
-    stepSignature
+    stepSignature,
+    toolSignature
   ].join('~')
 }
 
@@ -338,6 +363,8 @@ function buildExecutionTasks(source) {
     explicitPlan,
     currentActionKey,
     completedTaskKeys,
+    skippedTaskKeys,
+    unresolvedTaskKeys,
     executionStatus,
     finalContent
   )
@@ -582,19 +609,6 @@ function getCurrentExecutionTask(source) {
   return tasks[tasks.length - 1] || null
 }
 
-function isCurrentExecutionTask(source, task) {
-  if (!task) {
-    return false
-  }
-  const currentTask = getCurrentExecutionTask(source)
-  return Boolean(currentTask && currentTask.key === task.key)
-}
-
-function getExecutionOrphanTools(source) {
-  const tasks = buildExecutionTasks(source)
-  return tasks[0]?.orphanTools || []
-}
-
 function getToolStatusClass(status) {
   return {
     SUCCESS: 'success',
@@ -646,62 +660,12 @@ function shortRunId(runId) {
   return runId.length <= 16 ? runId : `${runId.slice(0, 12)}...`
 }
 
-function getExecutionSourceId(source) {
-  return source?.runId || source?.createdAt || source?.userGoal || 'execution'
-}
-
-function getTaskExpandStateKey(source, taskKey) {
-  return `${getExecutionSourceId(source)}:${taskKey}`
-}
-
-function getExecutionPanelStateKey(source) {
-  return `${getExecutionSourceId(source)}:panel`
-}
-
 export function useExecutionTasks() {
-  const rawStepExpandState = ref({})
-  const executionPanelExpandState = ref({})
-
-  function isExecutionPanelExpanded(source) {
-    if (!source || typeof source !== 'object') {
-      return false
-    }
-    const stateKey = getExecutionPanelStateKey(source)
-    const stored = executionPanelExpandState.value[stateKey]
-    return stored === undefined ? false : Boolean(stored)
-  }
-
-  function toggleExecutionPanel(source) {
-    const stateKey = getExecutionPanelStateKey(source)
-    executionPanelExpandState.value = {
-      ...executionPanelExpandState.value,
-      [stateKey]: !isExecutionPanelExpanded(source)
-    }
-  }
-
-  function isTaskRawStepsExpanded(source, taskKey) {
-    return Boolean(rawStepExpandState.value[getTaskExpandStateKey(source, taskKey)])
-  }
-
-  function toggleTaskRawSteps(source, taskKey) {
-    const stateKey = getTaskExpandStateKey(source, taskKey)
-    rawStepExpandState.value = {
-      ...rawStepExpandState.value,
-      [stateKey]: !rawStepExpandState.value[stateKey]
-    }
-  }
-
   return {
     buildExecutionTasks,
     getExecutionProgressMeta,
     formatRunUsage,
     getCurrentExecutionTask,
-    isCurrentExecutionTask,
-    getExecutionOrphanTools,
-    isExecutionPanelExpanded,
-    toggleExecutionPanel,
-    isTaskRawStepsExpanded,
-    toggleTaskRawSteps,
     getToolStatusClass,
     formatToolStatus,
     formatToolArguments,

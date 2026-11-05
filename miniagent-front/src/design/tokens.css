@@ -1,0 +1,209 @@
+/* ============================================================
+   Ragent Design Tokens v3 · 暖墨玻璃
+   亮色为默认；[data-theme="dark"] 覆盖全部语义令牌。
+   主题由首屏脚本 / useTheme 始终解析为 light|dark，不再保留媒体查询副本。
+   ============================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* ---------- 表面层级 ---------- */
+  --surface-0: #f3eee2;
+  --surface-1: #f8f4ea;
+  --surface-2: #fcf9f2;
+  --surface-3: #fffdf8;
+  --surface-4: #ffffff;
+  --surface-sunken: #ece6d8;
+
+  /* ---------- 文字 ---------- */
+  --content-primary: #2b2720;
+  --content-secondary: #57503f;
+  --content-muted: #6f6756;
+  --content-inverse: #fbf7ee;
+
+  /* ---------- 边框 ---------- */
+  --stroke-subtle: rgba(58, 48, 34, 0.08);
+  --stroke-default: rgba(58, 48, 34, 0.14);
+  --stroke-strong: rgba(58, 48, 34, 0.24);
+
+  /* ---------- 强调 ---------- */
+  --accent: #a63d2a;
+  --accent-strong: #8c3322;
+  --accent-pressed: #7a2a1b;
+  --accent-soft: rgba(166, 61, 42, 0.08);
+  --accent-soft-hover: rgba(166, 61, 42, 0.14);
+  --accent-contrast: #fbf7ee;
+
+  /* ---------- 状态 ---------- */
+  --status-success: #37603d;
+  --status-success-soft: rgba(55, 96, 61, 0.12);
+  --status-warning: #80520e;
+  --status-warning-soft: rgba(128, 82, 14, 0.12);
+  --status-danger: #a63d2a;
+  --status-danger-soft: rgba(166, 61, 42, 0.1);
+  --status-info: #3e5f8a;
+  --status-info-soft: rgba(62, 95, 138, 0.1);
+
+  /* ---------- 玻璃 ---------- */
+  --glass-bg: rgba(252, 249, 242, 0.66);
+  --glass-bg-strong: rgba(252, 249, 242, 0.82);
+  --glass-border: rgba(255, 255, 255, 0.55);
+  --glass-blur: 14px;
+  --glass-saturate: 125%;
+
+  /* ---------- 遮罩与媒体 ---------- */
+  --scrim: rgba(23, 20, 15, 0.3);
+  --scrim-soft: rgba(23, 20, 15, 0.35);
+  --scrim-strong: rgba(23, 20, 15, 0.42);
+  --media-page: #ffffff;
+
+  /* ---------- 阴影 ---------- */
+  --elevation-1: 0 1px 2px rgba(58, 48, 34, 0.06);
+  --elevation-2: 0 6px 20px rgba(58, 48, 34, 0.1);
+  --elevation-3: 0 16px 40px rgba(40, 33, 22, 0.16);
+  --elevation-inset-accent: inset 2px 0 0 var(--accent);
+
+  /* ---------- 字体 ---------- */
+  --font-sans: "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei",
+    "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-serif: "Noto Serif SC", "Source Han Serif SC", "STZhongsong", "SimSun", serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+
+  /* ---------- 字阶 ---------- */
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-body: 15px;
+  --text-lg: 16px;
+  --text-subhead: 17px;
+  --text-heading: 19px;
+  --text-xl: 20px;
+  --text-title: 22px;
+  --text-2xl: 24px;
+  --text-display: 26px;
+  --text-3xl: 30px;
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* ---------- 间距（4px 网格） ---------- */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 12px;
+  --space-6: 16px;
+  --space-7: 20px;
+  --space-8: 24px;
+  --space-9: 32px;
+  --space-10: 40px;
+  --space-11: 48px;
+  --space-12: 64px;
+
+  /* ---------- 圆角 ---------- */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* ---------- 动效 ---------- */
+  --dur-press: 120ms;
+  --dur-hover: 150ms;
+  --dur-pop: 200ms;
+  --dur-page: 180ms;
+  --dur-modal: 280ms;
+  --dur-drawer: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --spring-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* ---------- Z 轴 ---------- */
+  --z-sticky: 10;
+  --z-dropdown: 20;
+  --z-topbar: 30;
+  --z-drawer: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-command: 80;
+
+  /* ---------- 布局 ---------- */
+  --rail-width: 64px;
+  --sidebar-width: var(--rail-width);
+  --flyout-width: 272px;
+  --shell-gap: 12px;
+  --content-padding: 16px;
+  --content-max: 820px;
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px rgba(166, 61, 42, 0.5);
+
+  /* ---------- 品牌背景 / 纸张纹理 ---------- */
+  --bg-app-gradient:
+    radial-gradient(56rem 36rem at 10% -6%, rgba(120, 108, 84, 0.07), transparent 55%),
+    radial-gradient(48rem 32rem at 96% 4%, rgba(166, 61, 42, 0.04), transparent 50%),
+    radial-gradient(60rem 40rem at 50% 108%, rgba(120, 108, 84, 0.06), transparent 60%);
+  --paper-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.40 0 0 0 0 0.30 0 0 0 0.05 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  --paper-opacity: 0.4;
+}
+
+/* ============================================================
+   暗色：夜宣纸
+   ============================================================ */
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --surface-0: #17140f;
+  --surface-1: #1e1a14;
+  --surface-2: #242019;
+  --surface-3: #2b261e;
+  --surface-4: #332d24;
+  --surface-sunken: #12100c;
+
+  --content-primary: #f2ead9;
+  --content-secondary: #c9bfae;
+  --content-muted: #a3988a;
+  --content-inverse: #1b1712;
+
+  --stroke-subtle: rgba(242, 234, 217, 0.1);
+  --stroke-default: rgba(242, 234, 217, 0.16);
+  --stroke-strong: rgba(242, 234, 217, 0.26);
+
+  --accent: #e0856f;
+  --accent-strong: #eda08d;
+  --accent-pressed: #c96f59;
+  --accent-soft: rgba(224, 133, 111, 0.12);
+  --accent-soft-hover: rgba(224, 133, 111, 0.2);
+  --accent-contrast: #1b1712;
+
+  --status-success: #7fb88a;
+  --status-success-soft: rgba(127, 184, 138, 0.14);
+  --status-warning: #e0b168;
+  --status-warning-soft: rgba(224, 177, 104, 0.14);
+  --status-danger: #e5856d;
+  --status-danger-soft: rgba(229, 133, 109, 0.14);
+  --status-info: #8fb3d9;
+  --status-info-soft: rgba(143, 179, 217, 0.14);
+
+  --glass-bg: rgba(30, 26, 20, 0.66);
+  --glass-bg-strong: rgba(30, 26, 20, 0.84);
+  --glass-border: rgba(255, 255, 255, 0.09);
+
+  --scrim: rgba(0, 0, 0, 0.48);
+  --scrim-soft: rgba(0, 0, 0, 0.52);
+  --scrim-strong: rgba(0, 0, 0, 0.56);
+
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --elevation-2: 0 6px 20px rgba(0, 0, 0, 0.4);
+  --elevation-3: 0 16px 40px rgba(0, 0, 0, 0.52);
+
+  --bg-app-gradient:
+    radial-gradient(56rem 36rem at 10% -6%, rgba(224, 177, 104, 0.05), transparent 55%),
+    radial-gradient(48rem 32rem at 96% 4%, rgba(224, 133, 111, 0.05), transparent 50%),
+    radial-gradient(60rem 40rem at 50% 108%, rgba(143, 179, 217, 0.04), transparent 60%);
+  --paper-opacity: 0.1;
+
+  --focus-ring: 0 0 0 2px var(--surface-0), 0 0 0 4px rgba(224, 133, 111, 0.55);
+}

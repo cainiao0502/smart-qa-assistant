@@ -98,11 +98,15 @@ export const skillApi = {
 // Document APIs
 export const docApi = {
   list: (kbId) => api.get(`/kb/${kbId}/documents`),
-  upload: (kbId, file) => {
+  upload: (kbId, file, config = {}) => {
     const formData = new FormData()
     formData.append('file', file)
     return api.post(`/kb/${kbId}/documents/upload`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      ...config,
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        ...(config.headers || {})
+      }
     })
   },
   // 查询文档详情，包含原文内容和切片列表

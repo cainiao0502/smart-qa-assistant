@@ -159,6 +159,111 @@ export function isStreamingMessage(message, streamingMessage) {
   return Boolean(streamingMessage && message === streamingMessage)
 }
 
+function uniqueStrings(list) {
+  return [...new Set((list || []).filter((item) => typeof item === 'string' && item))]
+}
+
+function uniqueSkippedTasks(list) {
+  const seen = new Set()
+  return (list || []).filter((item) => {
+    if (!item || typeof item !== 'object' || !item.key || seen.has(item.key)) {
+      return false
+    }
+    seen.add(item.key)
+    return true
+  })
+}
+
+function mergeAgentSteps(first, second) {
+  const merged = Array.isArray(first) ? [...first] : []
+  for (const step of Array.isArray(second) ? second : []) {
+    const index = step?.stepIndex === undefined
+      ? -1
+      : merged.findIndex((item) => item?.stepIndex === step.stepIndex)
+    if (index >= 0) {
+      merged[index] = { ...merged[index], ...step }
+    } else {
+      merged.push(step)
+    }
+  }
+  return merged
+}
+
+/** 合并同一 run 的相邻助手消息，仅供渲染层使用，不改写原始消息数组。 */
+export function mergeAssistantMessages(first, second) {
+  const content = [first?.content, second?.content]
+    .filter((item) => typeof item === 'string' && item)
+    .join('\n\n')
+
+  return {
+    ...first,
+    ...second,
+    kbId: first?.kbId ?? second?.kbId,
+    runId: second?.runId || first?.runId || '',
+    role: 'assistant',
+    content,
+    createdAt: first?.createdAt || second?.createdAt || '',
+    answerMode: second?.answerMode || first?.answerMode || '',
+    clarification: second?.clarification ?? first?.clarification ?? null,
+    retrievalConfig: second?.retrievalConfig || first?.retrievalConfig || null,
+    references: [...(first?.references || []), ...(second?.references || [])],
+    toolCalls: [...(first?.toolCalls || []), ...(second?.toolCalls || [])],
+    agentPlan: (second?.agentPlan?.length ? second.agentPlan : first?.agentPlan) || [],
+    currentActionKey: second?.currentActionKey || first?.currentActionKey || '',
+    completedTaskKeys: uniqueStrings([
+      ...(first?.completedTaskKeys || []),
+      ...(second?.completedTaskKeys || [])
+    ]),
+    skippedTaskKeys: uniqueSkippedTasks([
+      ...(first?.skippedTaskKeys || []),
+      ...(second?.skippedTaskKeys || [])
+    ]),
+    unresolvedTaskKeys: uniqueStrings([
+      ...(first?.unresolvedTaskKeys || []),
+      ...(second?.unresolvedTaskKeys || [])
+    ]),
+    agentSteps: mergeAgentSteps(first?.agentSteps, second?.agentSteps),
+    usage: second?.usage || first?.usage || null,
+    runStatus: second?.runStatus || first?.runStatus || '',
+    _isNew: Boolean(first?._isNew)
+  }
+}
+
+export function groupMessagesForRender(messageList = [], streamingMessage = null) {
+  const groups = []
+
+  messageList.forEach((message, index) => {
+    const last = groups[groups.length - 1]
+    const canMerge = Boolean(
+      message?.role === 'assistant'
+      && last?.message?.role === 'assistant'
+      && message.runId
+      && message.runId === last.message.runId
+      && !message.approval
+      && !last.message.approval
+      && message.answerMode !== 'clarify'
+      && last.message.answerMode !== 'clarify'
+      && !last.sourceMessages.includes(streamingMessage)
+      && message !== streamingMessage
+    )
+
+    if (canMerge) {
+      last.message = mergeAssistantMessages(last.message, message)
+      last.indices.push(index)
+      last.sourceMessages.push(message)
+      return
+    }
+
+    groups.push({
+      message,
+      indices: [index],
+      sourceMessages: [message]
+    })
+  })
+
+  return groups
+}
+
 export function formatDateTime(value) {
   return new Date(value).toLocaleString('zh-CN', {
     month: '2-digit',

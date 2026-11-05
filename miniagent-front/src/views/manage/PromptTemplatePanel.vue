@@ -1,162 +1,305 @@
 <template>
   <section class="prompt-page">
-    <aside class="prompt-list">
-      <header class="prompt-list-header">
-        <span>Prompt 模板</span>
-        <small>{{ summaries.length }} 个可配置项</small>
-      </header>
+    <AdminPageHeader
+      title="Prompt 模板"
+      description="编辑、预览、发布与回滚安全模板"
+    >
+      <template #actions>
+        <StatusBadge
+          v-if="selectedSummary"
+          :tone="selectedSummary.customized ? 'success' : 'neutral'"
+          :label="selectedSummary.customized ? `已自定义 v${selectedSummary.activeVersion}` : '默认模板'"
+        />
+        <IconButton label="刷新模板列表" :disabled="loadingList" @click="loadSummaries">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+      </template>
+    </AdminPageHeader>
 
-      <div v-if="loadingList" class="prompt-list-loading">
-        <el-skeleton :rows="5" animated />
-      </div>
+    <SplitPane list-width="280px">
+      <template #list>
+        <div class="prompt-list-toolbar">
+          <TextField
+            v-model="query"
+            placeholder="搜索模板"
+            clearable
+            aria-label="搜索 Prompt 模板"
+          />
+          <span class="prompt-list-count">{{ filteredSummaries.length }} / {{ summaries.length }}</span>
+        </div>
 
-      <div v-else class="prompt-list-body">
-        <button
-          v-for="summary in summaries"
-          :key="summary.key"
-          type="button"
-          class="prompt-item"
-          :class="{ active: selectedKey === summary.key }"
-          @click="selectPrompt(summary.key)"
-        >
-          <div class="prompt-item-top">
-            <strong>{{ summary.label }}</strong>
-            <el-tag v-if="summary.customized" size="small" type="success" effect="plain">
-              v{{ summary.activeVersion }}
-            </el-tag>
-            <el-tag v-else size="small" type="info" effect="plain">默认</el-tag>
+        <div class="prompt-list-body">
+          <div v-if="listError" class="ui-error-banner" role="alert">
+            <span class="ui-error-banner__text">{{ listError }}</span>
+            <div class="ui-error-banner__actions">
+              <Button variant="secondary" size="sm" @click="loadSummaries">重试</Button>
+            </div>
           </div>
-          <code>{{ summary.key }}</code>
-          <span v-if="summary.updatedAt" class="prompt-item-time">
-            更新于 {{ formatDate(summary.updatedAt) }}
-          </span>
-        </button>
-      </div>
-    </aside>
 
-    <section v-loading="detailLoading" class="prompt-editor">
-      <template v-if="detail">
-        <header class="editor-header">
-          <div class="editor-heading">
+          <Skeleton v-if="loadingList" :rows="5" />
+
+          <template v-else-if="filteredSummaries.length">
+            <button
+              v-for="summary in filteredSummaries"
+              :key="summary.key"
+              type="button"
+              class="prompt-item"
+              :class="{ 'is-active': selectedKey === summary.key }"
+              @click="selectPrompt(summary.key)"
+            >
+              <span class="prompt-item__top">
+                <strong>{{ summary.label }}</strong>
+                <span v-if="summary.customized" class="prompt-item__dot" aria-hidden="true"></span>
+              </span>
+              <code class="prompt-item__key">{{ summary.key }}</code>
+              <span class="prompt-item__meta">
+                <StatusBadge
+                  :tone="summary.customized ? 'success' : 'neutral'"
+                  :dot="false"
+                  :label="summary.customized ? `v${summary.activeVersion}` : '默认'"
+                />
+                <span v-if="summary.updatedAt">{{ formatDate(summary.updatedAt) }}</span>
+              </span>
+            </button>
+          </template>
+
+          <EmptyState
+            v-else-if="summaries.length"
+            title="没有匹配的模板"
+            description="换个关键词或清空搜索。"
+          />
+          <EmptyState
+            v-else-if="!listError"
+            title="没有可管理的模板"
+            description="模板白名单为空。"
+          />
+        </div>
+      </template>
+
+      <div v-if="detailLoading" class="prompt-editor">
+        <div class="editor-loading">
+          <Skeleton :rows="1" />
+          <Skeleton :rows="10" />
+        </div>
+      </div>
+
+      <div v-else-if="detailError" class="prompt-editor">
+        <div class="ui-error-banner" role="alert">
+          <span class="ui-error-banner__text">{{ detailError }}</span>
+          <div class="ui-error-banner__actions">
+            <Button variant="secondary" size="sm" @click="selectPrompt(selectedKey)">重试</Button>
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="detail" class="prompt-editor">
+        <header class="editor-head">
+          <div class="editor-head__copy">
             <h2>{{ detail.label }}</h2>
             <code>{{ detail.key }}</code>
           </div>
-          <div class="editor-status">
-            <el-tag v-if="detail.customized" type="success" effect="plain">
-              当前 v{{ detail.activeVersion }}
-            </el-tag>
-            <el-tag v-else type="info" effect="plain">使用默认模板</el-tag>
-            <el-button :disabled="!detail.customized" @click="resetPrompt">恢复默认</el-button>
+          <div class="editor-head__badges">
+            <StatusBadge
+              :tone="detail.customized ? 'success' : 'neutral'"
+              :label="detail.customized ? `已自定义 v${detail.activeVersion}` : '使用默认模板'"
+            />
+            <StatusBadge v-if="dirty" tone="warning" :dot="false" label="未发布修改" />
           </div>
         </header>
 
-        <div class="placeholder-hints">
-          <span>
-            必需占位符：
-            <code v-for="name in detail.requiredVariables" :key="`req-${name}`">{{ name }}</code>
-            <em v-if="!detail.requiredVariables.length">无</em>
-          </span>
-          <span>
-            允许占位符：
-            <code v-for="name in detail.allowedVariables" :key="`allow-${name}`">{{ name }}</code>
-            <em v-if="!detail.allowedVariables.length">无</em>
-          </span>
+        <div class="editor-tabs">
+          <Segmented v-model="activeTab" :options="tabs" label="模板视图" />
         </div>
 
-        <el-input
-          v-model="editorContent"
-          class="template-editor"
-          type="textarea"
-          :autosize="{ minRows: 14, maxRows: 28 }"
-          placeholder="在这里编辑 Prompt 模板。"
-        />
+        <div class="editor-body">
+          <template v-if="activeTab === 'edit'">
+            <div class="placeholder-panel" :class="{ 'has-issue': hasPlaceholderIssue }">
+              <div class="placeholder-line">
+                <span class="placeholder-name">必需</span>
+                <template v-if="detail.requiredVariables.length">
+                  <code v-for="name in detail.requiredVariables" :key="`req-${name}`">{{ name }}</code>
+                </template>
+                <em v-else>无</em>
+              </div>
+              <div class="placeholder-line">
+                <span class="placeholder-name">允许</span>
+                <template v-if="detail.allowedVariables.length">
+                  <code v-for="name in detail.allowedVariables" :key="`allow-${name}`">{{ name }}</code>
+                </template>
+                <em v-else>无</em>
+              </div>
+              <p v-if="missingRequired.length" class="placeholder-warning">
+                缺少必需占位符：{{ missingRequired.join('、') }}，发布前请补齐。
+              </p>
+              <p v-if="unknownVars.length" class="placeholder-warning">
+                不允许的占位符：{{ unknownVars.join('、') }}，请检查拼写或改为允许的变量。
+              </p>
+            </div>
 
-        <p v-if="missingRequired.length" class="editor-warning">
-          缺少必需占位符：{{ missingRequired.join('、') }}，发布前请补齐。
-        </p>
-        <p v-if="unknownVars.length" class="editor-warning">
-          不允许的占位符：{{ unknownVars.join('、') }}，请检查拼写或改为允许的变量。
-        </p>
+            <TextArea
+              v-model="editorContent"
+              class="prompt-content-input"
+              :rows="18"
+              :max-rows="40"
+              placeholder="在这里编辑 Prompt 模板。"
+              aria-label="Prompt 模板内容"
+            />
 
-        <div class="editor-actions">
-          <el-input v-model="note" maxlength="200" placeholder="变更说明（可选）" />
-          <el-button :loading="previewing" :disabled="!canSubmit" @click="previewPrompt">
-            预览
-          </el-button>
-          <el-button
-            type="primary"
-            :loading="publishing"
-            :disabled="!canSubmit"
-            @click="publishPrompt"
-          >
-            发布并生效
-          </el-button>
-        </div>
+            <TextField
+              v-model="note"
+              label="变更说明（可选）"
+              maxlength="200"
+              placeholder="简要说明本次修改，最多 200 字"
+              :hint="`${note.length}/200`"
+            />
+          </template>
 
-        <section class="preview-section">
-          <div class="preview-header">
-            <strong>预览变量</strong>
-            <small>JSON 对象；未提供的变量会以空串渲染并列出</small>
-          </div>
-          <el-input
-            v-model="variablesText"
-            type="textarea"
-            :autosize="{ minRows: 2, maxRows: 5 }"
-            placeholder='例如：{"question":"项目支持哪些文档格式？"}'
-          />
-          <div v-if="previewResult" class="preview-output">
-            <div class="preview-output-header">
-              <span>渲染结果</span>
-              <small v-if="previewResult.missingVariables.length">
+          <template v-else-if="activeTab === 'preview'">
+            <div class="preview-head">
+              <strong>预览变量</strong>
+              <span>JSON 对象；未提供的变量会以空串渲染并列出</span>
+            </div>
+            <TextArea
+              v-model="variablesText"
+              class="preview-variables-input"
+              :rows="4"
+              :max-rows="10"
+              placeholder='例如：{"question":"项目支持哪些文档格式？"}'
+              aria-label="预览变量 JSON"
+            />
+            <div class="preview-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                :loading="previewing"
+                :disabled="!canSubmit"
+                @click="previewPrompt"
+              >
+                生成预览
+              </Button>
+              <span>预览不落库</span>
+            </div>
+
+            <div v-if="previewResult" class="preview-result">
+              <p v-if="previewResult.missingVariables.length" class="preview-warning">
                 缺失变量：{{ previewResult.missingVariables.join('、') }}
-              </small>
+              </p>
+              <CodeBlock :code="previewResult.rendered" language="text" max-height="420px" />
             </div>
-            <pre>{{ previewResult.rendered }}</pre>
-          </div>
-        </section>
+            <EmptyState
+              v-else
+              title="还没有预览"
+              description="填写变量后生成预览，不会保存任何内容。"
+            />
+          </template>
 
-        <section class="version-section">
-          <div class="version-header">
-            <strong>版本历史</strong>
-            <small>{{ detail.versions.length }} 个版本</small>
-          </div>
-          <div v-if="detail.versions.length" class="version-list">
-            <div v-for="version in detail.versions" :key="version.version" class="version-row">
-              <div class="version-main">
-                <strong>v{{ version.version }}</strong>
-                <el-tag size="small" :type="version.status === 'ACTIVE' ? 'success' : 'info'" effect="plain">
-                  {{ version.status }}
-                </el-tag>
-                <span v-if="version.note" class="version-note">{{ version.note }}</span>
-              </div>
-              <div class="version-meta">
-                <small>{{ formatDate(version.createdAt) }}</small>
-                <el-button
-                  v-if="version.status !== 'ACTIVE'"
-                  size="small"
-                  @click="activateVersion(version.version)"
+          <template v-else>
+            <DataTable
+              :columns="versionColumns"
+              :rows="detail.versions || []"
+              row-key="version"
+              dense
+            >
+              <template #cell-version="{ row }">
+                <span class="version-number">v{{ row.version }}</span>
+              </template>
+              <template #cell-status="{ row }">
+                <StatusBadge
+                  :tone="row.status === 'ACTIVE' ? 'success' : 'neutral'"
+                  :dot="false"
+                  :label="row.status === 'ACTIVE' ? '当前' : row.status"
+                />
+              </template>
+              <template #cell-createdAt="{ row }">
+                <span class="version-date">{{ formatDate(row.createdAt) }}</span>
+              </template>
+              <template #cell-note="{ row }">
+                <span class="version-note" :title="row.note || ''">{{ row.note || '—' }}</span>
+              </template>
+              <template #cell-actions="{ row }">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  :disabled="row.status === 'ACTIVE'"
+                  @click="activateVersion(row.version)"
                 >
-                  回滚到此版本
-                </el-button>
-              </div>
-            </div>
-          </div>
-          <p v-else class="version-empty">尚未发布过自定义版本，当前使用默认模板。</p>
-        </section>
-      </template>
+                  回滚
+                </Button>
+              </template>
+              <template #empty>
+                <EmptyState
+                  title="尚无自定义版本"
+                  description="尚未发布过自定义版本，当前使用默认模板。"
+                />
+              </template>
+            </DataTable>
+          </template>
+        </div>
 
-      <div v-else-if="!detailLoading" class="prompt-empty">
-        左侧选择一个 Prompt 模板开始编辑。
+        <footer class="editor-footer">
+          <div class="editor-footer__state">
+            <StatusBadge
+              :tone="!dirty ? 'neutral' : !canSubmit ? 'danger' : 'warning'"
+              :dot="dirty"
+              :label="!dirty ? '无未保存修改' : !canSubmit ? '模板未通过校验' : '有未发布的修改'"
+            />
+            <span>{{ detail.customized ? `当前 v${detail.activeVersion}` : '当前为默认模板' }}</span>
+          </div>
+          <div class="editor-footer__actions">
+            <Button
+              variant="ghost"
+              size="sm"
+              :disabled="!detail.customized || publishing"
+              @click="resetPrompt"
+            >
+              恢复默认
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              :loading="publishing"
+              :disabled="!canPublish"
+              @click="publishPrompt"
+            >
+              发布并生效
+            </Button>
+          </div>
+        </footer>
       </div>
-    </section>
+
+      <EmptyState
+        v-else
+        title="选择一个 Prompt 模板"
+        description="左侧选择一个 Prompt 模板开始编辑。"
+      />
+    </SplitPane>
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { promptAdminApi } from '@/api'
+import { confirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
 import { missingPlaceholders, unknownPlaceholders } from '@/utils/promptTemplate'
+import { formatDate as formatDateValue } from '@/utils/format'
+import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import SplitPane from '@/components/admin/SplitPane.vue'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import TextField from '@/ui/TextField.vue'
+import TextArea from '@/ui/TextArea.vue'
+import Segmented from '@/ui/Segmented.vue'
+import Skeleton from '@/ui/Skeleton.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+import CodeBlock from '@/ui/CodeBlock.vue'
+import DataTable from '@/ui/DataTable.vue'
+
+const toast = useToast()
 
 const summaries = ref([])
 const selectedKey = ref('')
@@ -165,11 +308,43 @@ const editorContent = ref('')
 const note = ref('')
 const variablesText = ref('')
 const previewResult = ref(null)
+const query = ref('')
+const activeTab = ref('edit')
 
 const loadingList = ref(false)
 const detailLoading = ref(false)
 const previewing = ref(false)
 const publishing = ref(false)
+const listError = ref('')
+const detailError = ref('')
+let listRequestId = 0
+let detailRequestId = 0
+
+const tabs = [
+  { value: 'edit', label: '编辑' },
+  { value: 'preview', label: '预览' },
+  { value: 'versions', label: '版本' }
+]
+
+const versionColumns = [
+  { key: 'version', label: '版本', width: 70, mono: true },
+  { key: 'status', label: '状态', width: 90 },
+  { key: 'createdAt', label: '日期', width: 140, secondary: true },
+  { key: 'note', label: '说明' },
+  { key: 'actions', label: '', width: 84, align: 'center' }
+]
+
+const selectedSummary = computed(() => {
+  return summaries.value.find((summary) => summary.key === selectedKey.value) || null
+})
+
+const filteredSummaries = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return summaries.value
+  return summaries.value.filter((summary) => {
+    return `${summary.label || ''} ${summary.key || ''}`.toLowerCase().includes(keyword)
+  })
+})
 
 const missingRequired = computed(() =>
   missingPlaceholders(editorContent.value, detail.value?.requiredVariables || [])
@@ -177,42 +352,63 @@ const missingRequired = computed(() =>
 const unknownVars = computed(() =>
   unknownPlaceholders(editorContent.value, detail.value?.allowedVariables || [])
 )
+const hasPlaceholderIssue = computed(() => missingRequired.value.length > 0 || unknownVars.value.length > 0)
 const canSubmit = computed(
   () =>
     editorContent.value.trim().length > 0 &&
     missingRequired.value.length === 0 &&
     unknownVars.value.length === 0
 )
+const dirty = computed(() => Boolean(detail.value) && editorContent.value !== (detail.value.content || ''))
+const canPublish = computed(() => canSubmit.value && dirty.value)
+
+function formatDate(value) {
+  return value ? formatDateValue(value, { withTime: true }) : '-'
+}
 
 onMounted(loadSummaries)
 
 async function loadSummaries() {
+  const requestId = ++listRequestId
   loadingList.value = true
+  listError.value = ''
   try {
     const response = await promptAdminApi.list()
+    if (requestId !== listRequestId) return
     summaries.value = response.data || []
     if (!selectedKey.value && summaries.value.length) {
       await selectPrompt(summaries.value[0].key)
     }
   } catch (error) {
-    ElMessage.error(error.message || '加载 Prompt 列表失败')
+    if (requestId !== listRequestId) return
+    listError.value = error.message || '加载 Prompt 列表失败'
   } finally {
-    loadingList.value = false
+    if (requestId === listRequestId) {
+      loadingList.value = false
+    }
   }
 }
 
 async function selectPrompt(key) {
+  if (!key) return
+  const requestId = ++detailRequestId
   selectedKey.value = key
   detailLoading.value = true
+  detailError.value = ''
   previewResult.value = null
+  activeTab.value = 'edit'
   try {
     const response = await promptAdminApi.get(key)
+    if (requestId !== detailRequestId || selectedKey.value !== key) return
     applyDetail(response.data)
   } catch (error) {
+    if (requestId !== detailRequestId || selectedKey.value !== key) return
     detail.value = null
-    ElMessage.error(error.message || '加载 Prompt 详情失败')
+    detailError.value = error.message || '加载 Prompt 详情失败'
   } finally {
-    detailLoading.value = false
+    if (requestId === detailRequestId) {
+      detailLoading.value = false
+    }
   }
 }
 
@@ -224,9 +420,7 @@ function applyDetail(nextDetail) {
 }
 
 function buildSampleVariables(names) {
-  if (!names.length) {
-    return ''
-  }
+  if (!names.length) return ''
   const sample = {}
   names.forEach((name) => {
     sample[name] = `示例 ${name}`
@@ -234,92 +428,104 @@ function buildSampleVariables(names) {
   return JSON.stringify(sample, null, 2)
 }
 
-async function refreshDetail() {
-  if (!selectedKey.value) {
-    return
-  }
-  const response = await promptAdminApi.get(selectedKey.value)
+async function refreshDetail(key = selectedKey.value) {
+  if (!key) return
+  const response = await promptAdminApi.get(key)
+  if (key !== selectedKey.value) return
   applyDetail(response.data)
 }
 
 async function previewPrompt() {
+  const key = selectedKey.value
   const variables = parseVariables()
-  if (variables === null) {
-    return
-  }
+  if (!key || variables === null) return
+
   previewing.value = true
   try {
-    const response = await promptAdminApi.preview(selectedKey.value, {
+    const response = await promptAdminApi.preview(key, {
       content: editorContent.value,
-      variables,
+      variables
     })
-    previewResult.value = response.data
+    if (key === selectedKey.value) {
+      previewResult.value = response.data
+    }
   } catch (error) {
-    ElMessage.error(error.message || '预览失败')
+    toast.error(error.message || '预览失败')
   } finally {
     previewing.value = false
   }
 }
 
 async function publishPrompt() {
+  const key = selectedKey.value
+  if (!key) return
+  const content = editorContent.value
+  const publishNote = note.value.trim() || null
   publishing.value = true
   try {
-    const response = await promptAdminApi.publish(selectedKey.value, {
-      content: editorContent.value,
-      note: note.value.trim() || null,
-    })
-    ElMessage.success(`已发布 v${response.data?.version ?? ''}`)
-    await Promise.all([refreshDetail(), loadSummaries()])
+    const response = await promptAdminApi.publish(key, { content, note: publishNote })
+    toast.success(`已发布 v${response.data?.version ?? ''}`)
+    await loadSummaries()
+    if (key === selectedKey.value) {
+      await refreshDetail(key)
+    }
   } catch (error) {
-    ElMessage.error(error.message || '发布失败')
+    toast.error(error.message || '发布失败')
   } finally {
     publishing.value = false
   }
 }
 
 async function activateVersion(version) {
+  const key = selectedKey.value
+  if (!key) return
+  const ok = await confirm({
+    title: '回滚 Prompt',
+    message: `确定回滚到 v${version}？当前版本会归档。`,
+    confirmText: '回滚',
+    tone: 'danger'
+  })
+  if (!ok) return
+
   try {
-    await ElMessageBox.confirm(`确定回滚到 v${version}？当前版本会归档。`, '回滚 Prompt', {
-      type: 'warning',
-      confirmButtonText: '回滚',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  try {
-    await promptAdminApi.activate(selectedKey.value, version)
-    ElMessage.success(`已回滚到 v${version}`)
-    await Promise.all([refreshDetail(), loadSummaries()])
+    await promptAdminApi.activate(key, version)
+    toast.success(`已回滚到 v${version}`)
+    await loadSummaries()
+    if (key === selectedKey.value) {
+      await refreshDetail(key)
+    }
   } catch (error) {
-    ElMessage.error(error.message || '回滚失败')
+    toast.error(error.message || '回滚失败')
   }
 }
 
 async function resetPrompt() {
+  const key = selectedKey.value
+  if (!key) return
+  const ok = await confirm({
+    title: '恢复默认',
+    message: '确定恢复默认模板？当前自定义版本会归档，可随时回滚。',
+    confirmText: '恢复默认',
+    tone: 'danger'
+  })
+  if (!ok) return
+
   try {
-    await ElMessageBox.confirm('确定恢复默认模板？当前自定义版本会归档，可随时回滚。', '恢复默认', {
-      type: 'warning',
-      confirmButtonText: '恢复默认',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  try {
-    await promptAdminApi.reset(selectedKey.value)
-    ElMessage.success('已恢复默认模板')
-    await Promise.all([refreshDetail(), loadSummaries()])
+    await promptAdminApi.reset(key)
+    toast.success('已恢复默认模板')
+    await loadSummaries()
+    if (key === selectedKey.value) {
+      await refreshDetail(key)
+    }
   } catch (error) {
-    ElMessage.error(error.message || '恢复默认失败')
+    toast.error(error.message || '恢复默认失败')
   }
 }
 
 function parseVariables() {
   const text = variablesText.value.trim()
-  if (!text) {
-    return {}
-  }
+  if (!text) return {}
+
   try {
     const parsed = JSON.parse(text)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -327,325 +533,347 @@ function parseVariables() {
     }
     return parsed
   } catch {
-    ElMessage.error('预览变量必须是 JSON 对象')
+    toast.error('预览变量必须是 JSON 对象')
     return null
   }
-}
-
-function formatDate(value) {
-  if (!value) {
-    return '-'
-  }
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString('zh-CN')
 }
 </script>
 
 <style scoped>
 .prompt-page {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  gap: var(--shell-gap);
-  padding: var(--content-padding);
-}
-
-.prompt-list {
-  width: 280px;
-  flex-shrink: 0;
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-xs);
   overflow: hidden;
+  background: var(--surface-2);
 }
 
-.prompt-list-header {
+.prompt-list-toolbar {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-light);
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.prompt-list-header span {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  color: var(--text-primary);
+.prompt-list-toolbar :deep(.ui-field) {
+  flex: 1;
 }
 
-.prompt-list-header small {
-  color: var(--text-muted);
+.prompt-list-count {
+  flex: none;
+  color: var(--content-muted);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
-.prompt-list-loading {
-  padding: 16px;
-}
-
 .prompt-list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
 }
 
 .prompt-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   width: 100%;
-  padding: 10px 12px;
+  padding: 9px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  cursor: pointer;
+  color: inherit;
   text-align: left;
-  font-family: inherit;
-  transition: background var(--transition-fast), border-color var(--transition-fast);
+  cursor: pointer;
+  transition:
+    background var(--dur-hover) var(--ease-standard),
+    border-color var(--dur-hover) var(--ease-standard);
 }
 
 .prompt-item:hover {
-  background: var(--bg-surface-muted);
+  background: var(--surface-2);
 }
 
-.prompt-item.active {
-  background: var(--primary-soft);
-  border-color: var(--border-medium);
+.prompt-item.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: var(--elevation-inset-accent);
 }
 
-.prompt-item-top {
+.prompt-item__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
 
-.prompt-item-top strong {
+.prompt-item__top strong {
+  color: var(--content-primary);
   font-size: var(--text-base);
-  color: var(--text-primary);
+  font-weight: var(--weight-medium);
 }
 
-.prompt-item code {
+.prompt-item__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-success);
+}
+
+.prompt-item__key {
+  color: var(--content-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--text-muted);
 }
 
-.prompt-item-time {
+.prompt-item__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--content-muted);
   font-size: var(--text-xs);
-  color: var(--text-muted);
 }
 
 .prompt-editor {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 16px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-xs);
+  overflow: hidden;
 }
 
-.editor-header {
+.editor-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 20px;
+}
+
+.editor-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
+  flex: none;
+  padding: 14px 20px 0;
 }
 
-.editor-heading h2 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
-  font-size: var(--text-xl);
-  color: var(--text-primary);
+.editor-head__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.editor-heading code {
+.editor-head__copy h2 {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--content-primary);
+}
+
+.editor-head__copy code {
+  color: var(--content-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--text-muted);
 }
 
-.editor-status {
+.editor-head__badges {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-
-.placeholder-hints {
-  display: flex;
+  gap: 6px;
   flex-wrap: wrap;
-  gap: 8px 18px;
+}
+
+.editor-tabs {
+  flex: none;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
+}
+
+.editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
+}
+
+.placeholder-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+
+.placeholder-panel.has-issue {
+  border-color: color-mix(in srgb, var(--status-warning) 35%, transparent);
+  background: var(--status-warning-soft);
+}
+
+.placeholder-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   font-size: var(--text-xs);
-  color: var(--text-secondary);
+  color: var(--content-muted);
 }
 
-.placeholder-hints code {
-  margin-right: 4px;
-  padding: 1px 5px;
+.placeholder-name {
+  min-width: 28px;
+  color: var(--content-secondary);
+}
+
+.placeholder-line code {
+  padding: 1px 6px;
   border-radius: var(--radius-xs);
-  background: var(--bg-chip);
+  background: var(--accent-soft);
+  color: var(--accent);
   font-family: var(--font-mono);
-  color: var(--primary-strong);
+  font-size: var(--text-xs);
 }
 
-.placeholder-hints em {
-  color: var(--text-muted);
+.placeholder-line em {
+  color: var(--content-muted);
   font-style: normal;
 }
 
-.template-editor :deep(textarea) {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.editor-warning {
+.placeholder-warning {
   margin: 0;
-  color: var(--danger-color);
+  color: var(--status-warning);
   font-size: var(--text-xs);
 }
 
-.editor-actions {
+.prompt-content-input {
+  min-height: 340px;
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  line-height: 1.7;
+}
+
+.preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.preview-head strong {
+  color: var(--content-primary);
+  font-size: var(--text-base);
+}
+
+.preview-head span,
+.preview-actions span {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.preview-variables-input {
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+}
+
+.preview-actions {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
-.editor-actions :deep(.el-input) {
-  flex: 1;
-}
-
-.preview-section,
-.version-section {
+.preview-result {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-light);
 }
 
-.preview-header,
-.version-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.preview-header strong,
-.version-header strong {
-  font-size: var(--text-md);
-  color: var(--text-primary);
-}
-
-.preview-header small,
-.version-header small {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
-
-.preview-output {
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-muted);
-  overflow: hidden;
-}
-
-.preview-output-header {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-light);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.preview-output pre {
+.preview-warning {
   margin: 0;
-  padding: 12px;
-  max-height: 260px;
-  overflow: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+  color: var(--status-warning);
+  font-size: var(--text-sm);
+}
+
+.version-number {
+  color: var(--content-primary);
   font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.version-date {
+  color: var(--content-muted);
   font-size: var(--text-xs);
-  color: var(--text-primary);
 }
 
-.version-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+.version-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
 }
 
-.version-row {
+.editor-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-muted);
+  flex: none;
+  padding: 10px 20px;
+  border-top: 1px solid var(--stroke-subtle);
+  background: var(--surface-2);
 }
 
-.version-main,
-.version-meta {
+.editor-footer__state {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.version-main strong {
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-}
-
-.version-note {
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.version-meta small {
-  color: var(--text-muted);
+.editor-footer__state > span {
+  color: var(--content-muted);
   font-size: var(--text-xs);
 }
 
-.version-empty,
-.prompt-empty {
-  margin: 0;
-  padding: 18px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+.editor-footer__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
-@media (max-width: 1080px) {
-  .prompt-page {
-    flex-direction: column;
+@media (max-width: 900px) {
+  .editor-head {
+    padding: 12px 14px 0;
   }
 
-  .prompt-list {
-    width: auto;
-    max-height: 220px;
+  .editor-tabs {
+    padding: 10px 14px;
+  }
+
+  .editor-body {
+    padding: 12px 14px 18px;
+  }
+
+  .editor-footer {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+  }
+
+  .prompt-list-toolbar {
+    padding: 8px;
   }
 }
 </style>

@@ -1,381 +1,228 @@
 <template>
   <section class="mcp-page">
-    <div class="mcp-shell glass-panel" v-loading="loading">
-      <header class="mcp-hero">
-        <div class="mcp-hero-copy">
-          <span class="soft-chip">MCP Management</span>
-          <h1>在一个页面里统一管理 MCP 服务、启动命令和工具暴露情况。</h1>
-          <p>这里会同时展示后端内置的 MCP 配置，以及你从前端新增的自定义 MCP。</p>
-        </div>
+    <AdminPageHeader title="MCP 服务" :description="headerDescription">
+      <template #actions>
+        <Button variant="primary" size="sm" @click="openCreate">
+          <template #icon>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </template>
+          添加 MCP
+        </Button>
+        <IconButton label="刷新 MCP 服务" :disabled="loading" @click="fetchOverview">
+          <Spinner v-if="loading" :size="14" />
+          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+      </template>
+    </AdminPageHeader>
 
-        <div class="mcp-hero-actions">
-          <el-button type="primary" @click="openCreateDialog">
-            <el-icon><Plus /></el-icon>
-            添加 MCP
-          </el-button>
-          <el-button plain @click="fetchOverview">
-            <el-icon><Refresh /></el-icon>
-            刷新
-          </el-button>
-        </div>
-      </header>
-
-      <section class="mcp-stats">
-        <article v-for="card in statsCards" :key="card.label" class="stat-card">
-          <div class="stat-icon" :style="{ background: card.bgColor, color: card.color }">
-            <el-icon><component :is="card.icon" /></el-icon>
-          </div>
-          <div class="stat-copy">
-            <span>{{ card.label }}</span>
-            <strong>{{ card.value }}</strong>
-            <small>{{ card.description }}</small>
-          </div>
-        </article>
-      </section>
-
-      <section class="mcp-board glass-panel">
-        <div class="mcp-board-header">
-          <div>
-            <span class="section-heading">服务概览</span>
-            <h2>{{ servers.length }} 个 MCP 服务</h2>
-          </div>
-          <span class="board-tip">
-            请求超时 {{ overview.requestTimeoutMs || 0 }}ms · 工具缓存 {{ overview.toolCacheSeconds || 0 }}s
-          </span>
-        </div>
-
-        <div v-if="!overview.enabled" class="global-banner warning">
-          <el-icon><WarningFilled /></el-icon>
-          <span>当前 `APP_MCP_ENABLED` 处于关闭状态。这里仍然会显示配置，但 MCP 工具不会参与实际调用。</span>
-        </div>
-
-        <div v-if="servers.length" class="server-list">
-          <article v-for="server in servers" :key="server.serverId" class="server-card">
-            <div class="server-card-top">
-              <div class="server-main">
-                <div class="server-title-row">
-                  <div class="server-title-block">
-                    <h3>{{ server.serverId }}</h3>
-                    <div class="server-title-tags">
-                      <span class="source-pill" :class="server.custom ? 'custom' : 'builtin'">
-                        {{ server.custom ? '自定义' : '内置' }}
-                      </span>
-                      <span class="status-pill" :class="primaryStatusClass(server)">
-                        <i></i>
-                        {{ primaryStatusText(server) }}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <p class="server-url">
-                  {{
-                    server.transportType === 'stdio'
-                      ? formatLaunchCommand([server.command, ...(server.args || [])].filter(Boolean))
-                      : (server.baseUrl || 'No baseUrl configured')
-                  }}
-                </p>
-              </div>
-
-              <div class="server-side">
-                <div class="server-metrics">
-                  <div class="metric-chip">
-                    <span>类型</span>
-                    <strong>{{ transportLabel(server.transportType) }}</strong>
-                  </div>
-                  <div class="metric-chip">
-                    <span>工具数</span>
-                    <strong>{{ server.toolCount }}</strong>
-                  </div>
-                  <div class="metric-chip">
-                    <span>前缀</span>
-                    <strong>{{ server.toolNamePrefix || '-' }}</strong>
-                  </div>
-                </div>
-
-                <div class="server-actions">
-                  <el-button
-                    v-if="server.custom"
-                    plain
-                    size="small"
-                    @click="openEditDialog(server)"
-                  >
-                    <el-icon><Edit /></el-icon>
-                    编辑
-                  </el-button>
-                  <el-button
-                    v-if="server.custom"
-                    plain
-                    size="small"
-                    :loading="actionServerId === server.serverId && actionType === 'delete'"
-                    @click="handleDelete(server.serverId)"
-                  >
-                    <el-icon><Delete /></el-icon>
-                    删除
-                  </el-button>
-
-                  <el-button
-                    v-if="!server.processStatus?.running"
-                    type="primary"
-                    size="small"
-                    :disabled="!server.processStatus?.launchConfigured"
-                    :loading="actionServerId === server.serverId && actionType === 'start'"
-                    @click="handleStart(server.serverId)"
-                  >
-                    <el-icon><VideoPlay /></el-icon>
-                    启动
-                  </el-button>
-
-                  <el-button
-                    v-if="server.processStatus?.running"
-                    plain
-                    size="small"
-                    :loading="actionServerId === server.serverId && actionType === 'stop'"
-                    @click="handleStop(server.serverId)"
-                  >
-                    <el-icon><VideoPause /></el-icon>
-                    停止
-                  </el-button>
-                  <el-button plain size="small" @click="toggleServerExpanded(server.serverId)">
-                    <el-icon><component :is="isServerExpanded(server.serverId) ? ArrowUp : ArrowDown" /></el-icon>
-                    {{ isServerExpanded(server.serverId) ? '收起' : '展开' }}
-                  </el-button>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="isServerExpanded(server.serverId)" class="server-details">
-              <div class="server-meta-grid">
-                <div class="meta-item">
-                  <span>进程状态</span>
-                  <strong>{{ server.processStatus?.running ? '运行中' : '未运行' }}</strong>
-                </div>
-                <div class="meta-item">
-                  <span>启用状态</span>
-                  <strong>{{ configSwitchText(server) }}</strong>
-                </div>
-                <div class="meta-item">
-                  <span>配置完整性</span>
-                  <strong>{{ server.configured ? '已就绪' : '不完整' }}</strong>
-                </div>
-                <div class="meta-item">
-                  <span>API Key</span>
-                  <strong>{{ server.hasApiKey ? '已配置' : '未填写' }}</strong>
-                </div>
-              </div>
-
-              <div class="transport-panel">
-                <div class="tool-section-header">
-                  <span class="subheading">传输配置</span>
-                  <small>{{ transportLabel(server.transportType) }}</small>
-                </div>
-
-                <div class="server-meta-grid">
-                  <div class="meta-item">
-                    <span>服务地址</span>
-                    <strong class="wrap-text">{{ server.baseUrl || '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>命令</span>
-                    <strong class="wrap-text">{{ server.command || '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>Args</span>
-                    <strong class="wrap-text">{{ server.args?.length ? server.args.join(' ') : '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>请求头数量</span>
-                    <strong>{{ server.headerCount }}</strong>
-                  </div>
-                </div>
-              </div>
-
-              <div v-if="server.allowedTools && server.allowedTools.length" class="allowed-tools">
-                <span class="subheading">允许的工具</span>
-                <div class="tag-row">
-                  <span v-for="toolName in server.allowedTools" :key="toolName" class="tag-chip">
-                    {{ toolName }}
-                  </span>
-                </div>
-              </div>
-
-              <div class="process-panel">
-                <div class="tool-section-header">
-                  <span class="subheading">本地进程</span>
-                  <small>
-                    {{
-                      server.processStatus?.launchConfigured
-                        ? (server.processStatus?.running ? '运行中' : '已配置启动命令')
-                        : '缺少启动命令'
-                    }}
-                  </small>
-                </div>
-
-                <div class="server-meta-grid">
-                  <div class="meta-item">
-                    <span>PID</span>
-                    <strong>{{ server.processStatus?.pid || '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>工作目录</span>
-                    <strong class="wrap-text">{{ server.processStatus?.workingDirectory || '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>退出码</span>
-                    <strong>{{ server.processStatus?.exitCode ?? '-' }}</strong>
-                  </div>
-                  <div class="meta-item">
-                    <span>可启动</span>
-                    <strong>{{ server.processStatus?.launchConfigured ? '是' : '否' }}</strong>
-                  </div>
-                </div>
-
-                <div v-if="!server.processStatus?.launchConfigured" class="server-warning neutral">
-                  <el-icon><InfoFilled /></el-icon>
-                  <span>当前服务还没有可用的启动命令，所以前端只能展示配置，无法直接启动。</span>
-                </div>
-
-                <div v-if="server.processStatus?.launchConfigured" class="launch-command-block">
-                  <span class="subheading">启动命令</span>
-                  <pre>{{ formatLaunchCommand(server.processStatus?.launchCommand) }}</pre>
-                </div>
-
-                <div
-                  v-if="server.processStatus?.recentLogs && server.processStatus.recentLogs.length"
-                  class="launch-command-block"
-                >
-                  <span class="subheading">最近日志</span>
-                  <pre>{{ server.processStatus.recentLogs.join('\n') }}</pre>
-                </div>
-              </div>
-
-              <div v-if="server.errorMessage" class="server-warning">
-                <el-icon><InfoFilled /></el-icon>
-                <span>{{ server.errorMessage }}</span>
-              </div>
-
-              <div class="tool-section">
-                <div class="tool-section-header">
-                  <span class="subheading">暴露工具</span>
-                  <small>{{ server.toolCount }} 个工具</small>
-                </div>
-
-                <div v-if="server.tools && server.tools.length" class="tool-grid">
-                  <div v-for="tool in server.tools" :key="`${server.serverId}-${tool.exposedName}`" class="tool-card">
-                    <div class="tool-title">{{ tool.exposedName }}</div>
-                    <div class="tool-remote">{{ tool.remoteName }}</div>
-                    <p>{{ tool.description || '暂未提供工具描述。' }}</p>
-                  </div>
-                </div>
-
-                <div v-else class="tool-empty">
-                  <span>当前没有读取到这个 MCP 服务的可用工具。</span>
-                </div>
-              </div>
-            </div>
-          </article>
-        </div>
-
-        <div v-else class="mcp-empty">
-          <div class="mcp-empty-icon">
-            <el-icon><Connection /></el-icon>
-          </div>
-          <h3>还没有 MCP 服务</h3>
-          <p>你可以直接从这个页面新增，也可以继续使用后端 `application.yml` / `.env` 里的配置。</p>
-          <el-button type="primary" @click="openCreateDialog">
-            <el-icon><Plus /></el-icon>
-            添加 MCP
-          </el-button>
-        </div>
-      </section>
+    <div v-if="overviewReady && !overview.enabled" class="mcp-notice">
+      <StatusBadge label="未启用" tone="danger" />
+      <span>当前 `APP_MCP_ENABLED` 处于关闭状态。配置仍会显示，但 MCP 工具不会参与实际调用。</span>
+      <span class="mcp-notice__meta">
+        允许工具 {{ allowedToolCount }} 项 · 工具缓存 {{ overview.toolCacheSeconds || 0 }}s · 请求超时 {{ overview.requestTimeoutMs || 0 }}ms
+      </span>
     </div>
 
-    <el-dialog
-      v-model="createDialogVisible"
-      :title="editingServerId ? '编辑自定义 MCP' : '添加自定义 MCP'"
-      width="680px"
-      destroy-on-close
-    >
-      <div class="create-form">
-        <div class="form-item">
-          <span class="form-label">服务 ID</span>
-          <el-input
-            v-model="createForm.serverId"
-            placeholder="例如：websearch-custom"
+    <SplitPane list-width="280px">
+      <template #list>
+        <div class="mcp-list-toolbar">
+          <TextField
+            v-model="query"
+            placeholder="搜索服务 / 工具"
             clearable
-            :disabled="Boolean(editingServerId)"
+            aria-label="搜索 MCP 服务"
+          />
+          <span class="mcp-list-count">{{ filteredServers.length }} / {{ servers.length }}</span>
+        </div>
+
+        <div class="mcp-list-body">
+          <div v-if="loadError" class="ui-error-banner" role="alert">
+            <span class="ui-error-banner__text">{{ loadError }}</span>
+            <div class="ui-error-banner__actions">
+              <Button variant="secondary" size="sm" @click="fetchOverview">重试</Button>
+            </div>
+          </div>
+
+          <Skeleton v-if="loading && !servers.length" :rows="6" />
+
+          <template v-else-if="filteredServers.length">
+            <button
+              v-for="server in filteredServers"
+              :key="server.serverId"
+              type="button"
+              class="mcp-item"
+              :class="{ 'is-selected': selectedServerId === server.serverId }"
+              @click="selectedServerId = server.serverId"
+            >
+              <span class="mcp-item__main">
+                <StatusDot
+                  :status="serverDotStatus(server)"
+                  :pulse="Boolean(server.processStatus?.running)"
+                />
+                <strong :title="server.serverId">{{ server.serverId }}</strong>
+                <Chip>{{ server.custom ? '自定义' : '内置' }}</Chip>
+              </span>
+              <span class="mcp-item__meta">
+                {{ transportLabel(server.transportType) }} · {{ server.toolCount || 0 }} 工具
+              </span>
+            </button>
+          </template>
+
+          <EmptyState
+            v-else-if="servers.length"
+            title="没有匹配的服务"
+            description="换个关键词，或清空搜索。"
+          />
+          <EmptyState
+            v-else-if="!loadError"
+            title="还没有 MCP 服务"
+            description="可以从右上角新增，也可以继续使用后端 application.yml / .env 配置。"
           />
         </div>
 
-        <div class="form-item">
-          <span class="form-label">配置 JSON</span>
-          <el-input
-            v-model="createForm.configText"
-            type="textarea"
-            :rows="16"
-            resize="vertical"
-            spellcheck="false"
-          />
-        </div>
-      </div>
-
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="createDialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="createSubmitting" @click="handleCreate">
-            {{ editingServerId ? '保存修改' : '保存 MCP' }}
-          </el-button>
+        <div v-if="overview.enabled" class="mcp-list-footer">
+          超时 {{ overview.requestTimeoutMs || 0 }}ms · 缓存 {{ overview.toolCacheSeconds || 0 }}s
         </div>
       </template>
-    </el-dialog>
+
+      <template v-if="selectedServer">
+        <header class="mcp-detail-head">
+          <div class="mcp-detail-title">
+            <h2>{{ selectedServer.serverId }}</h2>
+            <div class="mcp-detail-badges">
+              <Chip>{{ transportLabel(selectedServer.transportType) }}</Chip>
+              <Chip>{{ selectedServer.custom ? '自定义' : '内置' }}</Chip>
+              <StatusBadge
+                :label="primaryStatusText(selectedServer)"
+                :tone="primaryStatusTone(selectedServer)"
+                :pulse="Boolean(selectedServer.processStatus?.running)"
+              />
+            </div>
+          </div>
+
+          <div class="mcp-detail-actions">
+            <Button
+              v-if="!selectedServer.processStatus?.running"
+              variant="primary"
+              size="sm"
+              :disabled="!selectedServer.processStatus?.launchConfigured"
+              :loading="isAction(selectedServer.serverId, 'start')"
+              @click="handleStart(selectedServer.serverId)"
+            >
+              启动
+            </Button>
+            <Button
+              v-else
+              variant="secondary"
+              size="sm"
+              :loading="isAction(selectedServer.serverId, 'stop')"
+              @click="handleStop(selectedServer.serverId)"
+            >
+              停止
+            </Button>
+            <KebabMenu
+              v-if="selectedServer.custom"
+              :items="detailMenuItems"
+              label="MCP 服务操作"
+              @select="handleDetailMenu"
+            />
+          </div>
+        </header>
+
+        <div class="mcp-detail-body">
+          <div v-if="selectedServer.errorMessage" class="mcp-error">
+            {{ selectedServer.errorMessage }}
+          </div>
+
+          <DescriptionList :items="detailItems" dense />
+
+          <div v-if="selectedServer.allowedTools?.length" class="mcp-allowed">
+            <span class="mcp-section-label">允许的工具</span>
+            <div class="mcp-tags">
+              <Chip v-for="name in selectedServer.allowedTools" :key="name">{{ name }}</Chip>
+            </div>
+          </div>
+
+          <p v-if="!selectedServer.processStatus?.launchConfigured" class="mcp-hint">
+            当前服务还没有可用的启动命令，因此只能展示配置，无法直接启动。
+          </p>
+
+          <section class="mcp-tools">
+            <header class="mcp-section-head">
+              <span class="mcp-section-label">暴露工具</span>
+              <span class="mcp-section-meta">{{ selectedServer.toolCount || 0 }} 个工具</span>
+            </header>
+
+            <div v-if="selectedServer.tools?.length" class="mcp-tool-list">
+              <div
+                v-for="tool in selectedServer.tools"
+                :key="`${selectedServer.serverId}-${tool.exposedName}`"
+                class="mcp-tool"
+              >
+                <div class="mcp-tool__top">
+                  <strong>{{ tool.exposedName }}</strong>
+                  <code v-if="tool.remoteName && tool.remoteName !== tool.exposedName">{{ tool.remoteName }}</code>
+                </div>
+                <p>{{ tool.description || '暂未提供工具描述。' }}</p>
+              </div>
+            </div>
+            <p v-else class="mcp-empty-text">当前没有读取到这个 MCP 服务的可用工具。</p>
+          </section>
+
+          <Accordion v-model="advancedOpen" :items="advancedItems" class="mcp-advanced">
+            <template #body-logs>
+              <CodeBlock :code="logsText" language="log" max-height="240px" />
+            </template>
+            <template #body-config>
+              <CodeBlock :code="configJson" language="json" max-height="320px" />
+            </template>
+          </Accordion>
+        </div>
+      </template>
+
+      <EmptyState
+        v-else
+        title="选择一个 MCP 服务"
+        description="左侧选择服务后，这里会显示传输配置、进程状态与工具清单。"
+      />
+    </SplitPane>
+
+    <McpServerDrawer
+      v-model="drawerOpen"
+      :server="editingServer"
+      @saved="onSaved"
+    />
   </section>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, onMounted, ref, watch } from 'vue'
 import { mcpApi } from '@/api'
-import {
-  ArrowDown,
-  ArrowUp,
-  Connection,
-  Delete,
-  Edit,
-  InfoFilled,
-  Lightning,
-  Plus,
-  Promotion,
-  Refresh,
-  SetUp,
-  VideoPause,
-  VideoPlay,
-  WarningFilled
-} from '@element-plus/icons-vue'
+import { confirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
+import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import SplitPane from '@/components/admin/SplitPane.vue'
+import McpServerDrawer from '@/components/admin/mcp/McpServerDrawer.vue'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import Chip from '@/ui/Chip.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import StatusDot from '@/ui/StatusDot.vue'
+import TextField from '@/ui/TextField.vue'
+import Skeleton from '@/ui/Skeleton.vue'
+import Spinner from '@/ui/Spinner.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+import DescriptionList from '@/ui/DescriptionList.vue'
+import Accordion from '@/ui/Accordion.vue'
+import CodeBlock from '@/ui/CodeBlock.vue'
+import KebabMenu from '@/ui/KebabMenu.vue'
 
-const loading = ref(false)
-const actionServerId = ref('')
-const actionType = ref('')
-const createDialogVisible = ref(false)
-const createSubmitting = ref(false)
-const editingServerId = ref('')
-const expandedServerIds = ref([])
-const DEFAULT_CONFIG_TEXT = `{
-  "type": "streamable-http",
-  "baseUrl": "http://localhost:3000/mcp",
-  "apiKey": "",
-  "toolNamePrefix": ""
-}
-
-// Supported types: "streamable-http" | "sse" | "stdio"
-// SSE example:
-// { "type": "sse", "baseUrl": "http://localhost:3000/sse" }
-// Stdio example:
-// { "type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-web-search"], "toolNamePrefix": "web" }`
-
-const createForm = ref({
-  serverId: '',
-  configText: DEFAULT_CONFIG_TEXT
-})
+const toast = useToast()
 
 const overview = ref({
   enabled: false,
@@ -388,42 +235,108 @@ const overview = ref({
   servers: []
 })
 
+const loading = ref(false)
+const loadError = ref('')
+const overviewReady = ref(false)
+const selectedServerId = ref('')
+const query = ref('')
+const actionServerId = ref('')
+const actionType = ref('')
+
+const drawerOpen = ref(false)
+const editingServer = ref(null)
+const advancedOpen = ref([])
+let overviewRequestId = 0
+
+const detailMenuItems = [
+  { key: 'edit', label: '编辑' },
+  { key: 'delete', label: '删除', danger: true, separatorBefore: true }
+]
+
 const servers = computed(() => overview.value.servers || [])
 
-const statsCards = computed(() => [
-  {
-    label: 'MCP 总数',
-    value: overview.value.serverCount || 0,
-    description: '当前后端识别到的 MCP 服务数',
-    icon: Connection,
-    color: '#8c3322',
-    bgColor: 'rgba(166, 61, 42, 0.12)'
-  },
-  {
-    label: '已启用',
-    value: overview.value.enabledServerCount || 0,
-    description: '当前处于启用状态的服务配置',
-    icon: SetUp,
-    color: '#8c3322',
-    bgColor: 'rgba(5, 150, 105, 0.12)'
-  },
-  {
-    label: '可连接',
-    value: overview.value.availableServerCount || 0,
-    description: '成功返回工具元数据的服务',
-    icon: Lightning,
-    color: 'var(--warning-color)',
-    bgColor: 'rgba(162, 115, 44, 0.16)'
-  },
-  {
-    label: '暴露工具数',
-    value: overview.value.totalToolCount || 0,
-    description: '当前智能体可见的 MCP 工具数',
-    icon: Promotion,
-    color: '#0f6aa8',
-    bgColor: 'rgba(59, 130, 246, 0.14)'
+const selectedServer = computed(() => {
+  return servers.value.find((server) => server.serverId === selectedServerId.value) || null
+})
+
+const filteredServers = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return servers.value
+  return servers.value.filter((server) => {
+    const haystack = [
+      server.serverId,
+      ...(server.allowedTools || []),
+      ...(server.tools || []).flatMap((tool) => [tool.exposedName, tool.remoteName])
+    ].filter(Boolean).join(' ').toLowerCase()
+    return haystack.includes(keyword)
+  })
+})
+
+const headerDescription = computed(() => {
+  const total = overview.value.serverCount ?? servers.value.length
+  const enabled = overview.value.enabledServerCount || 0
+  const available = overview.value.availableServerCount || 0
+  const tools = overview.value.totalToolCount || 0
+  return `共 ${total} 个服务 · 已启用 ${enabled} · 可连接 ${available} · 暴露工具 ${tools} 个`
+})
+
+const allowedToolCount = computed(() => {
+  return servers.value.reduce((sum, server) => sum + (server.allowedTools?.length || 0), 0)
+})
+
+const logsText = computed(() => (selectedServer.value?.processStatus?.recentLogs || []).join('\n'))
+
+const configJson = computed(() => {
+  const server = selectedServer.value
+  if (!server) return ''
+  return JSON.stringify({
+    enabled: server.enabled,
+    type: server.transportType,
+    baseUrl: server.baseUrl || undefined,
+    command: server.command || undefined,
+    args: server.args?.length ? server.args : undefined,
+    toolNamePrefix: server.toolNamePrefix || undefined,
+    allowedTools: server.allowedTools?.length ? server.allowedTools : undefined,
+    workingDirectory: server.workingDirectory || server.processStatus?.workingDirectory || undefined,
+    headers: server.headers && Object.keys(server.headers).length ? server.headers : undefined,
+    env: server.environment && Object.keys(server.environment).length ? server.environment : undefined
+  }, null, 2)
+})
+
+const advancedItems = computed(() => {
+  const items = []
+  const logs = selectedServer.value?.processStatus?.recentLogs || []
+  if (logs.length) {
+    items.push({ key: 'logs', title: '最近日志', hint: `${logs.length} 行` })
   }
-])
+  items.push({ key: 'config', title: '原始配置', hint: 'JSON' })
+  return items
+})
+
+const detailItems = computed(() => {
+  const server = selectedServer.value
+  if (!server) return []
+  const process = server.processStatus || {}
+  return [
+    { label: '传输', value: transportLabel(server.transportType) },
+    { label: '服务地址', value: server.baseUrl || '—' },
+    { label: '启动命令', value: formatLaunchCommand(process.launchCommand) },
+    { label: '原始命令', value: formatLaunchCommand([server.command, ...(server.args || [])].filter(Boolean)) },
+    { label: '工具前缀', value: server.toolNamePrefix || '—' },
+    { label: '允许工具', value: server.allowedTools?.length ? `${server.allowedTools.length} 项` : '不限制' },
+    { label: 'API Key', value: server.hasApiKey ? '已配置' : '未填写' },
+    { label: '启用状态', value: configSwitchText(server) },
+    { label: '配置完整性', value: server.configured ? '已就绪' : '不完整' },
+    { label: '进程状态', value: process.running ? '运行中' : '未运行' },
+    { label: 'PID', value: process.pid || '—', mono: true },
+    { label: '工作目录', value: process.workingDirectory || server.workingDirectory || '—' },
+    { label: '退出码', value: process.exitCode ?? '—', mono: true }
+  ]
+})
+
+watch(selectedServerId, () => {
+  advancedOpen.value = []
+})
 
 function primaryStatusText(server) {
   if (server.processStatus?.running) return '运行中'
@@ -434,19 +347,31 @@ function primaryStatusText(server) {
     DISABLED: '已禁用',
     DISABLED_GLOBAL: '全局关闭',
     NOT_CONFIGURED: '未配置'
-  }[server.status] || server.status
+  }[server.status] || server.status || '未知'
 }
 
-function primaryStatusClass(server) {
+function primaryStatusTone(server) {
   if (server.processStatus?.running) return 'success'
   return {
     AVAILABLE: 'success',
     UNAVAILABLE: 'warning',
     STOPPED: 'info',
-    DISABLED: 'muted',
+    DISABLED: 'neutral',
     DISABLED_GLOBAL: 'danger',
     NOT_CONFIGURED: 'info'
-  }[server.status] || 'info'
+  }[server.status] || 'neutral'
+}
+
+function serverDotStatus(server) {
+  if (server.processStatus?.running) return 'running'
+  return {
+    AVAILABLE: 'success',
+    UNAVAILABLE: 'warning',
+    DISABLED_GLOBAL: 'failed',
+    DISABLED: 'paused',
+    STOPPED: 'idle',
+    NOT_CONFIGURED: 'idle'
+  }[server.status] || 'idle'
 }
 
 function configSwitchText(server) {
@@ -460,140 +385,53 @@ function transportLabel(type) {
 }
 
 function formatLaunchCommand(command) {
-  if (!command || !command.length) {
-    return '-'
+  if (Array.isArray(command)) {
+    return command.length ? command.join(' ') : '-'
   }
-  return command.join(' ')
+  return command || '-'
 }
 
-function openCreateDialog() {
-  editingServerId.value = ''
-  createForm.value = {
-    serverId: '',
-    configText: DEFAULT_CONFIG_TEXT
-  }
-  createDialogVisible.value = true
+function isAction(serverId, type) {
+  return actionServerId.value === serverId && actionType.value === type
 }
 
-function openEditDialog(server) {
-  editingServerId.value = server.serverId
-  createForm.value = {
-    serverId: server.serverId,
-    configText: JSON.stringify({
-      enabled: server.enabled,
-      type: server.transportType,
-      baseUrl: server.baseUrl || undefined,
-      apiKey: server.apiKey || undefined,
-      command: server.command || undefined,
-      args: server.args?.length ? server.args : undefined,
-      toolNamePrefix: server.toolNamePrefix || undefined,
-      allowedTools: server.allowedTools?.length ? server.allowedTools : undefined,
-      workingDirectory: server.workingDirectory || server.processStatus?.workingDirectory || undefined,
-      headers: server.headers && Object.keys(server.headers).length ? server.headers : undefined,
-      env: server.environment && Object.keys(server.environment).length ? server.environment : undefined
-    }, null, 2)
-  }
-  createDialogVisible.value = true
+function openCreate() {
+  editingServer.value = null
+  drawerOpen.value = true
 }
 
-function isServerExpanded(serverId) {
-  return expandedServerIds.value.includes(serverId)
+function openEdit(server) {
+  editingServer.value = server
+  drawerOpen.value = true
 }
 
-function toggleServerExpanded(serverId) {
-  if (isServerExpanded(serverId)) {
-    expandedServerIds.value = expandedServerIds.value.filter((id) => id !== serverId)
-    return
-  }
-  expandedServerIds.value = [...expandedServerIds.value, serverId]
-}
-
-async function handleCreate() {
-  const serverId = createForm.value.serverId?.trim()
-  if (!serverId) {
-    ElMessage.warning('请先填写服务 ID')
-    return
-  }
-
-  let config
-  try {
-    config = JSON.parse(createForm.value.configText || '{}')
-  } catch {
-    ElMessage.error('配置 JSON 格式不正确')
-    return
-  }
-
-  createSubmitting.value = true
-  try {
-    const payload = {
-      serverId,
-      enabled: config.enabled ?? true,
-      type: config.type,
-      baseUrl: config.baseUrl,
-      apiKey: config.apiKey,
-      toolNamePrefix: config.toolNamePrefix,
-      allowedTools: config.allowedTools,
-      command: config.command,
-      args: config.args,
-      workingDirectory: config.workingDirectory,
-      headers: config.headers,
-      environment: config.env ?? config.environment
-    }
-    if (editingServerId.value) {
-      await mcpApi.update(editingServerId.value, payload)
-      ElMessage.success('已更新自定义 MCP')
-    } else {
-      await mcpApi.create(payload)
-      ElMessage.success('已添加自定义 MCP')
-    }
-    createDialogVisible.value = false
-    editingServerId.value = ''
-    await fetchOverview()
-  } catch (error) {
-    ElMessage.error(error.message || (editingServerId.value ? '更新 MCP 失败' : '添加 MCP 失败'))
-  } finally {
-    createSubmitting.value = false
-  }
+function onSaved({ serverId }) {
+  selectedServerId.value = serverId
+  fetchOverview()
 }
 
 async function fetchOverview() {
+  const requestId = ++overviewRequestId
   loading.value = true
+  loadError.value = ''
   try {
     const response = await mcpApi.overview()
+    if (requestId !== overviewRequestId) return
     overview.value = response.data || overview.value
+    overviewReady.value = true
+    const list = overview.value.servers || []
+    if (!list.length) {
+      selectedServerId.value = ''
+    } else if (!list.some((server) => server.serverId === selectedServerId.value)) {
+      selectedServerId.value = list[0].serverId
+    }
   } catch (error) {
-    ElMessage.error(error.message || '获取 MCP 概览失败')
+    if (requestId !== overviewRequestId) return
+    loadError.value = error.message || '获取 MCP 概览失败'
   } finally {
-    loading.value = false
-  }
-}
-
-async function handleDelete(serverId) {
-  try {
-    await ElMessageBox.confirm(
-      `确认删除自定义 MCP 服务“${serverId}”吗？`,
-      '删除 MCP',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消'
-      }
-    )
-  } catch {
-    return
-  }
-
-  actionServerId.value = serverId
-  actionType.value = 'delete'
-  try {
-    await mcpApi.delete(serverId)
-    ElMessage.success('已删除自定义 MCP')
-    await fetchOverview()
-  } catch (error) {
-    ElMessage.error(error.message || '删除 MCP 失败')
-  } finally {
-    actionServerId.value = ''
-    actionType.value = ''
+    if (requestId === overviewRequestId) {
+      loading.value = false
+    }
   }
 }
 
@@ -602,10 +440,10 @@ async function handleStart(serverId) {
   actionType.value = 'start'
   try {
     await mcpApi.start(serverId)
-    ElMessage.success('MCP 服务已启动')
+    toast.success('MCP 服务已启动')
     await fetchOverview()
   } catch (error) {
-    ElMessage.error(error.message || '启动 MCP 服务失败')
+    toast.error(error.message || '启动 MCP 服务失败')
   } finally {
     actionServerId.value = ''
     actionType.value = ''
@@ -617,581 +455,340 @@ async function handleStop(serverId) {
   actionType.value = 'stop'
   try {
     await mcpApi.stop(serverId)
-    ElMessage.success('MCP 服务已停止')
+    toast.success('MCP 服务已停止')
     await fetchOverview()
   } catch (error) {
-    ElMessage.error(error.message || '停止 MCP 服务失败')
+    toast.error(error.message || '停止 MCP 服务失败')
   } finally {
     actionServerId.value = ''
     actionType.value = ''
   }
 }
 
-onMounted(() => {
-  fetchOverview()
-})
+async function handleDelete(serverId) {
+  const ok = await confirm({
+    title: '删除 MCP',
+    message: `确认删除自定义 MCP 服务“${serverId}”吗？`,
+    confirmText: '删除',
+    tone: 'danger'
+  })
+  if (!ok) return
+
+  actionServerId.value = serverId
+  actionType.value = 'delete'
+  try {
+    await mcpApi.delete(serverId)
+    toast.success('已删除自定义 MCP')
+    if (selectedServerId.value === serverId) {
+      selectedServerId.value = ''
+    }
+    await fetchOverview()
+  } catch (error) {
+    toast.error(error.message || '删除 MCP 失败')
+  } finally {
+    actionServerId.value = ''
+    actionType.value = ''
+  }
+}
+
+function handleDetailMenu(command) {
+  if (!selectedServer.value) return
+  if (command === 'edit') openEdit(selectedServer.value)
+  if (command === 'delete') handleDelete(selectedServer.value.serverId)
+}
+
+onMounted(fetchOverview)
 </script>
 
 <style scoped>
 .mcp-page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
+  background: var(--surface-2);
 }
 
-.mcp-shell {
-  height: 100%;
-  min-height: 0;
-  overflow: auto;
-  border-radius: var(--radius-xl);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(246, 250, 255, 0.9));
-}
-
-.mcp-hero {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 22px 24px;
-  border-radius: 24px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.96)),
-    radial-gradient(circle at top left, rgba(166, 61, 42, 0.12), transparent 34%);
-  border: 1px solid var(--border-light);
-  box-shadow: var(--shadow-xs);
-}
-
-.mcp-hero-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.mcp-hero h1 {
-  max-width: 820px;
-  font-size: 24px;
-  line-height: 1.24;
-  margin: 10px 0 8px;
-  color: var(--text-primary);
-}
-
-.mcp-hero p {
-  max-width: 760px;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  font-size: 13px;
-}
-
-.mcp-hero-actions {
-  display: flex;
-  gap: 10px;
-}
-
-.mcp-stats {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.stat-card {
-  display: flex;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 20px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(247, 250, 254, 0.96));
-  border: 1px solid rgba(198, 214, 231, 0.52);
-  box-shadow: var(--shadow-xs);
-}
-
-.stat-icon {
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  font-size: 18px;
-  flex-shrink: 0;
-}
-
-.stat-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.stat-copy span {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.stat-copy strong {
-  font-size: 20px;
-  color: var(--text-primary);
-}
-
-.stat-copy small {
-  color: var(--text-muted);
-  line-height: 1.5;
-}
-
-.mcp-board {
-  flex: none;
-  min-height: auto;
-  overflow: visible;
-  border-radius: 24px;
-  padding: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(244, 249, 254, 0.96));
-  border: 1px solid rgba(194, 211, 229, 0.4);
-  box-shadow: var(--shadow-xs);
-}
-
-.mcp-board-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
-}
-
-.mcp-board-header h2 {
-  margin-top: 8px;
-  font-size: 18px;
-  color: var(--text-primary);
-}
-
-.board-tip {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.global-banner,
-.server-warning {
+.mcp-notice {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  font-size: 13px;
-  font-weight: 600;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex: none;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
+  background: var(--status-danger-soft);
 }
 
-.global-banner {
-  margin-bottom: 14px;
+.mcp-notice > span {
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
 }
 
-.global-banner.warning,
-.server-warning {
-  background: rgba(162, 115, 44, 0.12);
-  border: 1px solid rgba(162, 115, 44, 0.28);
-  color: var(--warning-color);
+.mcp-notice__meta {
+  margin-left: auto;
+  color: var(--content-muted) !important;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs) !important;
 }
 
-.server-warning.neutral {
-  background: rgba(166, 61, 42, 0.1);
-  border-color: rgba(166, 61, 42, 0.2);
-  color: var(--primary-strong);
-}
-
-.server-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 14px;
-}
-
-.server-card {
+.mcp-list-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px;
-  border-radius: 22px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(246, 250, 255, 0.96));
-  border: 1px solid rgba(198, 214, 231, 0.58);
-  box-shadow: var(--shadow-xs);
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.server-card-top,
-.tool-section-header,
-.server-title-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.server-main {
-  min-width: 0;
+.mcp-list-toolbar :deep(.ui-field) {
   flex: 1;
 }
 
-.server-title-block {
+.mcp-list-count {
+  flex: none;
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.mcp-list-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
 }
 
-.server-title-row h3 {
-  margin: 0;
-  font-size: 18px;
-  color: var(--text-primary);
-}
-
-.server-title-tags {
+.mcp-item {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-hover) var(--ease-standard),
+    border-color var(--dur-hover) var(--ease-standard);
 }
 
-.server-url {
-  margin-top: 8px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-  max-width: 280px;
+.mcp-item:hover {
+  background: var(--surface-2);
+}
+
+.mcp-item.is-selected {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: var(--elevation-inset-accent);
+}
+
+.mcp-item__main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.mcp-item__main strong {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
 }
 
-.server-side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
+.mcp-item__meta {
+  padding-left: 14px;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
 }
 
-.server-metrics {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 108px;
-}
-
-.server-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.metric-chip {
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(236, 243, 255, 0.96), rgba(245, 249, 255, 0.98));
-  border: 1px solid rgba(201, 217, 235, 0.52);
-}
-
-.metric-chip span {
-  display: block;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.metric-chip strong {
-  display: block;
-  margin-top: 4px;
-  color: var(--text-primary);
-  font-size: 14px;
-}
-
-.server-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.meta-item {
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: rgba(247, 250, 254, 0.96);
-  border: 1px solid rgba(220, 231, 243, 0.92);
-}
-
-.meta-item span,
-.subheading {
-  display: block;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.meta-item strong {
-  display: block;
-  margin-top: 6px;
-  color: var(--text-primary);
-  font-size: 13px;
-}
-
-.allowed-tools,
-.tool-section,
-.process-panel,
-.transport-panel,
-.server-details {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.server-details {
-  padding-top: 2px;
-}
-
-.launch-command-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.launch-command-block pre {
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: rgba(248, 251, 255, 0.96);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-  color: #4d657f;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.wrap-text {
-  word-break: break-word;
-}
-
-.tag-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.tag-chip {
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: rgba(166, 61, 42, 0.1);
-  color: var(--primary-strong);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.tool-section-header small {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.tool-grid {
-  display: grid;
-  gap: 10px;
-}
-
-.tool-card {
-  padding: 14px;
-  border-radius: 16px;
-  background: rgba(248, 251, 255, 0.96);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-}
-
-.tool-title {
-  color: var(--text-primary);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.tool-remote {
-  margin-top: 4px;
-  color: var(--primary-strong);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.tool-card p {
-  margin-top: 8px;
-  color: var(--text-secondary);
-  line-height: 1.6;
-  font-size: 12px;
-}
-
-.tool-empty,
-.mcp-empty {
-  display: grid;
-  place-items: center;
-  text-align: center;
-  color: var(--text-secondary);
-}
-
-.tool-empty {
-  min-height: 84px;
-  border-radius: 16px;
-  background: rgba(248, 251, 255, 0.86);
-  border: 1px dashed rgba(201, 217, 235, 0.62);
-}
-
-.mcp-empty {
-  min-height: 420px;
-  padding: 20px;
-  gap: 10px;
-}
-
-.mcp-empty-icon {
-  width: 58px;
-  height: 58px;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, rgba(223, 238, 255, 0.98), rgba(236, 245, 255, 0.98));
-  color: var(--primary-strong);
-  font-size: 22px;
-  box-shadow: var(--shadow-xs);
-}
-
-.mcp-empty h3 {
-  margin: 18px 0 10px;
-  font-size: 24px;
-  color: var(--text-primary);
-}
-
-.mcp-empty p {
-  max-width: 480px;
-  color: var(--text-secondary);
-  line-height: 1.7;
-}
-
-.status-pill,
-.source-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.mcp-list-footer {
+  flex: none;
   padding: 8px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
+  border-top: 1px solid var(--stroke-subtle);
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }
 
-.source-pill.custom {
-  background: rgba(166, 61, 42, 0.14);
-  color: var(--primary-strong);
+.mcp-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.source-pill.builtin {
-  background: rgba(141, 157, 175, 0.16);
-  color: var(--text-muted);
+.mcp-detail-title {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
-.status-pill i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
+.mcp-detail-title h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
 }
 
-.status-pill.success {
-  background: var(--success-soft);
-  color: var(--success-color);
+.mcp-detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
-.status-pill.success i {
-  background: var(--success-soft);
+.mcp-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
-.status-pill.warning {
-  background: rgba(255, 182, 72, 0.2);
-  color: var(--warning-color);
-}
-
-.status-pill.warning i {
-  background: rgba(162, 115, 44, 0.12);
-}
-
-.status-pill.info {
-  background: rgba(166, 61, 42, 0.18);
-  color: var(--primary-strong);
-}
-
-.status-pill.info i {
-  background: var(--primary-color);
-}
-
-.status-pill.danger {
-  background: rgba(244, 95, 122, 0.16);
-  color: var(--danger-color);
-}
-
-.status-pill.danger i {
-  background: var(--danger-soft);
-}
-
-.status-pill.muted {
-  background: rgba(141, 157, 175, 0.16);
-  color: var(--text-muted);
-}
-
-.status-pill.muted i {
-  background: var(--bg-surface-dark);
-}
-
-.create-form {
+.mcp-detail-body {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 20px 24px;
 }
 
-.form-item {
+.mcp-error {
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--status-danger) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  font-size: var(--text-sm);
+}
+
+.mcp-allowed,
+.mcp-tools,
+.mcp-advanced {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.form-label {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 700;
+.mcp-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.dialog-footer {
+.mcp-section-label {
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.mcp-section-meta {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.mcp-tags {
   display: flex;
-  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcp-hint {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.mcp-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-tool {
+  padding: 10px 12px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+
+.mcp-tool__top {
+  display: flex;
+  align-items: baseline;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mcp-tool__top strong {
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.mcp-tool__top code {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.mcp-tool p {
+  margin-top: 3px;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.mcp-empty-text {
+  padding: 12px;
+  border: 1px dashed var(--stroke-default);
+  border-radius: var(--radius-sm);
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+  text-align: center;
 }
 
 @media (max-width: 900px) {
-  .mcp-shell {
-    padding: 14px;
+  .mcp-notice {
+    padding: 8px 12px;
   }
 
-  .mcp-board {
-    padding: 14px;
+  .mcp-notice__meta {
+    margin-left: 0;
   }
 
-  .mcp-hero,
-  .mcp-board-header,
-  .server-card-top,
-  .tool-section-header,
-  .server-title-row,
-  .server-side {
+  .mcp-detail-head {
     flex-direction: column;
     align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
   }
 
-  .mcp-stats,
-  .server-meta-grid {
-    grid-template-columns: 1fr;
+  .mcp-detail-body {
+    padding: 12px 14px 18px;
   }
 
-  .mcp-hero h1 {
-    font-size: 20px;
-  }
-
-  .server-list {
-    grid-template-columns: 1fr;
+  .mcp-list-toolbar {
+    padding: 8px;
   }
 }
 </style>

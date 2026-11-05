@@ -1,1138 +1,755 @@
 <template>
-  <section class="doc-page">
-    <div class="doc-shell glass-panel">
-      <header class="doc-hero">
-        <div class="doc-hero-left">
-          <button type="button" class="back-btn" @click="goBack">
-            <el-icon><ArrowLeft /></el-icon>
-          </button>
+  <section class="workspace-page">
+    <FileDrop
+      ref="fileDropRef"
+      accept=".pdf,.txt,.md,.doc,.docx"
+      multiple
+      @files="uploadFiles"
+      @reject="onRejectFiles"
+    >
+      <header class="workspace-header">
+        <div class="workspace-heading">
+          <IconButton label="返回知识库" @click="goBack">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M9.6 3.2 5 8l4.6 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </IconButton>
 
-          <div class="doc-hero-copy">
-            <span class="soft-chip">文档管理</span>
+          <div class="workspace-title">
+            <span class="workspace-breadcrumb">知识库 / {{ kbName }}</span>
             <h1>{{ kbName }}</h1>
-            <p>在这里集中上传、索引和清理文档，让知识库始终保持可用和整洁。</p>
+            <p>{{ summaryLine }}</p>
           </div>
         </div>
 
-        <div class="doc-hero-actions">
-          <el-button type="primary" size="large" @click="handleUpload">
-            <el-icon><Upload /></el-icon>
-            上传文档
-          </el-button>
-          <input
-            ref="fileInput"
-            type="file"
-            hidden
-            accept=".pdf,.txt,.md,.doc,.docx"
-            @change="onFileSelected"
-          />
-        </div>
+        <Button variant="primary" @click="fileDropRef?.openPicker()">
+          <template #icon>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 11V2.6m0 0L4.6 6M8 2.6 11.4 6M2.8 11.5V13a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </template>
+          上传文档
+        </Button>
       </header>
 
-      <section
-        class="upload-zone"
-        :class="{ dragging: isDragging }"
-        @dragover.prevent="isDragging = true"
-        @dragleave.prevent="isDragging = false"
-        @drop.prevent="onFileDrop"
-        @click="handleUpload"
-      >
-        <div class="upload-zone-main">
-          <div class="upload-zone-icon">
-            <el-icon><Upload /></el-icon>
-          </div>
-          <div>
-            <h2>拖拽文档到这里，或者点击选择文件</h2>
-            <p>支持 PDF、TXT、MD、DOC、DOCX。上传后你可以继续执行索引，马上让聊天页可检索。</p>
-          </div>
-        </div>
-        <div class="upload-zone-tags">
-          <span v-for="type in ['PDF', 'TXT', 'MD', 'DOC', 'DOCX']" :key="type">{{ type }}</span>
-        </div>
-      </section>
-
-      <section class="doc-table-panel glass-panel">
-        <div class="doc-table-header">
-          <div>
-            <span class="section-heading">文档列表</span>
-            <h2>{{ documents.length }} 份文档</h2>
-          </div>
-          <el-input
+      <Toolbar>
+        <template #start>
+          <TextField
             v-model="searchQuery"
+            class="workspace-search"
             placeholder="搜索文档名称"
             clearable
-            class="search-input"
-          >
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-        </div>
-
-        <div class="table-wrap" v-loading="loading">
-          <el-table
-            v-if="filteredDocuments.length"
-            :data="filteredDocuments"
-            style="width: 100%"
-          >
-            <el-table-column label="文档" min-width="280">
-              <template #default="{ row }">
-                <div class="doc-name-cell">
-                  <div class="doc-file-icon" :style="getFileIconStyle(row.fileType)">
-                    <el-icon><Document /></el-icon>
-                  </div>
-                  <div class="doc-name-copy">
-                    <strong>{{ row.name }}</strong>
-                    <span>{{ (row.fileType || 'unknown').toUpperCase() }}</span>
-                  </div>
-                </div>
-              </template>
-            </el-table-column>
-
-            <el-table-column label="状态" width="160">
-              <template #default="{ row }">
-                <span v-if="indexingDocId === row.id && taskProgress[row.id]"
-                      class="status-pill warning">
-                  <i></i>
-                  {{ progressLabels[taskProgress[row.id]] || '处理中' }}
-                </span>
-                <span v-else class="status-pill" :class="getStatusClass(row.status)">
-                  <i></i>
-                  {{ formatStatus(row.status) }}
-                </span>
-              </template>
-            </el-table-column>
-
-            <el-table-column label="切片数" width="100" align="center">
-              <template #default="{ row }">
-                <strong>{{ row.chunkCount || 0 }}</strong>
-              </template>
-            </el-table-column>
-
-            <el-table-column label="创建时间" width="160">
-              <template #default="{ row }">
-                <span class="date-text">{{ formatDate(row.createdAt) }}</span>
-              </template>
-            </el-table-column>
-
-            <el-table-column label="操作" width="200" align="center">
-              <template #default="{ row }">
-                <div class="action-buttons">
-                  <button
-                    type="button"
-                    class="table-btn view"
-                    @click="handleView(row.id)"
-                    title="查看内容"
-                  >
-                    <el-icon><View /></el-icon>
-                  </button>
-                  <button
-                    type="button"
-                    class="table-btn primary"
-                    :disabled="row.status === 'INDEXING' || row.status === 'INDEXED'"
-                    :class="{ loading: indexingDocId === row.id }"
-                    @click="handleIndex(row.id)"
-                  >
-                    <el-icon><Refresh /></el-icon>
-                  </button>
-                  <button
-                    type="button"
-                    class="table-btn danger"
-                    @click="handleDelete(row.id, row.name)"
-                  >
-                    <el-icon><Delete /></el-icon>
-                  </button>
-                </div>
-              </template>
-            </el-table-column>
-          </el-table>
-
-          <div v-else class="doc-empty">
-            <div class="doc-empty-icon">
-              <el-icon><Document /></el-icon>
-            </div>
-            <h3>{{ documents.length ? '没有匹配结果' : '还没有文档' }}</h3>
-            <p>
-              {{ documents.length ? '换个关键词试试，或者清空搜索条件。' : '上传第一份文档后，就可以在这里进行索引和删除操作。' }}
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
-
-    <el-dialog
-      v-model="showUploadProgress"
-      title="上传文档"
-      width="420px"
-      :close-on-click-modal="false"
-      :show-close="false"
-    >
-      <div class="upload-progress">
-        <el-progress
-          type="circle"
-          :percentage="uploadProgress"
-          :status="uploadProgress === 100 ? 'success' : undefined"
-          :width="110"
-        />
-        <p>{{ uploadStatus }}</p>
-      </div>
-    </el-dialog>
-
-    <el-dialog
-      v-model="showDetailDialog"
-      :title="detailData?.name || '文档详情'"
-      width="720px"
-      top="5vh"
-      destroy-on-close
-    >
-      <div v-loading="detailLoading" class="detail-content">
-        <template v-if="detailData">
-          <div class="detail-meta">
-            <span class="status-pill" :class="getStatusClass(detailData.status)">
-              <i></i>
-              {{ formatStatus(detailData.status) }}
-            </span>
-            <span class="detail-meta-item">{{ (detailData.fileType || 'unknown').toUpperCase() }}</span>
-            <span class="detail-meta-item">{{ detailData.chunkCount || 0 }} 个切片</span>
-            <span class="detail-meta-item">{{ formatDate(detailData.createdAt) }}</span>
-            <el-button
-              v-if="String(detailData.fileType || '').toLowerCase() === 'pdf'"
-              size="small"
-              @click="openPreview"
-            >
-              预览原文
-            </el-button>
-          </div>
-
-          <el-tabs v-model="detailActiveTab" class="detail-tabs">
-            <el-tab-pane label="原文内容" name="content">
-              <div v-if="detailData.content" class="detail-text-block">
-                <pre>{{ detailData.content }}</pre>
-              </div>
-              <div v-else class="detail-empty-hint">
-                <p>暂无原文内容。文档解析后将自动填充。</p>
-              </div>
-            </el-tab-pane>
-
-            <el-tab-pane :label="`切片列表 (${detailData.chunks?.length || 0})`" name="chunks">
-              <div v-if="detailData.chunks && detailData.chunks.length" class="detail-chunks">
-                <div
-                  v-for="chunk in detailData.chunks"
-                  :key="chunk.chunkIndex"
-                  class="detail-chunk-item"
-                >
-                  <div class="detail-chunk-header">
-                    <span class="chunk-index">#{{ chunk.chunkIndex }}</span>
-                    <span v-if="chunk.page" class="chunk-para">第 {{ chunk.page }} 页</span>
-                    <span v-if="chunk.section" class="chunk-para" :title="chunk.section">{{ chunk.section }}</span>
-                    <span v-if="chunk.paragraphIndex" class="chunk-para">段落 {{ chunk.paragraphIndex }}</span>
-                    <span class="chunk-tokens">~{{ chunk.tokenEstimate }} tokens</span>
-                  </div>
-                  <div class="detail-chunk-text">{{ chunk.chunkText }}</div>
-                </div>
-              </div>
-              <div v-else class="detail-empty-hint">
-                <p>暂无切片数据。完成索引后可查看。</p>
-              </div>
-            </el-tab-pane>
-          </el-tabs>
+            aria-label="搜索文档"
+          />
         </template>
-      </div>
-    </el-dialog>
+        <template #end>
+          <SelectMenu
+            v-model="statusFilter"
+            :options="statusOptions"
+            label="文档状态筛选"
+            class="workspace-filter"
+          />
+          <IconButton label="刷新文档列表" @click="loadData">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </IconButton>
+          <span class="workspace-count">{{ filteredDocuments.length }} / {{ documents.length }}</span>
+        </template>
+      </Toolbar>
 
-    <el-dialog
-      v-model="previewVisible"
-      title="原文预览"
-      width="80%"
-      top="4vh"
-      destroy-on-close
-      @closed="closePreview"
-    >
-      <div v-loading="previewLoading" class="pdf-preview">
-        <div class="pdf-toolbar">
-          <el-button size="small" :disabled="previewPage <= 1" @click="changePreviewPage(-1)">上一页</el-button>
-          <span class="pdf-page-indicator">{{ previewPage }} / {{ previewTotal || '?' }}</span>
-          <el-button
-            size="small"
-            :disabled="!previewTotal || previewPage >= previewTotal"
-            @click="changePreviewPage(1)"
-          >
-            下一页
-          </el-button>
+      <div v-if="uploadState.active" class="upload-strip" :class="{ 'is-error': uploadState.failed }">
+        <div class="upload-strip__copy">
+          <strong :title="uploadState.name">{{ uploadState.name }}</strong>
+          <span>{{ uploadState.label }}</span>
         </div>
-        <p v-if="previewError" class="pdf-error">{{ previewError }}</p>
-        <canvas ref="previewCanvas" class="pdf-canvas"></canvas>
+        <ProgressBar
+          class="upload-strip__progress"
+          :value="uploadState.percent"
+          :tone="uploadState.failed ? 'danger' : 'accent'"
+          :indeterminate="uploadState.indeterminate"
+          :show-value="!uploadState.indeterminate"
+        />
       </div>
-    </el-dialog>
+
+      <div class="workspace-body">
+        <div v-if="error" class="ui-error-banner workspace-error" role="alert">
+          <span class="ui-error-banner__text">{{ error }}</span>
+          <div class="ui-error-banner__actions">
+            <Button variant="secondary" size="sm" @click="loadData">重试</Button>
+          </div>
+        </div>
+
+        <DataTable
+          v-if="!error || documents.length"
+          :columns="columns"
+          :rows="filteredDocuments"
+          :loading="loading"
+          row-key="id"
+          clickable
+          @row-click="openDetail"
+        >
+          <template #cell-doc="{ row }">
+            <div class="doc-cell">
+              <span class="doc-icon" :class="`is-${fileTypeTone(row.fileType)}`" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
+                  <path d="M4.2 2.4h6.2l3.4 3.4v9.8H4.2V2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                  <path d="M10.4 2.4v3.4h3.4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                </svg>
+              </span>
+              <span class="doc-copy">
+                <strong :title="row.name">{{ row.name }}</strong>
+                <span>{{ (row.fileType || 'unknown').toUpperCase() }}</span>
+              </span>
+            </div>
+          </template>
+
+          <template #cell-status="{ row }">
+            <div class="doc-status">
+              <template v-if="indexingDocId === row.id && taskProgress[row.id]">
+                <StatusBadge
+                  :label="TASK_PROGRESS_META[taskProgress[row.id]]?.label || '处理中'"
+                  tone="warning"
+                  pulse
+                />
+                <ProgressBar
+                  class="doc-status__bar"
+                  :value="TASK_PROGRESS_META[taskProgress[row.id]]?.percent || 10"
+                  size="sm"
+                />
+              </template>
+              <StatusBadge
+                v-else
+                :label="documentStatusMeta(row).label"
+                :tone="documentStatusMeta(row).tone"
+              />
+            </div>
+          </template>
+
+          <template #cell-chunks="{ row }">
+            <span>{{ formatNumber(row.chunkCount || 0) }}</span>
+          </template>
+
+          <template #cell-createdAt="{ row }">
+            <span class="doc-date">{{ formatDate(row.createdAt) }}</span>
+          </template>
+
+          <template #cell-actions="{ row }">
+            <KebabMenu
+              :items="menuItems(row)"
+              label="文档操作"
+              @select="(key) => handleMenu(key, row)"
+            />
+          </template>
+
+          <template #empty>
+            <EmptyState
+              :title="documents.length ? '没有匹配的文档' : '还没有文档'"
+              :description="documents.length
+                ? '换个关键词或状态筛选试试。'
+                : '把 PDF、TXT、MD、DOC、DOCX 拖进这个页面，或点击右上角上传。'"
+            >
+              <template #icon>
+                <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <path d="M4.2 2.4h6.2l3.4 3.4v9.8H4.2V2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                  <path d="M10.4 2.4v3.4h3.4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
+                </svg>
+              </template>
+              <template v-if="documents.length" #action>
+                <Button variant="ghost" size="sm" @click="resetFilters">清空筛选</Button>
+              </template>
+            </EmptyState>
+          </template>
+        </DataTable>
+      </div>
+    </FileDrop>
+
+    <DocumentDetailDrawer
+      v-model="detailOpen"
+      :doc-id="detailDocId"
+      :kb-name="kbName"
+    />
   </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { docApi, kbApi, taskApi } from '@/api'
-import { tokenStore } from '@/utils/auth'
-import * as pdfjsLib from 'pdfjs-dist'
-import pdfWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { docApi, kbApi } from '@/api'
+import { confirm } from '@/composables/useConfirm'
+import { useDocumentIndexing } from '@/composables/useDocumentIndexing'
+import { useToast } from '@/composables/useToast'
 import {
-  ArrowLeft,
-  Delete,
-  Document,
-  Refresh,
-  Search,
-  Upload,
-  View
-} from '@element-plus/icons-vue'
+  TASK_PROGRESS_META,
+  canReindex,
+  documentStatusMeta,
+  fileTypeTone,
+  isIndexAnomaly
+} from '@/utils/knowledge'
+import { formatDate, formatNumber } from '@/utils/format'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import TextField from '@/ui/TextField.vue'
+import SelectMenu from '@/ui/SelectMenu.vue'
+import Toolbar from '@/ui/Toolbar.vue'
+import DataTable from '@/ui/DataTable.vue'
+import KebabMenu from '@/ui/KebabMenu.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import ProgressBar from '@/ui/ProgressBar.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+import FileDrop from '@/ui/FileDrop.vue'
+import DocumentDetailDrawer from '@/components/knowledge/DocumentDetailDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
+const toast = useToast()
 
 const kbId = computed(() => route.params.kbId)
 const kbName = ref('知识库')
-const loading = ref(false)
-const indexingDocId = ref(null)
-const searchQuery = ref('')
-const isDragging = ref(false)
 const documents = ref([])
-const showUploadProgress = ref(false)
-const uploadProgress = ref(0)
-const uploadStatus = ref('上传中...')
-const fileInput = ref(null)
+const loading = ref(false)
+const error = ref('')
+const searchQuery = ref('')
+const statusFilter = ref('ALL')
+const fileDropRef = ref(null)
 
-const showDetailDialog = ref(false)
-const detailLoading = ref(false)
-const detailData = ref(null)
-const detailActiveTab = ref('content')
+const detailOpen = ref(false)
+const detailDocId = ref(null)
 
-// PDF.js 原文预览：按页渲染到 canvas，支持上一页/下一页
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker
-const previewVisible = ref(false)
-const previewLoading = ref(false)
-const previewError = ref('')
-const previewPage = ref(1)
-const previewTotal = ref(0)
-const previewCanvas = ref(null)
-let previewDocument = null
+const statusOptions = [
+  { value: 'ALL', label: '全部状态' },
+  { value: 'UPLOADED', label: '已上传' },
+  { value: 'PARSED', label: '已解析' },
+  { value: 'INDEXING', label: '索引中' },
+  { value: 'INDEXED', label: '已索引' },
+  { value: 'FAILED', label: '失败' },
+  { value: 'ANOMALY', label: '索引异常' }
+]
+
+const columns = [
+  { key: 'doc', label: '文档' },
+  { key: 'status', label: '状态', width: 170 },
+  { key: 'chunks', label: '切片', width: 72, align: 'right', mono: true, secondary: true },
+  { key: 'createdAt', label: '创建时间', width: 120, secondary: true },
+  { key: 'actions', label: '', width: 52, align: 'center' }
+]
+
+const uploadState = reactive({
+  active: false,
+  name: '',
+  percent: 0,
+  indeterminate: false,
+  failed: false,
+  label: ''
+})
+
+let loadEpoch = 0
+let docsEpoch = 0
+let uploadEpoch = 0
+let uploadHideTimer = 0
+let uploadAbortController = null
 
 const filteredDocuments = computed(() => {
   const keyword = searchQuery.value.trim().toLowerCase()
-  if (!keyword) {
-    return documents.value
-  }
-  return documents.value.filter((item) => item.name.toLowerCase().includes(keyword))
+  return documents.value.filter((doc) => {
+    if (statusFilter.value === 'ANOMALY') {
+      if (!isIndexAnomaly(doc)) return false
+    } else if (statusFilter.value !== 'ALL' && doc.status !== statusFilter.value) {
+      return false
+    }
+    if (!keyword) return true
+    return String(doc.name || '').toLowerCase().includes(keyword)
+  })
 })
 
-function getFileIconStyle(fileType) {
-  const palette = {
-    pdf: { background: 'var(--danger-soft)', color: 'var(--danger-color)' },
-    txt: { background: 'rgba(166, 61, 42, 0.12)', color: '#8c3322' },
-    md: { background: 'rgba(166, 61, 42, 0.12)', color: '#8c3322' },
-    doc: { background: 'rgba(5, 150, 105, 0.12)', color: '#8c3322' },
-    docx: { background: 'rgba(5, 150, 105, 0.12)', color: '#8c3322' }
+const summaryLine = computed(() => {
+  const chunks = documents.value.reduce((sum, doc) => sum + Number(doc.chunkCount || 0), 0)
+  return `共 ${documents.value.length} 份文档 · ${formatNumber(chunks)} 个切片`
+})
+
+const {
+  indexingDocId,
+  taskProgress,
+  start: startIndexing,
+  stop: stopIndexing
+} = useDocumentIndexing({
+  onComplete: async (task) => {
+    await refreshDocuments()
+    if (task.status === 'SUCCESS') {
+      toast.success('文档索引成功')
+    } else {
+      toast.error(task.errorMessage || '文档索引失败')
+    }
+  },
+  onTimeout: async () => {
+    toast.warning('索引超时，请稍后刷新查看状态')
+    await refreshDocuments()
   }
-  return palette[fileType?.toLowerCase()] || { background: 'rgba(24, 24, 27, 0.06)', color: '#52607a' }
-}
+})
 
-function getStatusClass(status) {
-  return {
-    UPLOADED: 'info',
-    PARSED: 'warning',
-    INDEXING: 'warning',
-    INDEXED: 'success',
-    FAILED: 'danger'
-  }[status] || 'info'
-}
-
-function formatStatus(status) {
-  return {
-    UPLOADED: '已上传',
-    PARSED: '已解析',
-    INDEXING: '索引中',
-    INDEXED: '已索引',
-    FAILED: '失败'
-  }[status] || status
-}
-
-function formatDate(value) {
-  if (!value) return '刚刚'
-  return new Date(value).toLocaleDateString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
+function resetFilters() {
+  searchQuery.value = ''
+  statusFilter.value = 'ALL'
 }
 
 function goBack() {
-  router.push('/kb')
+  router.push('/knowledge')
 }
 
-async function fetchKbInfo() {
-  const response = await kbApi.list()
-  const target = (response.data || []).find((item) => String(item.id) === String(kbId.value))
-  if (target) {
-    kbName.value = target.name
+async function loadData() {
+  const current = ++loadEpoch
+  loading.value = true
+  error.value = ''
+
+  try {
+    const [kbResult, docsResult] = await Promise.allSettled([
+      kbApi.list(),
+      docApi.list(kbId.value)
+    ])
+    if (current !== loadEpoch) return
+
+    if (kbResult.status === 'fulfilled') {
+      const target = (kbResult.value.data || []).find(
+        (item) => String(item.id) === String(kbId.value)
+      )
+      kbName.value = target?.name || '知识库'
+    }
+
+    if (docsResult.status === 'fulfilled') {
+      documents.value = docsResult.value.data || []
+    } else {
+      error.value = docsResult.reason?.message || '获取文档列表失败'
+    }
+  } finally {
+    if (current === loadEpoch) {
+      loading.value = false
+    }
   }
 }
 
-async function fetchDocuments() {
-  loading.value = true
+async function refreshDocuments() {
+  const current = ++docsEpoch
   try {
     const response = await docApi.list(kbId.value)
+    if (current !== docsEpoch) return
     documents.value = response.data || []
-  } catch (error) {
-    ElMessage.error(error.message || '获取文档列表失败')
-  } finally {
-    loading.value = false
+  } catch {
+    /* 后台刷新失败时保留现有列表，用户可手动刷新 */
   }
 }
 
-async function handleView(docId) {
-  showDetailDialog.value = true
-  detailLoading.value = true
-  detailData.value = null
-  detailActiveTab.value = 'content'
-  try {
-    const response = await docApi.getDetail(docId)
-    detailData.value = response.data
-  } catch (error) {
-    ElMessage.error(error.message || '获取文档详情失败')
-    showDetailDialog.value = false
-  } finally {
-    detailLoading.value = false
-  }
+function menuItems(doc) {
+  return [
+    { key: 'view', label: '查看详情' },
+    {
+      key: 'reindex',
+      label: isIndexAnomaly(doc) ? '重建索引' : '重新索引',
+      disabled: Boolean(indexingDocId.value) || !canReindex(doc)
+    },
+    { key: 'delete', label: '删除文档', danger: true, separatorBefore: true }
+  ]
 }
 
-async function openPreview() {
-  if (!detailData.value || String(detailData.value.fileType || '').toLowerCase() !== 'pdf') {
-    ElMessage.info('仅 PDF 文档支持原文预览')
+async function handleMenu(command, doc) {
+  if (command === 'view') {
+    openDetail(doc)
     return
   }
-  previewVisible.value = true
-  previewLoading.value = true
-  previewError.value = ''
-  previewPage.value = 1
-  previewTotal.value = 0
+  if (command === 'reindex') {
+    await handleIndex(doc)
+    return
+  }
+  if (command === 'delete') {
+    await deleteDocument(doc)
+  }
+}
+
+function openDetail(doc) {
+  detailDocId.value = doc.id
+  detailOpen.value = true
+}
+
+async function handleIndex(doc) {
   try {
-    const token = tokenStore.getToken()
-    previewDocument = await pdfjsLib.getDocument({
-      url: `/api/documents/${detailData.value.id}/file`,
-      httpHeaders: token ? { Authorization: `Bearer ${token}` } : {}
-    }).promise
-    previewTotal.value = previewDocument.numPages
-    await nextTick()
-    await renderPreviewPage(1)
-  } catch (error) {
-    previewError.value = error.message || 'PDF 加载失败'
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-async function renderPreviewPage(pageNumber) {
-  if (!previewDocument) return
-  const page = await previewDocument.getPage(pageNumber)
-  const viewport = page.getViewport({ scale: 1.3 })
-  const canvas = previewCanvas.value
-  if (!canvas) return
-  canvas.width = viewport.width
-  canvas.height = viewport.height
-  await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise
-  previewPage.value = pageNumber
-}
-
-async function changePreviewPage(delta) {
-  const next = previewPage.value + delta
-  if (next < 1 || next > previewTotal.value) return
-  previewLoading.value = true
-  try {
-    await renderPreviewPage(next)
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-function closePreview() {
-  previewDocument?.destroy()
-  previewDocument = null
-  previewVisible.value = false
-  previewError.value = ''
-}
-
-function handleUpload() {
-  fileInput.value?.click()
-}
-
-function onFileSelected(event) {
-  const file = event.target.files?.[0]
-  if (file) {
-    uploadFile(file)
-  }
-  event.target.value = ''
-}
-
-function onFileDrop(event) {
-  isDragging.value = false
-  const file = event.dataTransfer.files?.[0]
-  if (file) {
-    uploadFile(file)
-  }
-}
-
-async function uploadFile(file) {
-  showUploadProgress.value = true
-  uploadProgress.value = 8
-  uploadStatus.value = '上传中...'
-
-  let progressTimer = null
-
-  try {
-    progressTimer = setInterval(() => {
-      if (uploadProgress.value < 88) {
-        uploadProgress.value += 8
-      }
-    }, 180)
-
-    await docApi.upload(kbId.value, file)
-    clearInterval(progressTimer)
-    uploadProgress.value = 100
-    uploadStatus.value = '上传完成，正在刷新列表...'
-    await fetchDocuments()
-    ElMessage.success('文档上传成功')
-  } catch (error) {
-    if (progressTimer) clearInterval(progressTimer)
-    ElMessage.error(error.message || '文档上传失败')
-  } finally {
-    setTimeout(() => {
-      showUploadProgress.value = false
-    }, 500)
-  }
-}
-
-// 记录每个文档当前的任务进度步骤，如 { 123: 'EMBEDDING' }，用于在状态列展示具体进度
-const taskProgress = ref({})
-
-// 任务进度步骤的中文标签映射，前端据此显示"解析文档"、"切分文本"等提示
-const progressLabels = {
-  PENDING: '等待中',
-  PARSING: '解析文档',
-  CHUNKING: '切分文本',
-  EMBEDDING: '生成向量',
-  INDEXING: '写入索引'
-}
-
-/**
- * 触发文档异步入库。
- * 调用 index 接口后立即返回 taskId，然后通过 pollTaskStatus 轮询任务状态。
- * 改造前是同步阻塞等待，改造后用户可实时看到进度步骤。
- */
-async function handleIndex(docId) {
-  indexingDocId.value = docId
-  taskProgress.value[docId] = 'PENDING'
-  try {
-    // 触发异步入库，后端立即返回 taskId
-    const response = await docApi.index(docId)
+    const response = await docApi.index(doc.id, isIndexAnomaly(doc))
     const taskId = response.data?.id
     if (!taskId) {
-      indexingDocId.value = null
-      ElMessage.error('未获取到任务ID')
+      toast.error('未获取到任务 ID')
       return
     }
-    ElMessage.info('已提交索引任务')
-    // 开始轮询任务状态
-    await pollTaskStatus(docId, taskId)
-  } catch (error) {
-    indexingDocId.value = null
-    ElMessage.error(error.message || '启动索引失败')
+    toast.info('已提交索引任务')
+    startIndexing(doc.id, taskId)
+  } catch (indexError) {
+    toast.error(indexError.message || '启动索引失败')
   }
 }
 
-/**
- * 轮询任务状态，每 1.5 秒查询一次，直到任务成功或失败。
- * 轮询过程中更新 taskProgress 以展示当前进度步骤（解析/切分/向量化/写入）。
- * 最多轮询 120 次（约 3 分钟），超时后提示用户手动刷新。
- */
-async function pollTaskStatus(docId, taskId) {
-  let attempts = 0
-  const maxAttempts = 120
+async function deleteDocument(doc) {
+  const ok = await confirm({
+    title: '删除文档',
+    message: `确定删除“${doc.name || '未命名文档'}”吗？此操作不可撤销。`,
+    confirmText: '删除',
+    tone: 'danger'
+  })
+  if (!ok) return
 
-  while (attempts < maxAttempts) {
+  try {
+    await docApi.delete(doc.id)
+    documents.value = documents.value.filter((item) => item.id !== doc.id)
+    toast.success('文档已删除')
+    if (detailDocId.value === doc.id) {
+      detailOpen.value = false
+      detailDocId.value = null
+    }
+  } catch (deleteError) {
+    toast.error(deleteError.message || '删除文档失败')
+  }
+}
+
+async function uploadFiles(files) {
+  const list = Array.from(files || []).filter(Boolean)
+  if (!list.length) return
+
+  const token = ++uploadEpoch
+  uploadAbortController?.abort()
+  const abortController = new AbortController()
+  uploadAbortController = abortController
+  if (uploadHideTimer) {
+    window.clearTimeout(uploadHideTimer)
+    uploadHideTimer = 0
+  }
+
+  Object.assign(uploadState, {
+    active: true,
+    name: list.length > 1 ? `${list.length} 个文件` : list[0].name,
+    percent: 0,
+    indeterminate: false,
+    failed: false,
+    label: list.length > 1 ? `准备上传 1/${list.length}…` : '上传中…'
+  })
+
+  let succeeded = 0
+  const failures = []
+
+  for (let index = 0; index < list.length; index += 1) {
+    if (token !== uploadEpoch || abortController.signal.aborted) break
+    const file = list[index]
+    uploadState.name = file.name
+    uploadState.label = list.length > 1
+      ? `上传中 ${index + 1}/${list.length}…`
+      : '上传中…'
+    uploadState.percent = 0
+    uploadState.indeterminate = false
+
     try {
-      const response = await taskApi.get(taskId)
-      const task = response.data
-
-      // 更新进度步骤，用于状态列展示
-      if (task) {
-        taskProgress.value[docId] = task.progress
-      }
-
-      // 任务结束（成功或失败）
-      if (task && (task.status === 'SUCCESS' || task.status === 'FAILED')) {
-        indexingDocId.value = null
-        delete taskProgress.value[docId]
-        // 刷新文档列表以获取最新的文档状态
-        await fetchDocuments()
-        if (task.status === 'SUCCESS') {
-          ElMessage.success('文档索引成功')
-        } else {
-          // 展示后端返回的具体错误信息
-          ElMessage.error(task.errorMessage || '文档索引失败')
+      await docApi.upload(kbId.value, file, {
+        signal: abortController.signal,
+        onUploadProgress: (event) => {
+          if (token !== uploadEpoch) return
+          if (event.total) {
+            const fileRatio = event.loaded / event.total
+            uploadState.percent = Math.round(((index + fileRatio) / list.length) * 100)
+            uploadState.indeterminate = false
+          } else {
+            uploadState.indeterminate = true
+          }
         }
-        return
-      }
-    } catch (error) {
-      // 轮询出错时继续尝试
-    }
-
-    attempts += 1
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-  }
-
-  // 超时处理
-  indexingDocId.value = null
-  delete taskProgress.value[docId]
-  ElMessage.warning('索引超时，请稍后刷新查看状态')
-  await fetchDocuments()
-}
-
-async function handleDelete(docId, docName) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除文档「${docName || '未命名文档'}」吗？此操作不可撤销。`,
-      '删除文档',
-      {
-        type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消'
-      }
-    )
-    await docApi.delete(docId)
-    ElMessage.success('文档已删除')
-    await fetchDocuments()
-  } catch (error) {
-    if (error !== 'cancel') {
-      ElMessage.error(error.message || '删除文档失败')
+      })
+      if (token !== uploadEpoch) break
+      succeeded += 1
+    } catch (uploadError) {
+      if (token !== uploadEpoch || abortController.signal.aborted) break
+      failures.push({ name: file.name, message: uploadError.message || '上传失败' })
     }
   }
+
+  if (token !== uploadEpoch) return
+
+  if (succeeded) {
+    await refreshDocuments()
+    toast.success(list.length > 1 ? `${succeeded} 个文档上传成功` : '文档上传成功')
+  }
+  if (failures.length) {
+    uploadState.failed = true
+    uploadState.indeterminate = false
+    uploadState.label = `${failures.length} 个文件上传失败：${failures[0].message}`
+    toast.error(`${failures[0].name}：${failures[0].message}`)
+    return
+  }
+
+  uploadState.percent = 100
+  uploadState.label = list.length > 1 ? `${succeeded} 个文档上传完成` : '上传完成'
+  if (uploadHideTimer) window.clearTimeout(uploadHideTimer)
+  uploadHideTimer = window.setTimeout(() => {
+    if (token === uploadEpoch) uploadState.active = false
+  }, 900)
 }
 
-onMounted(async () => {
-  try {
-    await Promise.all([fetchKbInfo(), fetchDocuments()])
-  } catch (error) {
-    ElMessage.error(error.message || '初始化文档页失败')
+function onRejectFiles(files) {
+  const names = files.map((file) => file.name).join('、')
+  toast.warning(`不支持的文件类型：${names}`)
+}
+
+watch(
+  () => route.params.kbId,
+  () => {
+    stopIndexing()
+    docsEpoch += 1
+    uploadEpoch += 1
+    uploadAbortController?.abort()
+    uploadAbortController = null
+    if (uploadHideTimer) window.clearTimeout(uploadHideTimer)
+    uploadState.active = false
+    detailOpen.value = false
+    detailDocId.value = null
+    documents.value = []
+    kbName.value = '知识库'
+    resetFilters()
+    loadData()
   }
+)
+
+onMounted(loadData)
+
+onBeforeUnmount(() => {
+  stopIndexing()
+  loadEpoch += 1
+  docsEpoch += 1
+  uploadEpoch += 1
+  uploadAbortController?.abort()
+  uploadAbortController = null
+  if (uploadHideTimer) window.clearTimeout(uploadHideTimer)
 })
 </script>
 
 <style scoped>
-.doc-page {
+.workspace-page {
   height: 100%;
-}
-
-.doc-shell {
-  height: 100%;
-  border-radius: var(--radius-xl);
-  padding: 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(246, 250, 255, 0.9));
-}
-
-.doc-hero,
-.upload-zone,
-.doc-table-panel {
-  border-radius: 28px;
-}
-
-.doc-hero {
-  display: flex;
-  justify-content: space-between;
-  gap: 18px;
-  padding: 24px 28px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 250, 252, 0.96)),
-    radial-gradient(circle at top left, rgba(166, 61, 42, 0.12), transparent 34%);
-  border: 1px solid var(--border-light);
-  box-shadow: var(--shadow-xs);
-}
-
-.doc-hero-left {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-
-.back-btn {
-  width: 46px;
-  height: 46px;
-  border: 1px solid var(--border-light);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--text-primary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition:
-    background var(--transition-fast),
-    border-color var(--transition-fast),
-    transform var(--transition-fast);
-}
-
-.back-btn:hover {
-  background: #ffffff;
-  border-color: rgba(166, 61, 42, 0.24);
-  transform: translateY(-1px);
-}
-
-.doc-hero-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.doc-hero-copy h1 {
-  margin: 14px 0 8px;
-  font-size: 34px;
-  line-height: 1.15;
-  color: var(--text-primary);
-}
-
-.doc-hero-copy p {
-  color: var(--text-secondary);
-  line-height: 1.7;
-  max-width: 760px;
-}
-
-.doc-hero-actions :deep(.el-button) {
-  min-height: 48px;
-  padding-inline: 20px;
-  box-shadow: var(--shadow-sm);
-}
-
-.upload-zone {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 24px 28px;
-  border: 1.5px dashed rgba(166, 61, 42, 0.28);
-  background:
-    linear-gradient(135deg, rgba(166, 61, 42, 0.06), rgba(166, 61, 42, 0.02)),
-    rgba(255, 255, 255, 0.94);
-  cursor: pointer;
-  transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
-  box-shadow: var(--shadow-xs);
-}
-
-.upload-zone:hover,
-.upload-zone.dragging {
-  transform: translateY(-2px);
-  border-color: rgba(166, 61, 42, 0.5);
-  box-shadow: var(--shadow-glow-soft);
-}
-
-.upload-zone-main {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.upload-zone-icon {
-  width: 68px;
-  height: 68px;
-  border-radius: 22px;
-  display: grid;
-  place-items: center;
-  background: linear-gradient(135deg, rgba(166, 61, 42, 0.14), rgba(166, 61, 42, 0.06));
-  color: var(--primary-strong);
-  font-size: 28px;
-  box-shadow: var(--shadow-xs);
-}
-
-.upload-zone h2 {
-  margin-bottom: 8px;
-  font-size: 24px;
-  color: var(--text-primary);
-}
-
-.upload-zone p {
-  color: var(--text-secondary);
-}
-
-.upload-zone-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.upload-zone-tags span {
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.doc-table-panel {
-  flex: 1;
   min-height: 0;
-  padding: 20px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(244, 249, 254, 0.96));
-  border: 1px solid rgba(194, 211, 229, 0.4);
-  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--surface-2);
 }
 
-.doc-table-header {
+.workspace-header {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 16px;
+  flex: none;
+  padding: 14px 20px;
 }
 
-.doc-table-header h2 {
-  margin-top: 8px;
-  font-size: 24px;
-  color: var(--text-primary);
+.workspace-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-.search-input {
+.workspace-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workspace-breadcrumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.workspace-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  color: var(--content-primary);
+}
+
+.workspace-title p {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.workspace-search {
   width: 260px;
 }
 
-.table-wrap {
-  min-height: 320px;
+.workspace-filter {
+  width: 136px;
 }
 
-.doc-name-cell {
+.workspace-count {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.upload-strip {
   display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.doc-file-icon,
-.doc-empty-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 16px;
-  display: grid;
-  place-items: center;
-  font-size: 20px;
-}
-
-.doc-name-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.doc-name-copy strong {
-  color: var(--text-primary);
-}
-
-.doc-name-copy span,
-.date-text {
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.status-pill i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.status-pill.success {
-  background: var(--success-soft);
-  color: var(--success-color);
-}
-
-.status-pill.success i {
-  background: var(--success-soft);
-}
-
-.status-pill.warning {
-  background: rgba(255, 182, 72, 0.2);
-  color: var(--warning-color);
-}
-
-.status-pill.warning i {
-  background: rgba(162, 115, 44, 0.12);
-}
-
-.status-pill.info {
-  background: rgba(166, 61, 42, 0.18);
-  color: var(--primary-strong);
-}
-
-.status-pill.info i {
-  background: var(--primary-color);
-}
-
-.status-pill.danger {
-  background: rgba(244, 95, 122, 0.16);
-  color: var(--danger-color);
-}
-
-.status-pill.danger i {
-  background: var(--danger-soft);
-}
-
-.action-buttons {
-  display: inline-flex;
-  gap: 8px;
-}
-
-.table-btn {
-  width: 36px;
-  height: 36px;
-  border: 1px solid rgba(203, 217, 234, 0.64);
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition:
-    transform var(--transition-fast),
-    box-shadow var(--transition-fast),
-    border-color var(--transition-fast);
-}
-
-.table-btn:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.table-btn.primary {
-  background: rgba(166, 61, 42, 0.12);
-  color: var(--primary-strong);
-}
-
-.table-btn.primary.loading {
-  animation: spin 1s linear infinite;
-}
-
-.table-btn.primary:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.table-btn.view {
-  background: rgba(30, 200, 165, 0.12);
-  color: var(--success-color);
-}
-
-.table-btn.danger {
-  background: var(--danger-soft);
-  color: var(--danger-color);
-}
-
-.doc-empty {
-  min-height: 320px;
-  display: grid;
-  place-items: center;
-  text-align: center;
-}
-
-.doc-empty h3 {
-  margin: 18px 0 10px;
-  font-size: 24px;
-  color: var(--text-primary);
-}
-
-.doc-empty p {
-  max-width: 380px;
-  color: var(--text-secondary);
-  line-height: 1.7;
-}
-
-.upload-progress {
-  display: flex;
-  flex-direction: column;
   align-items: center;
   gap: 16px;
-  padding: 12px 0 20px;
+  flex: none;
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
+  background: var(--accent-soft);
 }
 
-.upload-progress p {
-  color: var(--text-primary);
-  font-weight: 700;
+.upload-strip.is-error {
+  background: var(--status-danger-soft);
+  border-bottom-color: color-mix(in srgb, var(--status-danger) 28%, transparent);
 }
 
-.detail-content {
-  min-height: 200px;
-}
-
-.detail-meta {
+.upload-strip__copy {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 20px;
-  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
 }
 
-.detail-meta-item {
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(239, 245, 255, 0.96);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
+.upload-strip__copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
 }
 
-.detail-text-block {
-  max-height: 480px;
-  overflow-y: auto;
-  background: rgba(248, 251, 255, 0.96);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-  border-radius: 16px;
-  padding: 20px;
+.upload-strip__copy span {
+  flex: none;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
 }
 
-.detail-text-block pre {
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--text-primary);
-  font-family: inherit;
+.upload-strip__progress {
+  flex: 1;
+  max-width: 360px;
 }
 
-.detail-empty-hint {
-  text-align: center;
-  padding: 40px 0;
-  color: var(--text-secondary);
-}
-
-.detail-chunks {
+.workspace-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  max-height: 480px;
-  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
 }
 
-.detail-chunk-item {
-  background: rgba(248, 251, 255, 0.96);
-  border: 1px solid rgba(201, 217, 235, 0.52);
-  border-radius: 14px;
-  padding: 14px 18px;
+.workspace-error {
+  margin: 12px 20px;
 }
 
-.detail-chunk-header {
+.doc-cell {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 8px;
+  min-width: 0;
 }
 
-.chunk-index {
-  font-weight: 700;
-  font-size: 13px;
-  color: var(--primary-strong);
+.doc-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--content-muted);
 }
 
-.chunk-para {
-  font-size: 12px;
-  color: var(--text-secondary);
+.doc-icon.is-danger {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
 }
 
-.chunk-tokens {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-left: auto;
+.doc-icon.is-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
-.detail-chunk-text {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--text-primary);
-  white-space: pre-wrap;
-  word-break: break-word;
+.doc-icon.is-info {
+  background: var(--status-info-soft);
+  color: var(--status-info);
 }
 
-@keyframes spin {
-  from {
-    transform: rotate(0);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+.doc-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.doc-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.doc-copy span {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.doc-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.doc-status__bar {
+  width: 72px;
+  flex: none;
+}
+
+.doc-date {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 900px) {
-  .doc-shell,
-  .doc-table-panel {
-    padding: 14px;
-  }
-
-  .doc-hero,
-  .doc-table-header,
-  .upload-zone {
+  .workspace-header {
     flex-direction: column;
     align-items: flex-start;
+    padding: 12px;
   }
 
-  .search-input {
+  .workspace-search {
     width: 100%;
   }
-}
 
-.pdf-preview {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  max-height: 75vh;
-  overflow: auto;
-}
+  .workspace-count {
+    display: none;
+  }
 
-.pdf-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  position: sticky;
-  top: 0;
-  background: var(--bg-surface, #fff);
-  padding: 4px 0;
-  z-index: 1;
-}
+  .upload-strip {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 12px;
+  }
 
-.pdf-page-indicator {
-  font-size: 13px;
-  color: var(--text-secondary);
-  min-width: 64px;
-  text-align: center;
-}
+  .upload-strip__progress {
+    max-width: none;
+  }
 
-.pdf-canvas {
-  max-width: 100%;
-  height: auto;
-  border: 1px solid color-mix(in srgb, var(--accent-color, #a63d2a) 18%, transparent);
-  border-radius: 8px;
-  background: #fff;
-}
+  .workspace-error {
+    margin: 10px 12px;
+  }
 
-.pdf-error {
-  color: var(--danger-color, #b42318);
-  font-size: 13px;
+  .doc-status__bar {
+    display: none;
+  }
 }
 </style>

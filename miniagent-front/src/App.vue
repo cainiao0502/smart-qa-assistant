@@ -1,98 +1,183 @@
 <template>
   <div class="app-shell" :class="{ 'is-auth': isAuthLayout }">
-    <Sidebar v-if="!isAuthLayout" ref="sidebarRef" :collapsed="sidebarCollapsed" @toggle="toggleSidebar" />
-    <main ref="mainRef" class="app-main" :class="{ collapsed: sidebarCollapsed, 'is-auth': isAuthLayout }">
-      <router-view v-slot="{ Component }">
-        <transition name="shell-fade" mode="out-in">
-          <component :is="Component" />
-        </transition>
-      </router-view>
-    </main>
+    <template v-if="!isAuthLayout">
+      <AppRail
+        :is-admin="isAdmin"
+        :can-history="isChatRoute"
+        :history-open="historyOpen"
+        @toggle-history="toggleHistory"
+        @open-palette="paletteOpen = true"
+      />
+      <SessionFlyout :open="historyOpen && isChatRoute" @close="historyOpen = false" />
+      <main class="app-main">
+        <router-view />
+      </main>
+    </template>
+    <router-view v-else />
+
+    <CommandPalette v-model="paletteOpen" :commands="commands" />
+    <ConfirmDialog />
+    <ToastHost />
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import gsap from 'gsap'
-import Sidebar from '@/components/Sidebar.vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { tokenStore } from '@/utils/auth'
+import { useTheme } from '@/composables/useTheme'
+import AppRail from '@/components/shell/AppRail.vue'
+import SessionFlyout from '@/components/shell/SessionFlyout.vue'
+import CommandPalette from '@/ui/CommandPalette.vue'
+import ConfirmDialog from '@/ui/ConfirmDialog.vue'
+import ToastHost from '@/ui/ToastHost.vue'
+
+const HISTORY_KEY = 'ragent.history.open'
+const NEW_CHAT_EVENT = 'ragent:new-chat'
 
 const route = useRoute()
-const isAuthLayout = computed(() => Boolean(route.meta?.public))
+const router = useRouter()
+const { resolvedTheme, toggleTheme } = useTheme()
 
-const SIDEBAR_STORAGE_KEY = 'miniagent.sidebar.collapsed'
-const sidebarCollapsed = ref(false)
-const sidebarRef = ref(null)
-const mainRef = ref(null)
-let collapseTween = null
+const isAuthLayout = computed(() => route.name === 'login')
+const isChatRoute = computed(() => route.name === 'chat')
+const isAdmin = ref(tokenStore.getUser()?.role === 'admin')
 
-/* 与 main.css 的 --sidebar-width / --shell-gap 严格同源（P0 修复：原 260/16 与 CSS 248/12 不一致，
-   导致首次折叠动画后主区 margin-left 跳 16px） */
-const SIDEBAR_EXPANDED_WIDTH = 248
-const SIDEBAR_COLLAPSED_WIDTH = 84
-const SHELL_GAP = 12
-const COLLAPSE_DURATION = 0.28
+watch(
+  () => route.fullPath,
+  () => {
+    isAdmin.value = tokenStore.getUser()?.role === 'admin'
+  },
+  { immediate: true }
+)
 
-function toggleSidebar() {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-}
-
-function animateCollapse(collapsed) {
-  if (collapseTween) {
-    collapseTween.kill()
-    collapseTween = null
+const defaultHistoryOpen = (() => {
+  try {
+    const saved = window.localStorage.getItem(HISTORY_KEY)
+    if (saved === 'true' || saved === 'false') return saved === 'true'
+  } catch {
+    /* ignore */
   }
+  return false
+})()
 
-  const sidebarEl = sidebarRef.value?.$el
-  const mainEl = mainRef.value
-  if (!sidebarEl || !mainEl) return
+const historyOpen = ref(defaultHistoryOpen)
+const paletteOpen = ref(false)
 
-  const fromWidth = collapsed ? SIDEBAR_EXPANDED_WIDTH : SIDEBAR_COLLAPSED_WIDTH
-  const toWidth = collapsed ? SIDEBAR_COLLAPSED_WIDTH : SIDEBAR_EXPANDED_WIDTH
-  const fromMargin = collapsed
-    ? SIDEBAR_EXPANDED_WIDTH + SHELL_GAP
-    : SIDEBAR_COLLAPSED_WIDTH + SHELL_GAP
-  const toMargin = collapsed
-    ? SIDEBAR_COLLAPSED_WIDTH + SHELL_GAP
-    : SIDEBAR_EXPANDED_WIDTH + SHELL_GAP
-
-  sidebarEl.style.willChange = 'width'
-  mainEl.style.willChange = 'margin-left'
-
-  collapseTween = gsap.timeline({
-    onComplete() {
-      sidebarEl.style.willChange = ''
-      mainEl.style.willChange = ''
-      collapseTween = null
-    }
-  })
-
-  collapseTween.to(sidebarEl, {
-    width: toWidth,
-    duration: COLLAPSE_DURATION,
-    ease: 'power2.out'
-  }, 0)
-
-  collapseTween.to(mainEl, {
-    marginLeft: toMargin,
-    duration: COLLAPSE_DURATION,
-    ease: 'power2.out'
-  }, 0)
+function toggleHistory() {
+  historyOpen.value = !historyOpen.value
 }
 
-onMounted(() => {
-  sidebarCollapsed.value = window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true'
-
-  const isLowPerf = navigator.hardwareConcurrency && navigator.hardwareConcurrency < 4
-  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  if (isLowPerf || prefersReduced) {
-    document.documentElement.classList.add('reduced-animation')
+watch(historyOpen, (value) => {
+  try {
+    window.localStorage.setItem(HISTORY_KEY, String(value))
+  } catch {
+    /* ignore */
   }
 })
 
-watch(sidebarCollapsed, (value) => {
-  window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(value))
-  nextTick(() => animateCollapse(value))
+function startNewChat() {
+  window.dispatchEvent(new CustomEvent(NEW_CHAT_EVENT))
+  router.push('/')
+}
+
+function openContext() {
+  router.replace({
+    path: '/',
+    query: { ...route.query, panel: 'context' }
+  })
+}
+
+const commands = computed(() => {
+  const list = [
+    {
+      id: 'new-chat',
+      label: '新建对话',
+      hint: 'Alt N',
+      keywords: ['new', 'chat', '新对话'],
+      run: startNewChat
+    },
+    {
+      id: 'context',
+      label: '打开对话上下文设置',
+      hint: 'Ctrl Shift K',
+      keywords: ['context', '检索', '知识库', 'skill'],
+      run: openContext
+    },
+    {
+      id: 'theme',
+      label: resolvedTheme.value === 'dark' ? '切换到亮色主题' : '切换到暗色主题',
+      hint: 'Theme',
+      keywords: ['theme', 'dark', 'light', '主题'],
+      run: toggleTheme
+    },
+    {
+      id: 'knowledge',
+      label: '打开知识库',
+      hint: 'Knowledge',
+      keywords: ['kb', '文档', '知识库'],
+      run: () => router.push('/knowledge')
+    },
+    {
+      id: 'usage',
+      label: '打开用量看板',
+      hint: 'Usage',
+      keywords: ['dashboard', '用量', '看板'],
+      run: () => router.push('/usage')
+    },
+    {
+      id: 'settings',
+      label: '个人设置',
+      hint: 'Settings',
+      keywords: ['profile', '设置', '账号'],
+      run: () => router.push('/settings')
+    }
+  ]
+
+  if (isAdmin.value) {
+    list.push({
+      id: 'admin',
+      label: '打开管理控制台',
+      hint: 'Admin',
+      keywords: ['admin', '管理', 'mcp', 'skill'],
+      run: () => router.push('/admin')
+    })
+  }
+
+  return list
+})
+
+function onKeydown(event) {
+  const mod = event.metaKey || event.ctrlKey
+  const alt = event.altKey
+
+  if (mod && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    if (event.shiftKey) {
+      if (isChatRoute.value) openContext()
+      return
+    }
+    paletteOpen.value = !paletteOpen.value
+    return
+  }
+
+  if (alt && event.key.toLowerCase() === 'n') {
+    event.preventDefault()
+    startNewChat()
+    return
+  }
+
+  if (event.key === 'Escape' && historyOpen.value) {
+    historyOpen.value = false
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
 })
 </script>
 
@@ -105,79 +190,36 @@ watch(sidebarCollapsed, (value) => {
   padding: var(--shell-gap);
   gap: var(--shell-gap);
   overflow: hidden;
-}
-
-.app-shell::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  /* 淡墨晕染：静态氛围层（宣纸墨韵 §4.1），替代原常驻呼吸动画 */
-  background:
-    radial-gradient(56rem 36rem at 10% -6%, rgba(120, 108, 84, 0.07), transparent 55%),
-    radial-gradient(48rem 32rem at 96% 4%, rgba(166, 61, 42, 0.04), transparent 50%),
-    radial-gradient(60rem 40rem at 50% 108%, rgba(120, 108, 84, 0.06), transparent 60%);
-  pointer-events: none;
+  background: var(--bg-app-gradient), var(--surface-0);
 }
 
 .app-main {
   position: relative;
   z-index: 1;
   flex: 1;
-  margin-left: calc(var(--sidebar-width) + var(--shell-gap));
   min-width: 0;
-  height: calc(100dvh - (var(--shell-gap) * 2));
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
   border-radius: var(--radius-xl);
-  contain: layout style;
-}
-
-.app-main.collapsed {
-  /* margin-left 由 GSAP 控制，CSS 不再硬切 */
 }
 
 .app-shell.is-auth {
   padding: 0;
-  gap: 0;
+  display: block;
+  overflow: auto;
 }
 
-.app-main.is-auth {
-  margin-left: 0;
-  height: 100dvh;
-  border-radius: 0;
-}
-
-.shell-fade-enter-active,
-.shell-fade-leave-active {
-  transition:
-    opacity 260ms var(--spring-snappy, cubic-bezier(0.22, 1.2, 0.36, 1)),
-    transform 260ms var(--spring-snappy, cubic-bezier(0.22, 1.2, 0.36, 1));
-}
-
-.shell-fade-enter-from {
-  opacity: 0;
-  transform: translateY(10px) scale(0.98);
-}
-
-.shell-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-6px) scale(0.99);
-}
-
-@media (max-width: 900px) {
+@media (max-width: 860px) {
   .app-shell {
     flex-direction: column;
-    height: auto;
-    min-height: 100dvh;
-    overflow: visible;
+    padding: 8px;
+    gap: 8px;
   }
 
   .app-main {
-    margin-left: 0;
     height: auto;
     min-height: 0;
-    overflow: visible;
+    border-radius: var(--radius-lg);
   }
 }
 </style>

@@ -1,152 +1,325 @@
 <template>
   <section class="models-page">
-    <header class="models-header">
-      <div class="header-copy">
-        <h1>模型候选</h1>
-        <p>
-          仅管理 Chat 模型（primary / utility / judge）；Embedding / Rerank 继续走 env。
-          密钥只保存 AES-GCM 密文，列表只展示掩码。
-        </p>
-      </div>
-      <div class="header-actions">
-        <el-button :loading="loading" @click="loadData">刷新</el-button>
-        <el-button :loading="reloading" @click="doReload">重新加载路由</el-button>
-        <el-button type="primary" @click="openCreate">新增候选</el-button>
-      </div>
-    </header>
+    <AdminPageHeader
+      title="模型候选"
+      description="管理 Chat 模型的 primary / utility / judge 候选与熔断状态"
+    >
+      <template #actions>
+        <Button variant="primary" size="sm" @click="openCreate">
+          <template #icon>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </template>
+          新建候选
+        </Button>
+        <IconButton label="重新加载路由" :disabled="reloading" @click="doReload">
+          <Spinner v-if="reloading" :size="14" />
+          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+        <IconButton label="刷新健康状态" :disabled="healthRefreshing" @click="refreshHealth">
+          <Spinner v-if="healthRefreshing" :size="14" />
+          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 8h2.2l1.4-3.4L8 11l1.6-4.2L10.8 8h2.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </IconButton>
+      </template>
+    </AdminPageHeader>
 
-    <div v-if="reloadResult" class="reload-banner" :class="reloadResult.source">
-      <strong>路由已重载</strong>
-      <span>
-        来源 {{ reloadResult.source }} · primary {{ reloadResult.primaryCount }}
-        <template v-if="reloadResult.roleCounts && Object.keys(reloadResult.roleCounts).length">
-          · 角色
-          <code v-for="(count, role) in reloadResult.roleCounts" :key="role">
-            {{ role }}={{ count }}
-          </code>
-        </template>
+    <div class="models-health">
+      <StatusBadge
+        v-for="stat in roleStats"
+        :key="stat.role"
+        :label="stat.total ? `${stat.role} · ${stat.healthy}/${stat.total} 健康` : `${stat.role} · 无候选`"
+        :tone="stat.tone"
+      />
+      <span class="models-health__summary">{{ rows.length }} 候选 · {{ enabledCount }} 启用</span>
+      <span class="models-health__source">健康来源 {{ healthSource || '—' }}</span>
+      <span v-if="degradedProviders.length" class="models-health__warning">
+        熔断告警：{{ degradedProviders.join('、') }}
       </span>
-      <span v-if="reloadResult.warnings?.length" class="banner-warning">
-        {{ reloadResult.warnings.join('；') }}
+      <span v-if="reloadResult" class="models-health__reload">
+        <StatusBadge
+          :label="`路由已重载 · ${reloadResult.source || '-'}`"
+          :tone="reloadResult.warnings?.length ? 'warning' : 'success'"
+        />
+        <span class="models-health__counts">
+          primary {{ reloadResult.primaryCount }}
+          <template v-if="reloadResult.roleCounts">
+            <span v-for="(count, role) in reloadResult.roleCounts" :key="role">
+              · {{ role }}={{ count }}
+            </span>
+          </template>
+        </span>
+        <span v-if="reloadResult.warnings?.length" class="models-health__warning">
+          {{ reloadResult.warnings.join('；') }}
+        </span>
       </span>
     </div>
 
-    <el-table v-loading="loading" :data="rows" class="models-table" empty-text="还没有 DB 模型候选">
-      <el-table-column label="角色" width="110">
-        <template #default="{ row }">
-          <el-tag size="small" effect="plain" :type="roleTagType(row.role)">
-            {{ roleLabel(row.role) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="provider" label="Provider" min-width="130" />
-      <el-table-column prop="model" label="Model" min-width="150" />
-      <el-table-column prop="baseUrl" label="Base URL" min-width="230" show-overflow-tooltip />
-      <el-table-column label="API Key" width="140">
-        <template #default="{ row }">
-          <code>{{ row.apiKeyMask || '-' }}</code>
-        </template>
-      </el-table-column>
-      <el-table-column prop="priority" label="优先级" width="80" align="right" />
-      <el-table-column label="启用" width="80">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.enabled ? 'success' : 'info'" effect="plain">
-            {{ row.enabled ? '启用' : '停用' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="熔断" width="90">
-        <template #default="{ row }">
-          <el-tag size="small" :type="circuitTagType(row.provider)" effect="plain">
-            {{ circuitState(row.provider) }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button size="small" type="danger" plain @click="remove(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <Toolbar>
+      <TextField
+        v-model="query"
+        class="models-search"
+        placeholder="搜索提供商 / 模型 / 地址"
+        clearable
+        aria-label="搜索模型候选"
+      />
+      <template #end>
+        <SelectMenu
+          v-model="roleFilter"
+          :options="roleFilters"
+          label="角色筛选"
+          class="models-filter"
+        />
+        <SelectMenu
+          v-model="enabledFilter"
+          :options="enabledFilters"
+          label="启用状态筛选"
+          class="models-filter"
+        />
+        <span class="models-count">{{ filteredRows.length }} / {{ rows.length }}</span>
+      </template>
+    </Toolbar>
 
-    <el-dialog
-      v-model="dialogVisible"
+    <div class="models-body">
+      <div v-if="loadError" class="ui-error-banner models-error" role="alert">
+        <span class="ui-error-banner__text">{{ loadError }}</span>
+        <div class="ui-error-banner__actions">
+          <Button variant="secondary" size="sm" @click="loadData">重试</Button>
+        </div>
+      </div>
+
+      <DataTable
+        :columns="columns"
+        :rows="filteredRows"
+        :loading="loading"
+        row-key="id"
+        clickable
+        @row-click="openEdit"
+      >
+        <template #cell-role="{ row }">
+          <Chip :tone="roleChipTone(row.role)">{{ roleLabel(row.role) }}</Chip>
+        </template>
+
+        <template #cell-providerModel="{ row }">
+          <div class="model-cell">
+            <strong :title="row.provider">{{ row.provider }}</strong>
+            <span :title="row.model">{{ row.model }}</span>
+          </div>
+        </template>
+
+        <template #cell-baseUrl="{ row }">
+          <span class="cell-ellipsis" :title="row.baseUrl">{{ row.baseUrl || '—' }}</span>
+        </template>
+
+        <template #cell-apiKey="{ row }">
+          <span class="cell-muted">{{ row.apiKeyMask || '-' }}</span>
+        </template>
+
+        <template #cell-enabled="{ row }">
+          <span class="model-enabled-state" :class="{ 'is-on': row.enabled }">
+            {{ row.enabled ? '启用' : '停用' }}
+          </span>
+        </template>
+
+        <template #cell-circuit="{ row }">
+          <StatusBadge
+            :label="circuitState(row.provider)"
+            :tone="circuitTone(row.provider)"
+          />
+        </template>
+
+        <template #cell-actions="{ row }">
+          <KebabMenu
+            :items="menuItems"
+            label="模型候选操作"
+            @select="(key) => handleMenu(key, row)"
+          />
+        </template>
+
+        <template #empty>
+          <EmptyState
+            v-if="!loadError"
+            :title="rows.length ? '没有匹配的模型候选' : '还没有 DB 模型候选'"
+            :description="rows.length
+              ? '换个关键词或筛选条件试试。'
+              : '没有 DB 候选时会回落到环境变量配置。'"
+          >
+            <template v-if="rows.length" #action>
+              <Button variant="ghost" size="sm" @click="resetFilters">清空筛选</Button>
+            </template>
+          </EmptyState>
+        </template>
+      </DataTable>
+    </div>
+
+    <Drawer
+      v-model="drawerOpen"
       :title="editingId ? '编辑模型候选' : '新增模型候选'"
       width="560px"
-      destroy-on-close
     >
-      <el-form label-position="top" class="candidate-form">
-        <el-form-item label="角色">
-          <el-select v-model="form.role" class="full-width">
-            <el-option label="primary · 主链路" value="primary" />
-            <el-option label="utility · 查询改写/压缩/记忆" value="utility" />
-            <el-option label="judge · 评估" value="judge" />
-          </el-select>
-        </el-form-item>
+      <template #eyebrow>
+        <span class="drawer-note">密钥只保存 AES-GCM 密文，列表只展示掩码</span>
+      </template>
+
+      <div class="candidate-form">
+        <label class="form-field">
+          <span class="form-label">角色</span>
+          <SelectMenu v-model="form.role" :options="roleOptions" label="候选角色" />
+        </label>
+
         <div class="form-grid">
-          <el-form-item label="Provider">
-            <el-input v-model="form.provider" placeholder="例如 minimax" />
-          </el-form-item>
-          <el-form-item label="Model">
-            <el-input v-model="form.model" placeholder="例如 MiniMax-M2.7" />
-          </el-form-item>
+          <TextField v-model="form.provider" label="Provider" placeholder="例如 minimax" />
+          <TextField v-model="form.model" label="Model" placeholder="例如 MiniMax-M2.7" />
         </div>
-        <el-form-item label="Base URL">
-          <el-input v-model="form.baseUrl" placeholder="https://api.example.com/v1" />
-        </el-form-item>
-        <el-form-item :label="editingId ? 'API Key（留空保留原密钥）' : 'API Key'">
-          <el-input
-            v-model="form.apiKey"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            :placeholder="editingId ? '留空则保留当前密钥' : 'sk-...'"
-          />
-        </el-form-item>
-        <el-checkbox v-if="editingId" v-model="form.clearApiKey">
-          清除当前密钥（保存后该候选无 key，重载时会跳过）
-        </el-checkbox>
+
+        <TextField
+          v-model="form.baseUrl"
+          label="Base URL"
+          placeholder="https://api.example.com/v1"
+        />
+
+        <TextField
+          v-model="form.apiKey"
+          :label="editingId ? 'API Key（留空保留原密钥）' : 'API Key'"
+          type="password"
+          autocomplete="new-password"
+          :placeholder="editingId ? '留空则保留当前密钥' : 'sk-...'"
+          clearable
+        />
+
+        <div v-if="editingId" class="form-mask">
+          <span>当前密钥</span>
+          <code>{{ editingMask || '未设置' }}</code>
+        </div>
+
+        <div v-if="editingId" class="form-clear">
+          <div class="form-clear__copy">
+            <span>清除当前密钥</span>
+            <small>保存后该候选无 key，重载时会跳过。</small>
+          </div>
+          <Switch v-model="form.clearApiKey" label="清除当前密钥" />
+        </div>
+        <p v-if="editingId && form.clearApiKey" class="form-warning">
+          保存后将清除当前密钥，该候选在重载时会被跳过。
+        </p>
+
         <div class="form-grid">
-          <el-form-item label="优先级（数字越小越优先）">
-            <el-input-number v-model="form.priority" :min="1" :max="10000" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="启用">
-            <el-switch v-model="form.enabled" />
-          </el-form-item>
+          <div class="form-field">
+            <span class="form-label">优先级（数字越小越优先）</span>
+            <NumberField
+              v-model="form.priority"
+              :min="1"
+              :max="10000"
+              aria-label="优先级"
+            />
+          </div>
+          <div class="form-field form-field--switch">
+            <span class="form-label">启用</span>
+            <div class="form-switch-line">
+              <Switch v-model="form.enabled" label="启用候选" />
+              <span>{{ form.enabled ? '启用' : '停用' }}</span>
+            </div>
+          </div>
         </div>
-      </el-form>
+      </div>
 
       <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="dialogVisible = false">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="save">保存</el-button>
-        </div>
+        <Button variant="ghost" size="sm" @click="drawerOpen = false">取消</Button>
+        <Button variant="primary" size="sm" :loading="saving" @click="save">保存</Button>
       </template>
-    </el-dialog>
+    </Drawer>
   </section>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import { modelAdminApi } from '@/api'
+import { confirm } from '@/composables/useConfirm'
+import { useToast } from '@/composables/useToast'
 import {
   buildCandidatePayload,
   candidateToForm,
   emptyCandidateForm
 } from '@/utils/modelCandidate'
+import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import Button from '@/ui/Button.vue'
+import IconButton from '@/ui/IconButton.vue'
+import Chip from '@/ui/Chip.vue'
+import StatusBadge from '@/ui/StatusBadge.vue'
+import TextField from '@/ui/TextField.vue'
+import NumberField from '@/ui/NumberField.vue'
+import SelectMenu from '@/ui/SelectMenu.vue'
+import Switch from '@/ui/Switch.vue'
+import Spinner from '@/ui/Spinner.vue'
+import Drawer from '@/ui/Drawer.vue'
+import Toolbar from '@/ui/Toolbar.vue'
+import DataTable from '@/ui/DataTable.vue'
+import KebabMenu from '@/ui/KebabMenu.vue'
+import EmptyState from '@/ui/EmptyState.vue'
+
+const toast = useToast()
 
 const rows = ref([])
 const healthItems = ref([])
+const healthSource = ref('')
 const loading = ref(false)
+const loadError = ref('')
+const healthRefreshing = ref(false)
 const saving = ref(false)
 const reloading = ref(false)
 const reloadResult = ref(null)
 
-const dialogVisible = ref(false)
+const drawerOpen = ref(false)
 const editingId = ref(null)
+const editingMask = ref('')
 const form = reactive(emptyCandidateForm())
+
+const query = ref('')
+const roleFilter = ref('all')
+const enabledFilter = ref('all')
+
+const ROLE_ORDER = ['primary', 'utility', 'judge']
+let dataRequestId = 0
+
+const roleOptions = [
+  { value: 'primary', label: 'primary · 主链路' },
+  { value: 'utility', label: 'utility · 查询改写/压缩/记忆' },
+  { value: 'judge', label: 'judge · 评估' }
+]
+
+const roleFilters = [
+  { value: 'all', label: '全部角色' },
+  { value: 'primary', label: 'primary' },
+  { value: 'utility', label: 'utility' },
+  { value: 'judge', label: 'judge' }
+]
+
+const enabledFilters = [
+  { value: 'all', label: '全部状态' },
+  { value: 'enabled', label: '启用' },
+  { value: 'disabled', label: '停用' }
+]
+
+const menuItems = [
+  { key: 'edit', label: '编辑' },
+  { key: 'delete', label: '删除', danger: true, separatorBefore: true }
+]
+
+const columns = [
+  { key: 'role', label: '角色', width: 96 },
+  { key: 'providerModel', label: '提供商 / 模型' },
+  { key: 'baseUrl', label: '地址', secondary: true },
+  { key: 'apiKey', label: '密钥', width: 132, mono: true, secondary: true },
+  { key: 'priority', label: '优先级', width: 84, align: 'right', mono: true },
+  { key: 'enabled', label: '启用', width: 80 },
+  { key: 'circuit', label: '熔断', width: 96 },
+  { key: 'actions', label: '操作', width: 56, align: 'center' }
+]
 
 const healthByProvider = computed(() => {
   const map = {}
@@ -156,82 +329,168 @@ const healthByProvider = computed(() => {
   return map
 })
 
-onMounted(loadData)
+const enabledCount = computed(() => rows.value.filter((row) => row.enabled).length)
+
+const roleStats = computed(() => {
+  return ROLE_ORDER.map((role) => {
+    const items = healthItems.value.filter((item) => String(item.role || '').toLowerCase() === role)
+    const total = items.length
+    const healthy = items.filter((item) => item.enabled !== false && item.circuitState === 'CLOSED').length
+    const open = items.filter((item) => item.circuitState === 'OPEN').length
+    const halfOpen = items.filter((item) => item.circuitState === 'HALF_OPEN').length
+    let tone = 'neutral'
+    if (open) tone = 'danger'
+    else if (halfOpen) tone = 'warning'
+    else if (total && healthy === total) tone = 'success'
+    return { role, total, healthy, tone }
+  })
+})
+
+const degradedProviders = computed(() => {
+  return healthItems.value
+    .filter((item) => item.circuitState === 'OPEN' || item.circuitState === 'HALF_OPEN')
+    .map((item) => `${item.provider} ${item.circuitState}`)
+})
+
+const filteredRows = computed(() => {
+  const keyword = query.value.trim().toLowerCase()
+  return rows.value.filter((row) => {
+    if (roleFilter.value !== 'all' && row.role !== roleFilter.value) return false
+    if (enabledFilter.value === 'enabled' && !row.enabled) return false
+    if (enabledFilter.value === 'disabled' && row.enabled) return false
+    if (!keyword) return true
+    return `${row.provider || ''} ${row.model || ''} ${row.baseUrl || ''}`.toLowerCase().includes(keyword)
+  })
+})
+
+function roleLabel(role) {
+  return role || '—'
+}
+
+function roleChipTone(role) {
+  if (role === 'primary') return 'danger'
+  if (role === 'utility') return 'success'
+  if (role === 'judge') return 'warning'
+  return 'neutral'
+}
+
+function circuitState(provider) {
+  return healthByProvider.value[provider] || 'CLOSED'
+}
+
+function circuitTone(provider) {
+  const state = circuitState(provider)
+  if (state === 'OPEN') return 'danger'
+  if (state === 'HALF_OPEN') return 'warning'
+  return 'success'
+}
+
+function resetFilters() {
+  query.value = ''
+  roleFilter.value = 'all'
+  enabledFilter.value = 'all'
+}
 
 async function loadData() {
+  const requestId = ++dataRequestId
   loading.value = true
+  loadError.value = ''
+  const [listResult, healthResult] = await Promise.allSettled([
+    modelAdminApi.list(),
+    modelAdminApi.health()
+  ])
+  if (requestId !== dataRequestId) return
+
+  const errors = []
+  if (listResult.status === 'fulfilled') {
+    rows.value = listResult.value.data || []
+  } else {
+    errors.push(listResult.reason?.message || '候选列表加载失败')
+  }
+  if (healthResult.status === 'fulfilled') {
+    healthItems.value = healthResult.value.data?.items || []
+    healthSource.value = healthResult.value.data?.source || ''
+  } else {
+    errors.push(healthResult.reason?.message || '健康状态加载失败')
+  }
+  loadError.value = errors.join('；')
+  loading.value = false
+}
+
+async function refreshHealth() {
+  healthRefreshing.value = true
   try {
-    const [listResponse, healthResponse] = await Promise.all([
-      modelAdminApi.list(),
-      modelAdminApi.health()
-    ])
-    rows.value = listResponse.data || []
-    healthItems.value = healthResponse.data?.items || []
+    const response = await modelAdminApi.health()
+    healthItems.value = response.data?.items || []
+    healthSource.value = response.data?.source || ''
+    toast.success('健康状态已刷新')
   } catch (error) {
-    ElMessage.error(error.message || '加载模型候选失败')
+    toast.error(error.message || '刷新模型健康状态失败')
   } finally {
-    loading.value = false
+    healthRefreshing.value = false
   }
 }
 
 function openCreate() {
   editingId.value = null
+  editingMask.value = ''
   Object.assign(form, emptyCandidateForm())
-  dialogVisible.value = true
+  drawerOpen.value = true
 }
 
 function openEdit(row) {
   editingId.value = row.id
+  editingMask.value = row.apiKeyMask || ''
   Object.assign(form, candidateToForm(row))
-  dialogVisible.value = true
+  drawerOpen.value = true
 }
 
 async function save() {
   if (!form.provider.trim() || !form.baseUrl.trim() || !form.model.trim()) {
-    ElMessage.warning('请填写 provider、baseUrl 与 model')
+    toast.warning('请填写 provider、baseUrl 与 model')
     return
   }
   if (!editingId.value && !form.apiKey.trim()) {
-    ElMessage.warning('新增候选必须填写 API Key')
+    toast.warning('新增候选必须填写 API Key')
     return
   }
+
   saving.value = true
   try {
     const payload = buildCandidatePayload(form, { isEdit: Boolean(editingId.value) })
     if (editingId.value) {
       await modelAdminApi.update(editingId.value, payload)
-      ElMessage.success('候选已更新')
+      toast.success('候选已更新')
     } else {
       await modelAdminApi.create(payload)
-      ElMessage.success('候选已创建')
+      toast.success('候选已创建')
     }
-    dialogVisible.value = false
+    drawerOpen.value = false
     await loadData()
     await doReload()
   } catch (error) {
-    ElMessage.error(error.message || '保存模型候选失败')
+    toast.error(error.message || '保存模型候选失败')
   } finally {
     saving.value = false
   }
 }
 
 async function remove(row) {
-  try {
-    await ElMessageBox.confirm(
-      `删除候选 ${row.provider} / ${row.model}？删除后需重新加载路由才生效。`,
-      '删除模型候选',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-    )
-  } catch {
-    return
-  }
+  const ok = await confirm({
+    title: '删除模型候选',
+    message: `删除候选 ${row.provider} / ${row.model}？删除后需重新加载路由才生效。`,
+    confirmText: '删除',
+    tone: 'danger'
+  })
+  if (!ok) return
+
   try {
     await modelAdminApi.delete(row.id)
-    ElMessage.success('候选已删除')
+    toast.success('候选已删除')
     await loadData()
     await doReload()
   } catch (error) {
-    ElMessage.error(error.message || '删除模型候选失败')
+    toast.error(error.message || '删除模型候选失败')
   }
 }
 
@@ -240,117 +499,161 @@ async function doReload() {
   try {
     const response = await modelAdminApi.reload()
     reloadResult.value = response.data
-    ElMessage.success(`路由已重载（来源 ${response.data?.source || '-'}）`)
+    toast.success(`路由已重载（来源 ${response.data?.source || '-'}）`)
     await loadData()
   } catch (error) {
-    ElMessage.error(error.message || '重载模型路由失败')
+    toast.error(error.message || '重载模型路由失败')
   } finally {
     reloading.value = false
   }
 }
 
-function roleLabel(role) {
-  return { primary: 'primary', utility: 'utility', judge: 'judge' }[role] || role
+function handleMenu(command, row) {
+  if (command === 'edit') openEdit(row)
+  if (command === 'delete') remove(row)
 }
 
-function roleTagType(role) {
-  return role === 'primary' ? 'danger' : role === 'utility' ? 'success' : 'warning'
-}
-
-function circuitState(provider) {
-  return healthByProvider.value[provider] || 'CLOSED'
-}
-
-function circuitTagType(provider) {
-  const state = circuitState(provider)
-  return state === 'OPEN' ? 'danger' : state === 'HALF_OPEN' ? 'warning' : 'success'
-}
+onMounted(loadData)
 </script>
 
 <style scoped>
 .models-page {
+  display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
-  overflow-y: auto;
-  padding: var(--content-padding);
-}
-
-.models-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 14px;
-}
-
-.header-copy h1 {
-  margin: 0 0 4px;
-  font-family: var(--font-serif);
-  font-size: var(--text-2xl);
-  color: var(--text-primary);
-}
-
-.header-copy p {
-  margin: 0;
-  max-width: 720px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-.header-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.reload-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-muted);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
-
-.reload-banner strong {
-  color: var(--text-primary);
-}
-
-.reload-banner code {
-  margin-left: 4px;
-  font-family: var(--font-mono);
-  color: var(--primary-strong);
-}
-
-.reload-banner.mixed {
-  border-color: var(--border-medium);
-  background: var(--primary-soft);
-}
-
-.banner-warning {
-  color: var(--warning-color);
-}
-
-.models-table {
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-md);
   overflow: hidden;
+  background: var(--surface-2);
 }
 
-.models-table :deep(.el-table__inner-wrapper::before) {
-  display: none;
+.models-health {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex: none;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--stroke-subtle);
+}
+
+.models-health__summary,
+.models-health__source,
+.models-health__counts {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.models-health__counts {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.models-health__warning {
+  color: var(--status-warning);
+  font-size: var(--text-xs);
+}
+
+.models-health__reload {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.models-search {
+  width: 280px;
+}
+
+.models-filter {
+  width: 120px;
+}
+
+.models-count {
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.models-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+
+.models-error {
+  margin-bottom: 2px;
+}
+
+.model-enabled-state {
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.model-enabled-state.is-on {
+  color: var(--status-success);
+  font-weight: var(--weight-medium);
+}
+
+.model-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.model-cell strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+}
+
+.model-cell span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.cell-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.cell-muted {
+  color: var(--content-muted);
+}
+
+.drawer-note {
+  font-size: var(--text-xs);
+  color: var(--content-muted);
 }
 
 .candidate-form {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 16px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.form-label {
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
 }
 
 .form-grid {
@@ -359,19 +662,81 @@ function circuitTagType(provider) {
   gap: 12px;
 }
 
-.full-width {
-  width: 100%;
+.form-field--switch {
+  justify-content: flex-end;
 }
 
-.dialog-footer {
+.form-switch-line {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
+  min-height: 36px;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.form-mask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.form-mask code {
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  color: var(--content-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.form-clear {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+}
+
+.form-clear__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.form-clear__copy span {
+  color: var(--content-primary);
+  font-size: var(--text-base);
+}
+
+.form-clear__copy small {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.form-warning {
+  color: var(--status-warning);
+  font-size: var(--text-sm);
 }
 
 @media (max-width: 900px) {
-  .models-header {
-    flex-direction: column;
+  .models-search {
+    width: 100%;
+  }
+
+  .models-filter {
+    width: 108px;
+  }
+}
+
+@media (max-width: 720px) {
+  .models-health {
+    padding: 8px 12px;
   }
 
   .form-grid {

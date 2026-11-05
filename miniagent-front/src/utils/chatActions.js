@@ -1,5 +1,7 @@
-import { ElMessage } from 'element-plus'
 import { chatApi } from '@/api'
+import { useToast } from '@/composables/useToast'
+
+const toast = useToast()
 
 /**
  * 提交一次工具审批决定。
@@ -25,6 +27,10 @@ export async function submitApproval(message, approved) {
 }
 
 export async function copyMessage(content) {
-  await navigator.clipboard.writeText(content)
-  ElMessage.success('已复制到剪贴板')
+  try {
+    await navigator.clipboard.writeText(content)
+    toast.success('已复制到剪贴板')
+  } catch (error) {
+    toast.error(error?.message || '复制失败，请手动选择文本')
+  }
 }

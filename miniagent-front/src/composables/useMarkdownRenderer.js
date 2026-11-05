@@ -31,20 +31,22 @@ function normalizeModelMarkdown(content) {
   return String(content).replace(/^(#{1,6})(?=[^\s#])/gm, '$1 ')
 }
 
+// 渲染器状态放在模块级：聊天消息与运行检查器必须共享同一次 marked 初始化，
+// 否则后挂载的组件会拿到 null 实例，只能回退到纯文本转义。
+const markdownRendererVersion = ref(0)
+const markdownCache = new Map()
+let markedInstance = null
+let highlightInstance = null
+let markdownInitPromise = null
+
+// Stream rendering throttle state
+let lastStreamRenderTime = 0
+let lastStreamRenderedContent = ''
+let lastStreamRenderedHtml = ''
+const STREAM_RENDER_THROTTLE_MS = 60
+const STREAM_RENDER_THROTTLE_THRESHOLD = 800
+
 export function useMarkdownRenderer() {
-  const markdownRendererVersion = ref(0)
-  const markdownCache = new Map()
-  let markedInstance = null
-  let highlightInstance = null
-  let markdownInitPromise = null
-
-  // Stream rendering throttle state
-  let lastStreamRenderTime = 0
-  let lastStreamRenderedContent = ''
-  let lastStreamRenderedHtml = ''
-  const STREAM_RENDER_THROTTLE_MS = 60
-  const STREAM_RENDER_THROTTLE_THRESHOLD = 800
-
   async function initializeMarkdownRenderer() {
     if (markdownInitPromise) {
       return markdownInitPromise

@@ -13,7 +13,7 @@
     </button>
 
     <!-- 展开态：片段列表（grid rows 过渡，0fr -> 1fr） -->
-    <div class="reference-body">
+    <div class="reference-body" :inert="panelOpen ? undefined : ''" :aria-hidden="!panelOpen">
       <div class="reference-body-inner">
         <article
           v-for="(reference, refIndex) in references"
@@ -98,17 +98,21 @@ function formatScore(score) {
 <style scoped>
 /* ── 面板：收起时是一栏细长条，展开时露出片段列表 ───────────── */
 .reference-panel {
-  margin-top: 8px;
-  border: 1px solid color-mix(in srgb, var(--accent-color, #a63d2a) 16%, transparent);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent-color, #a63d2a) 5%, transparent);
+  width: 100%;
+  max-width: 720px;
+  margin-top: 10px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
   overflow: hidden;
-  transition: border-color 0.2s ease, background 0.2s ease;
+  transition:
+    border-color var(--dur-hover) var(--ease-standard),
+    background var(--dur-hover) var(--ease-standard);
 }
 .reference-panel:hover,
 .reference-panel.open {
-  border-color: color-mix(in srgb, var(--accent-color, #a63d2a) 30%, transparent);
-  background: color-mix(in srgb, var(--accent-color, #a63d2a) 7%, transparent);
+  border-color: var(--stroke-default);
+  background: var(--surface-2);
 }
 
 /* ── 收起栏 ─────────────────────────────────────────────────── */
@@ -126,39 +130,39 @@ function formatScore(score) {
   text-align: left;
 }
 .reference-header:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent-color, #a63d2a) 55%, transparent);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .ref-mark {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   flex: none;
-  background: var(--accent-color, #a63d2a);
-  border-radius: 2px;
+  background: var(--accent);
+  border-radius: var(--radius-xs);
   transform: rotate(45deg);
   opacity: 0.85;
 }
 .ref-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--content-primary);
   letter-spacing: 0.02em;
 }
 .ref-count {
   margin-left: auto;
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 12px;
-  color: var(--accent-color, #a63d2a);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--accent);
 }
 .ref-count small {
-  font-family: inherit;
-  color: var(--text-muted);
+  font-family: var(--font-sans);
+  color: var(--content-muted);
   margin-left: 2px;
 }
 .ref-chevron {
   flex: none;
-  color: var(--text-muted);
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  color: var(--content-muted);
+  transition: transform var(--dur-pop) var(--ease-standard);
 }
 .ref-chevron.open {
   transform: rotate(180deg);
@@ -168,7 +172,7 @@ function formatScore(score) {
 .reference-body {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: grid-template-rows var(--dur-pop) var(--ease-standard);
 }
 .reference-panel.open .reference-body {
   grid-template-rows: 1fr;
@@ -177,14 +181,14 @@ function formatScore(score) {
   overflow: hidden;
 }
 .reference-panel.open .reference-body-inner {
-  border-top: 1px solid color-mix(in srgb, var(--accent-color, #a63d2a) 12%, transparent);
+  border-top: 1px solid var(--stroke-subtle);
   max-height: 340px;
   overflow-y: auto;
 }
 
 /* ── 单条片段：头部一行，点击展开全文 ───────────────────────── */
 .reference-item {
-  border-bottom: 1px dashed color-mix(in srgb, var(--accent-color, #a63d2a) 10%, transparent);
+  border-bottom: 1px dashed var(--stroke-subtle);
 }
 .reference-item:last-child { border-bottom: none; }
 
@@ -199,28 +203,28 @@ function formatScore(score) {
   cursor: pointer;
   font: inherit;
   text-align: left;
-  transition: background 0.15s ease;
+  transition: background var(--dur-hover) var(--ease-standard);
 }
 .item-head:hover {
-  background: color-mix(in srgb, var(--accent-color, #a63d2a) 6%, transparent);
+  background: var(--accent-soft);
 }
 .item-head:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent-color, #a63d2a) 55%, transparent);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .item-index {
   flex: none;
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 11px;
-  color: var(--accent-color, #a63d2a);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--accent);
   opacity: 0.8;
 }
 .item-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--content-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -231,29 +235,29 @@ function formatScore(score) {
   flex: none;
 }
 .item-badge {
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   white-space: nowrap;
 }
 .item-badge.type {
-  color: var(--text-muted);
-  border-color: color-mix(in srgb, var(--text-muted) 30%, transparent);
+  color: var(--content-muted);
+  border-color: var(--stroke-default);
 }
 .item-badge.score {
-  color: #4d8b4f;
-  background: rgba(76, 175, 80, 0.12);
+  color: var(--status-success);
+  background: var(--status-success-soft);
 }
 .item-badge.rerank {
-  color: #3d7ab5;
-  background: rgba(33, 150, 243, 0.12);
+  color: var(--status-info);
+  background: var(--status-info-soft);
 }
 .item-chevron {
   flex: none;
-  color: var(--text-muted);
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  color: var(--content-muted);
+  transition: transform var(--dur-hover) var(--ease-standard);
 }
 .reference-item.expanded .item-chevron {
   transform: rotate(90deg);
@@ -263,7 +267,7 @@ function formatScore(score) {
 .item-body {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: grid-template-rows var(--dur-pop) var(--ease-standard);
 }
 .reference-item.expanded .item-body {
   grid-template-rows: 1fr;
@@ -280,23 +284,23 @@ function formatScore(score) {
   align-items: baseline;
   gap: 6px;
   margin: 0 0 6px;
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: var(--text-sm);
+  color: var(--content-muted);
 }
 .reason-dot {
   flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent-color, #a63d2a);
+  background: var(--accent);
   opacity: 0.6;
   transform: translateY(-2px);
 }
 .item-text {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--text-secondary, #aaa);
+  font-size: var(--text-base);
+  line-height: 1.65;
+  color: var(--content-secondary);
   word-break: break-word;
   white-space: pre-wrap;
 }
