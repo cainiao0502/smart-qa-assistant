@@ -10,6 +10,7 @@ import com.nailinai.ragent.dto.response.McpServerStatusResponse;
 import com.nailinai.ragent.dto.response.McpServerToolResponse;
 import com.nailinai.ragent.mcp.McpClient;
 import com.nailinai.ragent.mcp.McpServerRegistry;
+import com.nailinai.ragent.mcp.McpSecretRedactor;
 import com.nailinai.ragent.mcp.McpToolDefinition;
 import com.nailinai.ragent.chat.service.McpProcessManager;
 import com.nailinai.ragent.chat.service.McpService;
@@ -160,15 +161,16 @@ public class McpServiceImpl implements McpService {
                 .configured(configured)
                 .available(available)
                 .baseUrl(server == null ? "" : server.getBaseUrl())
-                .apiKey(server == null ? "" : server.getApiKey())
+                // 密钥类配置一律不回显原值：编辑表单只需要知道「有没有配」
+                .apiKey("")
                 .command(server == null ? "" : server.getCommand())
                 .args(server == null || server.getArgs() == null ? List.of() : List.copyOf(server.getArgs()))
                 .workingDirectory(server == null ? "" : server.getWorkingDirectory())
                 .toolNamePrefix(server == null ? "" : server.getToolNamePrefix())
                 .hasApiKey(hasApiKey)
                 .headerCount(headerCount)
-                .headers(server == null || server.getHeaders() == null ? Map.of() : Map.copyOf(server.getHeaders()))
-                .environment(server == null || server.getEnvironment() == null ? Map.of() : Map.copyOf(server.getEnvironment()))
+                .headers(McpSecretRedactor.maskValues(server == null ? null : server.getHeaders()))
+                .environment(McpSecretRedactor.maskValues(server == null ? null : server.getEnvironment()))
                 .allowedTools(allowedTools)
                 .processStatus(processStatus)
                 .toolCount(tools.size())

@@ -35,4 +35,13 @@ public interface UserMapper {
             SELECT COUNT(*) FROM t_user
             """)
     long count();
+
+    /**
+     * 事务级 advisory lock：多实例同时启动时串行化「检查空表 → 插入初始管理员」。
+     * 锁随事务提交/回滚自动释放，不需要显式解锁。
+     */
+    @Select("""
+            SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('ragent:bootstrap-admin'))) AS bootstrap_lock
+            """)
+    Integer acquireBootstrapLock();
 }

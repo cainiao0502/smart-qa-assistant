@@ -78,4 +78,13 @@ class ApprovalRegistryTest {
         assertThat(registry.await("apv_not_exist", 1000, () -> true))
                 .isEqualTo(ApprovalOutcome.UNAVAILABLE);
     }
+
+    @Test
+    @DisplayName("未登记发起人的审批 fail-closed：任何人都不能批准")
+    void approvalWithoutOwner_shouldRejectAnyDecision() {
+        ApprovalRegistry.PendingApproval pending = registry.register("run-1", "toolA", null);
+
+        assertThat(registry.decide(pending.approvalId(), true, 100L)).isFalse();
+        assertThat(registry.decide(pending.approvalId(), true, null)).isFalse();
+    }
 }

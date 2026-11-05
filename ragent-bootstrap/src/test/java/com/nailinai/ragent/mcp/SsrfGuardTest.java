@@ -49,4 +49,30 @@ class SsrfGuardTest {
         assertThatThrownBy(() -> new SsrfGuard("").assertSafe("ftp://example.com/mcp"))
                 .isInstanceOf(BusinessException.class);
     }
+
+    @Test
+    @DisplayName("IPv4-mapped IPv6 与 CGNAT/特殊网段：同样阻断")
+    void mappedAndSpecialRanges_shouldBeBlocked() {
+        SsrfGuard guard = new SsrfGuard("");
+
+        assertThatThrownBy(() -> guard.assertSafe("http://[::ffff:127.0.0.1]/mcp"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> guard.assertSafe("http://[::ffff:169.254.169.254]/mcp"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> guard.assertSafe("http://100.64.0.1/mcp"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> guard.assertSafe("http://198.18.0.1/mcp"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> guard.assertSafe("http://0.0.0.0/mcp"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> guard.assertSafe("http://[::]/mcp"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("公网 IPv6：放行")
+    void publicIpv6_shouldPass() {
+        assertThatCode(() -> new SsrfGuard("").assertSafe("https://[2001:4860:4860::8888]/mcp"))
+                .doesNotThrowAnyException();
+    }
 }

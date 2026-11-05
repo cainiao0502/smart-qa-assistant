@@ -97,6 +97,8 @@ public class McpServerRegistry {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "Custom MCP server not found: " + normalized);
             }
             McpProperties.ServerProperties updated = toServerProperties(request);
+            // 管理端拿到的是脱敏值：命中掩码的字段沿用旧值，避免一次「保存」把凭据清空
+            mergeMaskedSecrets(customServers.get(normalized), updated);
             customServers.put(normalized, updated);
             persist();
         }
@@ -126,6 +128,41 @@ public class McpServerRegistry {
         server.setHeaders(copyMap(request.getHeaders()));
         server.setEnvironment(copyMap(request.getEnvironment()));
         return server;
+    }
+
+    /**
+     * 管理端读取配置时只拿到掩码；保存时把仍是掩码的字段还原成旧值。
+     *
+     * <p>规则：apiKey 为空或等于掩码且旧配置有值 → 沿用旧值；
+     * headers / environment 中值等于掩码的键沿用旧值，旧配置没有该键则丢弃（不写入掩码）。</p>
+     */
+    private void mergeMaskedSecrets(McpProperties.ServerProperties previous, McpProperties.ServerProperties updated) {
+        if (previous == null) {
+            return;
+        }
+        if (!StringUtils.hasText(updated.getApiKey()) || McpSecretRedactor.MASK.equals(updated.getApiKey())) {
+            updated.setApiKey(previous.getApiKey());
+        }
+        updated.setHeaders(mergeMaskedMap(previous.getHeaders(), updated.getHeaders()));
+        updated.setEnvironment(mergeMaskedMap(previous.getEnvironment(), updated.getEnvironment()));
+    }
+
+    private Map<String, String> mergeMaskedMap(Map<String, String> previous, Map<String, String> updated) {
+        if (updated == null || updated.isEmpty()) {
+            return updated;
+        }
+        Map<String, String> merged = new LinkedHashMap<>();
+        updated.forEach((key, value) -> {
+            if (McpSecretRedactor.MASK.equals(value)) {
+                String old = previous == null ? null : previous.get(key);
+                if (old != null) {
+                    merged.put(key, old);
+                }
+                return;
+            }
+            merged.put(key, value);
+        });
+        return merged;
     }
 
     private LinkedHashMap<String, McpProperties.ServerProperties> readStore() {

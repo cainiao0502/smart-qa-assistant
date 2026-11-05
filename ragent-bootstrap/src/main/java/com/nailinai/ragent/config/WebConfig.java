@@ -48,7 +48,7 @@ public class WebConfig {
                 registry.addInterceptor(rateLimitInterceptor)
                         .addPathPatterns("/api/chat", "/api/chat/stream",
                                 // OpenAI 兼容接口与入站 MCP 按 API Key 用户限流（filter 先绑定 UserIdHolder）
-                                "/v1/**", "/mcp", "/mcp/**",
+                                "/v1/**", "/mcp", "/mcp/**", "/mcp-tools/**",
                                 // 登录/注册是爆破入口，必须纳入限流（匿名按 IP 计数）
                                 "/api/auth/**",
                                 // 文档上传与索引：大文件 + 计费 API（DocumentController 实际路径 /api/kb/{kbId}/documents/upload、/api/documents/{docId}/index）

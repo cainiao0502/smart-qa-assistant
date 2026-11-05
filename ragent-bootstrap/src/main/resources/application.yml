@@ -83,6 +83,9 @@ springdoc:
 server:
   port: 8080
   shutdown: graceful
+  # 经 nginx 反代时使用真实客户端 IP（限流/审计依赖它）。后端端口只监听回环，
+  # 外部无法伪造 X-Forwarded-For。
+  forward-headers-strategy: ${APP_FORWARD_HEADERS_STRATEGY:framework}
 
 # 日志关联：traceId/spanId 由 Micrometer Tracing 写入 MDC，runId/sessionId 由
 # AgentRuntimeService 在运行期间写入；任何一行日志都能回连到一次具体运行。
@@ -185,6 +188,13 @@ ai:
     default-cache-read-per-1m: ${AI_PRICING_CACHE_READ_PER_1M:0.0}
 
 app:
+  registration:
+    # 自助注册：本地默认开启，生产建议设为 false。注册用户角色恒为 user。
+    enabled: ${APP_REGISTRATION_ENABLED:true}
+  bootstrap-admin:
+    # 仅当 t_user 为空时创建一次；留空表示不预置（不会再有「首注册者即 admin」）。
+    username: ${APP_BOOTSTRAP_ADMIN_USERNAME:}
+    password: ${APP_BOOTSTRAP_ADMIN_PASSWORD:}
   config:
     # 模型候选 API Key 的 AES-GCM 主密钥（Base64 32 字节）。
     # 未配置时只能使用 env 模型；DB 写密钥/reload 密文返回 503，启动读到 DB 行则 fail-closed。

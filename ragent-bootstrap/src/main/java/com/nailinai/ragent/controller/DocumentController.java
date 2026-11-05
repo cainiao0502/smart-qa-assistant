@@ -25,8 +25,8 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaType;
-import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 
 import java.nio.file.Files;
@@ -89,7 +89,7 @@ public class DocumentController {
         // 校验文档存在 + 写权限（VIEWER 不能触发重建索引）并获取 kbId
         Document document = documentService.getWritableById(docId);
         // 创建任务记录，拿到 taskId
-        DocumentTask task = documentTaskService.createTask(docId, document.getKbId());
+        DocumentTask task = documentTaskService.createTask(docId, document.getKbId(), forceReindex);
         // worker 开启时只落 PENDING，由 outbox worker 异步领取；关闭时退回旧 @Async 路径
         if (!documentWorkerEnabled) {
             documentTaskService.executeAsync(task.getId(), docId, forceReindex);
@@ -129,12 +129,48 @@ public class DocumentController {
             throw new BusinessException(ErrorCode.NOT_FOUND, "document file not found");
         }
         Resource resource = new FileSystemResource(path);
-        MediaType mediaType = MediaTypeFactory.getMediaType(document.getName())
-                .orElse(MediaType.APPLICATION_OCTET_STREAM);
+        // 只有 PDF 与位图允许浏览器内联渲染；其余一律按二进制下载。
+        // 否则上传的 .html/.svg 会在应用源内执行脚本（存储型 XSS）。
+        String fileType = document.getFileType() == null ? "" : document.getFileType().toLowerCase(java.util.Locale.ROOT);
+        MediaType mediaType;
+        boolean inline;
+        switch (fileType) {
+            case "pdf" -> {
+                mediaType = MediaType.APPLICATION_PDF;
+                inline = true;
+            }
+            case "png" -> {
+                mediaType = MediaType.IMAGE_PNG;
+                inline = true;
+            }
+            case "jpg", "jpeg" -> {
+                mediaType = MediaType.IMAGE_JPEG;
+                inline = true;
+            }
+            case "gif" -> {
+                mediaType = MediaType.IMAGE_GIF;
+                inline = true;
+            }
+            case "webp" -> {
+                mediaType = MediaType.parseMediaType("image/webp");
+                inline = true;
+            }
+            default -> {
+                mediaType = MediaType.APPLICATION_OCTET_STREAM;
+                inline = false;
+            }
+        }
+        // 文件名走 Spring 的编码实现：原始拼接可被引号/换行注入额外响应头参数
+        String disposition = (inline
+                ? ContentDisposition.inline()
+                : ContentDisposition.attachment())
+                .filename(document.getName(), java.nio.charset.StandardCharsets.UTF_8)
+                .build()
+                .toString();
         return ResponseEntity.ok()
                 .contentType(mediaType)
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        "inline; filename=\"" + document.getName() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
+                .header("X-Content-Type-Options", "nosniff")
                 .body(resource);
     }
 }

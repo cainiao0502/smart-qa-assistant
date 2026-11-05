@@ -23,9 +23,24 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 @Service
 public class DocumentServiceImpl implements DocumentService {
+
+    /**
+     * 入库支持的扩展名白名单。
+     *
+     * <p>此前任何文件都能上传并以 {@code inline} 回显（浏览器按扩展名推断 Content-Type），
+     * 成员往共享知识库放一个 {@code .html}/{@code .svg} 即可在其他成员预览时执行脚本。
+     * 白名单只放行文档与位图；解码后的 MIME 仍由 Tika 在解析阶段判定。</p>
+     */
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            "pdf", "doc", "docx", "txt", "md", "markdown", "rtf", "odt", "ods", "odp",
+            "html", "htm", "csv", "json", "xml", "epub",
+            "xls", "xlsx", "ppt", "pptx",
+            "png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff");
 
     private final FileStorageService fileStorageService;
     private final DocumentMapper documentMapper;
@@ -53,14 +68,20 @@ public class DocumentServiceImpl implements DocumentService {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "file is required");
         }
+        String filename = resolveFilename(file.getOriginalFilename());
+        String fileType = resolveFileType(filename);
+        if (!ALLOWED_EXTENSIONS.contains(fileType)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "不支持的文件类型: " + (fileType.isEmpty() ? "未知" : fileType));
+        }
 
         String storagePath = null;
         Document document = new Document();
         try {
             storagePath = fileStorageService.save(file);
             document.setKbId(kbId);
-            document.setName(resolveFilename(file.getOriginalFilename()));
-            document.setFileType(resolveFileType(file.getOriginalFilename()));
+            document.setName(filename);
+            document.setFileType(fileType);
             document.setStoragePath(storagePath);
             document.setContent(null);
             document.setStatus(DocumentStatus.UPLOADED);
@@ -246,14 +267,25 @@ public class DocumentServiceImpl implements DocumentService {
         if (!StringUtils.hasText(filename)) {
             return "unknown";
         }
-        return filename;
+        // 客户端可伪造带路径的文件名（C:\fakepath\x.pdf、../../x.pdf）：
+        // 只保留最后一段，并剥离控制字符与响应头注入字符
+        String name = filename;
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        name = name.replaceAll("[\\p{Cntrl}\"\\r\\n]", "").trim();
+        if (name.isEmpty()) {
+            return "unknown";
+        }
+        return name.length() > 200 ? name.substring(0, 200) : name;
     }
 
     private String resolveFileType(String filename) {
         if (filename == null || !filename.contains(".")) {
-            return "unknown";
+            return "";
         }
-        return filename.substring(filename.lastIndexOf('.') + 1).toLowerCase();
+        return filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
     }
 
     private DocumentResponse toResponse(Document document) {

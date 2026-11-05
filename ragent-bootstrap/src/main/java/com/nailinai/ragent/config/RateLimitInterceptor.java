@@ -30,10 +30,11 @@ public class RateLimitInterceptor implements HandlerInterceptor {
     private final long authWindowMs;
     private final int uploadMaxRequests;
     private final long uploadWindowMs;
-    private final int openaiMaxRequests;
+    private int openaiMaxRequests;
     private final long openaiWindowMs;
-    /** 所有桶里最大的窗口，用于过期清理的保守 cutoff。 */
-    private final long maxWindowMs;
+    /** 无效 API Key 的尝试上限（按来源 IP）：防止 filter 层成为免限流的爆破/放大入口。 */
+    private int invalidKeyMaxRequests = 30;
+    private long invalidKeyWindowMs = 60_000L;
     private final Map<String, WindowCounter> counters = new ConcurrentHashMap<>();
     /** memory（默认）/ redis：redis 模式下跨实例共享计数 */
     private String backend = "memory";
@@ -57,8 +58,16 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         this.uploadWindowMs = uploadWindowSeconds * 1000L;
         this.openaiMaxRequests = openaiMaxRequests;
         this.openaiWindowMs = openaiWindowSeconds * 1000L;
-        this.maxWindowMs = Math.max(windowMs,
-                Math.max(authWindowMs, Math.max(uploadWindowMs, openaiWindowMs)));
+    }
+
+    @Value("${app.ratelimit.api-key-auth.max:30}")
+    public void setInvalidKeyMaxRequests(int invalidKeyMaxRequests) {
+        this.invalidKeyMaxRequests = Math.max(1, invalidKeyMaxRequests);
+    }
+
+    @Value("${app.ratelimit.api-key-auth.window-seconds:60}")
+    public void setInvalidKeyWindowSeconds(int seconds) {
+        this.invalidKeyWindowMs = Math.max(1, seconds) * 1000L;
     }
 
     @Autowired(required = false)
@@ -87,14 +96,30 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         long windowMs = windowFor(bucket);
         int max = maxFor(bucket);
 
+        long count = incrementAndGet(bucket, key, max, windowMs);
+        if (count > max) {
+            reject(response, bucket, key, count, max);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * filter 阶段（MVC 拦截器之前）使用的限流入口。
+     *
+     * <p>无效 API Key 在 {@code ApiKeyAuthenticationFilter} 就被 401 拦下，永远走不到
+     * MVC 拦截器；若不在此处限流，匿名客户端可以对 {@code /v1/**} 无限次发起
+     * 历史 key 猜测，每次都触发一次数据库查询。</p>
+     */
+    public boolean allowAnonymous(String bucket, String clientIp) {
+        String key = bucket + ":" + (clientIp == null ? "ip:unknown" : "ip:" + clientIp);
+        return incrementAndGet(bucket, key, invalidKeyMaxRequests, invalidKeyWindowMs) <= invalidKeyMaxRequests;
+    }
+
+    private long incrementAndGet(String bucket, String key, int max, long windowMs) {
         if (useRedis()) {
             try {
-                long count = checkRedis(key, max, windowMs);
-                if (count > max) {
-                    reject(response, bucket, key, count, max);
-                    return false;
-                }
-                return true;
+                return checkRedis(key, max, windowMs);
             } catch (RuntimeException ex) {
                 // Redis 故障不阻断业务：回退本地计数，跨实例限流在故障窗口内退化为单实例
                 if (meterRegistry != null) {
@@ -111,13 +136,7 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             }
             return existing;
         });
-
-        int count = counter.count.incrementAndGet();
-        if (count > max) {
-            reject(response, bucket, key, count, max);
-            return false;
-        }
-        return true;
+        return counter.count.incrementAndGet();
     }
 
     private boolean useRedis() {
@@ -161,8 +180,13 @@ public class RateLimitInterceptor implements HandlerInterceptor {
      */
     @Scheduled(fixedRateString = "${app.ratelimit.cleanup-interval-ms:300000}")
     public void evictStale() {
-        long cutoff = System.currentTimeMillis() - maxWindowMs * 2;
+        long cutoff = System.currentTimeMillis() - maxWindowMs() * 2;
         counters.entrySet().removeIf(e -> e.getValue().windowStart() < cutoff);
+    }
+
+    private long maxWindowMs() {
+        return Math.max(Math.max(windowMs, Math.max(authWindowMs, uploadWindowMs)),
+                Math.max(openaiWindowMs, invalidKeyWindowMs));
     }
 
     private String resolveKey(HttpServletRequest request) {
@@ -192,7 +216,9 @@ public class RateLimitInterceptor implements HandlerInterceptor {
                 || path.startsWith("/api/documents/")) {
             return "upload";
         }
-        if (path.startsWith("/v1/")) {
+        // 入站 MCP 与工具回放都会触发 embedding + 向量检索，按 API Key 用户独立计桶
+        if (path.startsWith("/v1/") || path.equals("/mcp") || path.startsWith("/mcp/")
+                || path.startsWith("/mcp-tools/")) {
             return "openai";
         }
         return "chat";

@@ -8,6 +8,7 @@ import com.nailinai.ragent.config.McpProperties;
 import com.nailinai.ragent.dto.response.McpProcessStatusResponse;
 import com.nailinai.ragent.chat.service.McpProcessManager;
 import com.nailinai.ragent.mcp.McpSandboxRunner;
+import com.nailinai.ragent.mcp.McpSecretRedactor;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -258,7 +259,7 @@ public class McpProcessManagerImpl implements McpProcessManager {
                     .startedAt(null)
                     .exitCode(null)
                     .workingDirectory(server == null ? null : server.getWorkingDirectory())
-                    .launchCommand(server == null ? List.of() : safeCopy(server.getLaunchCommand()))
+                    .launchCommand(server == null ? List.of() : McpSecretRedactor.redactLaunchCommand(safeCopy(server.getLaunchCommand())))
                     .recentLogs(List.of())
                     .build();
         }
@@ -270,8 +271,9 @@ public class McpProcessManagerImpl implements McpProcessManager {
                 .startedAt(managed.startedAt)
                 .exitCode(managed.exitCode)
                 .workingDirectory(StringUtils.hasText(managed.workingDirectory) ? managed.workingDirectory : server == null ? null : server.getWorkingDirectory())
-                .launchCommand(!managed.launchCommand.isEmpty() ? List.copyOf(managed.launchCommand) : server == null ? List.of() : safeCopy(server.getLaunchCommand()))
-                .recentLogs(managed.snapshotLogs())
+                .launchCommand(McpSecretRedactor.redactLaunchCommand(
+                        !managed.launchCommand.isEmpty() ? List.copyOf(managed.launchCommand) : server == null ? List.of() : safeCopy(server.getLaunchCommand())))
+                .recentLogs(McpSecretRedactor.redactLogs(managed.snapshotLogs()))
                 .build();
     }
 

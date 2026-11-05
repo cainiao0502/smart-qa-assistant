@@ -1,12 +1,14 @@
 package com.nailinai.ragent.apikey;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nailinai.ragent.config.RateLimitInterceptor;
 import com.nailinai.ragent.openai.OpenAiErrors;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -29,10 +31,17 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     private final ApiKeyService apiKeyService;
     private final ObjectMapper objectMapper;
+    /** filter 阶段限流（MVC 拦截器对 401 之前就被拦下的请求不生效）；单测可为 null */
+    private RateLimitInterceptor rateLimitInterceptor;
 
     public ApiKeyAuthenticationFilter(ApiKeyService apiKeyService, ObjectMapper objectMapper) {
         this.apiKeyService = apiKeyService;
         this.objectMapper = objectMapper;
+    }
+
+    @Autowired(required = false)
+    public void setRateLimitInterceptor(RateLimitInterceptor rateLimitInterceptor) {
+        this.rateLimitInterceptor = rateLimitInterceptor;
     }
 
     @Override
@@ -61,6 +70,14 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
         String rawKey = extractBearerToken(request);
         ApiKeyPrincipal principal = apiKeyService.authenticate(rawKey);
         if (principal == null) {
+            // 无效 key 在进入 MVC 之前就被拒绝：必须在这里按来源 IP 限流，
+            // 否则匿名客户端可以无限次猜测/撞库，每次都要查一次数据库。
+            if (rateLimitInterceptor != null
+                    && !rateLimitInterceptor.allowAnonymous("api-key-auth", request.getRemoteAddr())) {
+                OpenAiErrors.write(response, 429, objectMapper,
+                        "Too many failed authentication attempts", "rate_limit_error", "rate_limit_exceeded");
+                return;
+            }
             OpenAiErrors.write(response, 401, objectMapper,
                     "Invalid or expired API key", "invalid_request_error", "invalid_api_key");
             return;

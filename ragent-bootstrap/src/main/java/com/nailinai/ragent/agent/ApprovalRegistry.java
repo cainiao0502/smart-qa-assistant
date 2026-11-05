@@ -60,9 +60,12 @@ public class ApprovalRegistry {
             log.info("Approval decision ignored (unknown or expired): id={}", approvalId);
             return false;
         }
-        if (approval.ownerUserId() != null && !approval.ownerUserId().equals(userId)) {
+        // fail-closed：没有登记发起人的审批（内部/评估路径）无法判断归属，
+        // 一律拒绝。否则任何登录用户猜到 12 位 id 就能批准一次有副作用的工具调用。
+        if (approval.ownerUserId() == null || !approval.ownerUserId().equals(userId)) {
             // 不暴露「这个 id 存在但不属于你」的细节，避免被用来探测他人审批
-            log.warn("Approval decision rejected (not the requester): id={}, userId={}", approvalId, userId);
+            log.warn("Approval decision rejected (owner missing or not the requester): id={}, userId={}",
+                    approvalId, userId);
             return false;
         }
         return approval.future().complete(approved ? ApprovalOutcome.APPROVED : ApprovalOutcome.REJECTED);
