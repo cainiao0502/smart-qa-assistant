@@ -76,7 +76,7 @@ class EvalSeedGeneratorTest {
         sql.append("--  评估语料种子（自动生成，勿手改）\n");
         sql.append("--  生成器：EvalSeedGeneratorTest（-Deval.seed.generate=true）\n");
         sql.append("--  语料：data/eval/corpus/*.md；切片/分词复用生产实现；embedding 由真实供应商生成。\n");
-        sql.append("--  目标：空库（先执行 database.sql）。kbId=2，owner_user_id=1。\n");
+        sql.append("--  目标：空库（先由 Flyway 执行 db/migration 建表）。kbId=2，owner_user_id=1。\n");
         sql.append("-- ============================================================================\n\n");
         sql.append("INSERT INTO knowledge_base (id, name, description, created_at, updated_at, owner_user_id) ")
                 .append("VALUES (2, '评估语料库 v2', '扩展评估集语料（12 份文档 / 73 条查询）', ")

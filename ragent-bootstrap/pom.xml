@@ -183,6 +183,20 @@
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
+            <!-- CI / 离线环境建库：执行与应用启动时同一套 db/migration，
+                 不再依赖另一份手写的 database.sql（两份 schema 必然漂移）。
+                 用法：mvn -pl ragent-bootstrap flyway:migrate
+                       -Dflyway.url=... -Dflyway.user=... -Dflyway.password=... -->
+            <plugin>
+                <groupId>org.flywaydb</groupId>
+                <artifactId>flyway-maven-plugin</artifactId>
+                <version>${flyway.version}</version>
+                <configuration>
+                    <locations>
+                        <location>classpath:db/migration</location>
+                    </locations>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

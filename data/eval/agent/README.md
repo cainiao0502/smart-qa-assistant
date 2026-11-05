@@ -39,7 +39,7 @@ python data/eval/agent/run_agent_eval.py \
 `eval.yml` 的 `agent-eval` job 会：
 
 1. 起 PostgreSQL(pgvector) + Redis service；
-2. 执行 `database.sql` + `data/eval/seed.sql`；
+2. 用 `db/migration`（Flyway）建表，再执行 `data/eval/seed.sql`；
 3. 以 `APP_AGENT_EVAL_ENABLED=true` 启动后端（初始化 `agent-eval` 用户，id=1 与 seed 的 KB owner 对齐）；
 4. 运行 `agent-eval-set-ci.json`；
 5. 上传 `agent-eval-report.json`，并按 `AGENT_EVAL_MIN_ACCURACY`（默认 0）决定是否失败。

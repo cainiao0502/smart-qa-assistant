@@ -12,9 +12,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.MountableFile;
 
 import javax.sql.DataSource;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.sql.Connection;
 import java.util.Arrays;
 
@@ -27,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <ul>
  *   <li>空库：V1 建基础表，V2 补齐 Phase 1-5 增量；</li>
  *   <li>二次启动：已应用的迁移不重复执行；</li>
- *   <li>已有库（执行过 database.sql、无 flyway 历史）：baseline 到 V1 后只跑 V2，
+ *   <li>已有库（任意旧 schema、无 flyway 历史）：baseline 到 V1 后只跑 V2，
  *       V2 的幂等语句不会因表/列已存在而失败。</li>
  * </ul>
  */
@@ -73,13 +70,13 @@ class FlywayMigrationTest {
     }
 
     @Test
-    @DisplayName("已有库：database.sql 建好的 schema baseline 到 V1，后续增量幂等执行")
+    @DisplayName("已有库：旧 schema baseline 到 V1，后续增量幂等执行")
     void existingSchema_shouldBaselineThenApplyDelta() {
-        // 模拟升级前的库：Container 启动时由 database.sql 建好全量 schema，
-        // 但没有 flyway_schema_history——正是存量部署的实际状态。
+        // 模拟升级前的库：Container 启动时由冻结的旧 schema 快照建好，但没有
+        // flyway_schema_history——正是引入 Flyway 之前部署的实际状态。
         try (PostgreSQLContainer<?> existing = new PostgreSQLContainer<>("pgvector/pgvector:pg16")
                 .withCopyFileToContainer(
-                        MountableFile.forHostPath(locateRepoFile("database.sql")),
+                        MountableFile.forClasspathResource("legacy/pre-flyway-schema.sql"),
                         "/docker-entrypoint-initdb.d/01-schema.sql")) {
             existing.start();
 
@@ -156,17 +153,5 @@ class FlywayMigrationTest {
                 WHERE table_schema = 'public' AND table_name = ? AND column_name = ?
                 """, Integer.class, table, column);
         return count != null && count > 0;
-    }
-
-    /** 从当前工作目录逐级向上找仓库根的 database.sql（surefire 工作目录 = 模块根） */
-    private static Path locateRepoFile(String fileName) {
-        Path dir = Paths.get("").toAbsolutePath();
-        for (int i = 0; i < 4 && dir != null; i++, dir = dir.getParent()) {
-            Path candidate = dir.resolve(fileName);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("找不到 " + fileName + "（应在仓库根）");
     }
 }

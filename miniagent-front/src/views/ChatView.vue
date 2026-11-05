@@ -167,7 +167,7 @@ const {
   resetStreamCache
 } = useMarkdownRenderer()
 
-const streamingEngine = useStreamingEngine({ normalSpeed: 2, fastSpeed: 7, fastThreshold: 100, latencyThreshold: 200 })
+const streamingEngine = useStreamingEngine({ normalSpeed: 2, fastSpeed: 7, fastThreshold: 100 })
 const thinkingTransition = useThinkingTransition()
 const thinkingContent = thinkingTransition.thinkingContent
 

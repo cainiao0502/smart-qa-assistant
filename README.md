@@ -242,9 +242,11 @@ psql -U postgres -c "CREATE DATABASE ragent"
 ```
 
 - 已有库（无 `flyway_schema_history`）：`baseline-on-migrate=true` 会把现有 schema
-  标记为 V1，再执行 V2 增量（全部幂等），不会重复建表。
-- `database.sql` 保留为「纯 SQL」脚本，供 Testcontainers initdb / 离线手工建库使用；
-  长期 schema 变更请新增 `V3__*.sql`，不要改历史迁移。
+  标记为 V1，再执行 V2+ 增量（全部幂等），不会重复建表。
+- **建表唯一来源是 `db/migration/`**：原仓库根 `database.sql` 已移除（它自 V3 起就没再
+  跟进，导致集成测试跑在比生产更旧的 schema 上）。它只作为冻结快照保留在
+  `src/test/resources/legacy/pre-flyway-schema.sql`，供 `FlywayMigrationTest` 模拟旧库。
+  长期 schema 变更请新增 `V9__*.sql`。
 - 特殊环境可关闭 Flyway：`APP_FLYWAY_ENABLED=false`；需要旧版启动期幂等 DDL 回退时
   再开 `APP_SCHEMA_INITIALIZER_ENABLED=true`。
 

@@ -8,15 +8,13 @@ import { ref, onBeforeUnmount } from 'vue'
  * - Chunk buffer queue (incoming chunks are queued, not directly rendered)
  * - requestAnimationFrame-based render scheduler
  * - Normal speed: 1-3 chars per frame; fast mode (buffer > 100): 5-10 chars per frame
- * - Latency detection: if no chunk arrives for > 200ms, render immediately on next chunk
  * - Background tab: pause rendering, flush all on visibility restore
  */
 export function useStreamingEngine(options = {}) {
   const {
     normalSpeed = 2,
     fastSpeed = 7,
-    fastThreshold = 100,
-    latencyThreshold = 200
+    fastThreshold = 100
   } = options
 
   const displayedContent = ref('')
@@ -25,14 +23,12 @@ export function useStreamingEngine(options = {}) {
 
   let buffer = ''
   let rafId = 0
-  let lastChunkTime = 0
   let running = false
 
   function appendChunk(chunk) {
     if (!chunk) return
     buffer += chunk
     bufferedCount.value = buffer.length
-    lastChunkTime = performance.now()
 
     // If scheduler is not running, start it
     if (running && !rafId) {
@@ -64,7 +60,6 @@ export function useStreamingEngine(options = {}) {
     buffer = ''
     bufferedCount.value = 0
     displayedContent.value = ''
-    lastChunkTime = 0
     running = false
     isStreaming.value = false
     document.removeEventListener('visibilitychange', onVisibilityChange)

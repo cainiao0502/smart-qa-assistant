@@ -1,3 +1,13 @@
+-- ============================================================================
+-- 冻结的「Flyway 之前」schema 快照（原仓库根 database.sql）。
+--
+-- 用途：FlywayMigrationTest 模拟存量部署——那种库没有 flyway_schema_history，
+-- 由这份脚本建出，随后应由 Flyway baseline 到 V1 并只执行 V2+ 增量。
+--
+-- ⚠️ 这是历史快照，**不要再往这里加表/列**：它故意停在引入 Flyway 时的状态。
+-- 线上与测试的建表唯一来源是 src/main/resources/db/migration/。
+-- ============================================================================
+
 CREATE EXTENSION IF NOT EXISTS vector;
 
 CREATE TABLE IF NOT EXISTS knowledge_base (

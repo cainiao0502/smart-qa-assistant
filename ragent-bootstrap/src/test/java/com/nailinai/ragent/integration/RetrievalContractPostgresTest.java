@@ -9,6 +9,7 @@ import org.apache.ibatis.session.Configuration;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.session.defaults.DefaultSqlSessionFactory;
 import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,11 +18,7 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.utility.MountableFile;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -29,7 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 检索 SQL 契约的 Postgres 集成测试（E1：148 个单测全绿而检索在真机坏掉的教训）。
  *
- * <p>用真实 Postgres+pgvector（仓库根 database.sql 建库）跑<strong>真实的 MyBatis 注解
+ * <p>用真实 Postgres+pgvector（应用同一套 Flyway 迁移建库）跑<strong>真实的 MyBatis 注解
  * SQL</strong>，覆盖三类单测覆盖不了的风险：</p>
  * <ul>
  *   <li>S0-①：长切片尾部术语必须能被关键词通道召回（旧入库截断使 tsv 只含头部 ~25 字，
@@ -45,20 +42,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 class RetrievalContractPostgresTest {
 
     @Container
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg16")
-            .withCopyFileToContainer(
-                    MountableFile.forHostPath(locateRepoFile("database.sql")),
-                    "/docker-entrypoint-initdb.d/01-schema.sql");
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("pgvector/pgvector:pg16");
 
     static DocumentChunkMapper chunkMapper;
     static JdbcTemplate jdbc;
 
     @BeforeAll
     static void bootstrapMybatisOnRealPostgres() {
+        // 用与生产完全相同的迁移建库：此前依赖仓库根 database.sql，那份脚本自 V3 起
+        // 就没再跟进，测试实际跑在一个比生产更旧的 schema 上。
+        Flyway.configure()
+                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
         jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()));
-        // 检索 SQL 依赖 knowledge_base.owner_user_id；生产由 DatabaseSchemaInitializer 增量补齐
-        jdbc.execute("ALTER TABLE knowledge_base ADD COLUMN IF NOT EXISTS owner_user_id BIGINT");
 
         // 直接以注解 mapper 装配 MyBatis：跑的就是生产 SQL 本体，复制一份 SQL 迟早漂移
         PooledDataSource dataSource = new PooledDataSource(
@@ -178,17 +177,5 @@ class RetrievalContractPostgresTest {
             dims.append(i == 0 ? "0.1" : ",0.1");
         }
         return dims.append("]").toString();
-    }
-
-    /** 从当前工作目录逐级向上找仓库根的 database.sql（surefire 工作目录 = 模块根） */
-    private static Path locateRepoFile(String fileName) {
-        Path dir = Paths.get("").toAbsolutePath();
-        for (int i = 0; i < 4 && dir != null; i++, dir = dir.getParent()) {
-            Path candidate = dir.resolve(fileName);
-            if (Files.exists(candidate)) {
-                return candidate;
-            }
-        }
-        throw new IllegalStateException("找不到 " + fileName + "（应在仓库根）");
     }
 }

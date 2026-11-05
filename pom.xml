@@ -36,6 +36,9 @@
         <springdoc.version>3.2.0</springdoc.version>
         <!-- 与 springdoc 3.2.0 的 MCP 模块对齐 -->
         <spring-ai.version>2.0.1</spring-ai.version>
+        <!-- flyway-maven-plugin 不继承 dependencyManagement，需显式版本；
+             与 Spring Boot 4 管理的 flyway-core 保持一致 -->
+        <flyway.version>11.14.1</flyway.version>
     </properties>
 
     <dependencyManagement>

@@ -73,9 +73,9 @@ jobs:
           echo "::warning::EMBEDDING_API_KEY 未配置，评估门禁跳过（在仓库 Secrets 配置后生效）"
 
       # service: postgres 起的是全新空库，不建表/不灌语料会必然失败：
-      #   ① 不建表 → DatabaseSchemaInitializer 启动时执行
-      #      ALTER TABLE document_chunk ... 报 relation does not exist → 启动失败；
+      #   ① 不建表 → 应用启动时 Flyway 会建，但 seed 必须先于评估查询执行；
       #   ② 不灌语料 → 评估集（kbId=2）与库脱节，evaluationSetInSyncWithDb 判脱节并中止。
+      # 建表统一走 db/migration（与线上同一套迁移），不再维护第二份 database.sql。
       # seed.sql 内含 embedding，CI 无需调用 embedding 供应商灌数据（只用于查询向量化）。
       # ON_ERROR_STOP=1 保证建表/灌数失败立即红灯，不被后续语句掩盖。
       - name: Initialize schema and seed evaluation corpus
@@ -83,7 +83,12 @@ jobs:
         env:
           PGPASSWORD: postgres
         run: |
-          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f database.sql
+          # flyway-maven-plugin 读取 classpath:db/migration，需要先编译资源
+          mvn -B -q -pl ragent-bootstrap -am install -DskipTests
+          mvn -B -q -pl ragent-bootstrap flyway:migrate \
+            -Dflyway.url="$SPRING_DATASOURCE_URL" \
+            -Dflyway.user="$SPRING_DATASOURCE_USERNAME" \
+            -Dflyway.password="$SPRING_DATASOURCE_PASSWORD"
           psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f data/eval/seed.sql
           psql -h 127.0.0.1 -U postgres -d ragent -t -A \
             -c "SELECT 'documents=' || count(*) FROM document" \
@@ -198,17 +203,22 @@ jobs:
         if: env.AGENT_EVAL_READY != 'true'
         run: echo "::warning::缺少 chat/embedding key，Agent 轨迹评估跳过（配置 Secrets 后生效）"
 
+      # flyway:migrate 需读取 classpath:db/migration，所以先编译安装再建表
+      - name: Install modules
+        if: env.AGENT_EVAL_READY == 'true'
+        run: mvn -B -pl ragent-bootstrap -am install -DskipTests
+
       - name: Initialize schema and seed corpus
         if: env.AGENT_EVAL_READY == 'true'
         env:
           PGPASSWORD: postgres
         run: |
-          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f database.sql
+          # 建表统一走 db/migration，避免与 database.sql 双源漂移
+          mvn -B -q -pl ragent-bootstrap flyway:migrate \
+            -Dflyway.url="$SPRING_DATASOURCE_URL" \
+            -Dflyway.user="$SPRING_DATASOURCE_USERNAME" \
+            -Dflyway.password="$SPRING_DATASOURCE_PASSWORD"
           psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f data/eval/seed.sql
-
-      - name: Install modules
-        if: env.AGENT_EVAL_READY == 'true'
-        run: mvn -B -pl ragent-bootstrap -am install -DskipTests
 
       - name: Start backend
         if: env.AGENT_EVAL_READY == 'true'

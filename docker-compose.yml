@@ -10,8 +10,8 @@ services:
       POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required (copy .env.example to .env)}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # 首次启动自动建表（8 张表 + pgvector 扩展 + 默认知识库种子数据）
-      - ./database.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      # 不再挂载 database.sql：建表统一由应用启动时的 Flyway（db/migration）完成，
+      # 避免部署路径与迁移脚本各自定义一套 schema。
     ports:
       # 只绑定回环：本地照常连接，外网无法直接访问数据库
       - "127.0.0.1:5432:5432"
