@@ -119,4 +119,13 @@ public interface AgentRunMapper {
             WHERE kb_id = #{kbId}
             """)
     int deleteByKbId(Long kbId);
+
+    /** 历史数据补领：把无主运行归给指定用户。只影响 owner 为 NULL 的行。 */
+    @Update("""
+            UPDATE agent_run
+            SET owner_user_id = #{userId},
+                updated_at = CURRENT_TIMESTAMP
+            WHERE owner_user_id IS NULL
+            """)
+    int claimOwnerless(@Param("userId") Long userId);
 }

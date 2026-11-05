@@ -80,4 +80,12 @@ public interface KnowledgeBaseMapper {
             WHERE id = #{id}
             """)
     int deleteById(Long id);
+
+    /** 历史数据补领：把无主知识库归给指定用户。只影响 owner 为 NULL 的行。 */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE knowledge_base
+            SET owner_user_id = #{userId}, updated_at = CURRENT_TIMESTAMP
+            WHERE owner_user_id IS NULL
+            """)
+    int claimOwnerless(@Param("userId") Long userId);
 }

@@ -5,7 +5,9 @@ services:
     environment:
       POSTGRES_DB: ragent
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-postgres}
+      # 必填：无弱口令回退。缺失时 compose 直接报错，避免沿用 postgres/postgres。
+      # 与 backend 共用同一个变量，.env / .env.example 中有说明。
+      POSTGRES_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?SPRING_DATASOURCE_PASSWORD is required (copy .env.example to .env)}
     volumes:
       - pgdata:/var/lib/postgresql/data
       # 首次启动自动建表（8 张表 + pgvector 扩展 + 默认知识库种子数据）

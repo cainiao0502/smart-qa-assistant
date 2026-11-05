@@ -36,6 +36,12 @@ public interface UserMapper {
             """)
     long count();
 
+    /** 全库只有一个用户时返回其 id；0 个或多个返回 null（调用方据此判断归属是否明确）。 */
+    @Select("""
+            SELECT CASE WHEN COUNT(*) = 1 THEN MAX(id) ELSE NULL END FROM t_user
+            """)
+    Long selectSoleUserId();
+
     /**
      * 事务级 advisory lock：多实例同时启动时串行化「检查空表 → 插入初始管理员」。
      * 锁随事务提交/回滚自动释放，不需要显式解锁。

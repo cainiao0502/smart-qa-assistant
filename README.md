@@ -173,7 +173,7 @@ docker compose up -d --build
 启动后：
 - 🖥️ 前端：`http://localhost:8081`
 - 🔧 后端 API：`http://localhost:8080`
-- 📘 Swagger UI：`http://localhost:8080/swagger-ui.html`（`APP_OPENAPI_ENABLED=false` 可关闭）
+- 📘 Swagger UI：`http://localhost:8080/swagger-ui.html`（默认关闭；设 `APP_OPENAPI_ENABLED=true` 开启，开启入站 MCP 时也会自动开启）
 - 📦 数据持久化在 named volume（pgdata / redisdata / uploads / appdata），`docker compose down` 不丢数据；要彻底重置加 `-v`
 
 > 注意：`.env` 是 compose 的必需文件（含 API key），缺失时 `docker compose up` 会直接报错。

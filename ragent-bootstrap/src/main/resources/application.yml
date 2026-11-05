@@ -55,15 +55,18 @@ spring:
 
 # springdoc 是根级配置；误放到 spring: 下会导致开关不生效
 springdoc:
+  # 默认与入站 MCP 同开同关：MCP 的工具目录由 OpenAPI 生成，只开 MCP 不开 OpenAPI
+  # 会退化成「一个工具都没有」。不需要 MCP 时两者都关，/v3/api-docs 与 swagger-ui
+  # 不再对外暴露完整接口面。
   # MCP 工具注册要等默认分组的 OpenAPI 缓存生成；显式预加载避免启动期等不到
-  pre-loading-enabled: true
+  pre-loading-enabled: ${APP_OPENAPI_ENABLED:${APP_MCP_SERVER_ENABLED:false}}
   # MCP 等待 getCachedOpenAPI(Locale.getDefault())；只预加载默认 locale 的 spec
   pre-loading-locales:
     - zh-CN
   api-docs:
-    enabled: ${APP_OPENAPI_ENABLED:true}
+    enabled: ${APP_OPENAPI_ENABLED:${APP_MCP_SERVER_ENABLED:false}}
   swagger-ui:
-    enabled: ${APP_OPENAPI_ENABLED:true}
+    enabled: ${APP_OPENAPI_ENABLED:${APP_MCP_SERVER_ENABLED:false}}
     path: /swagger-ui.html
   show-actuator: false
   ai:
@@ -94,10 +97,16 @@ logging:
     correlation: "[ragent,%X{traceId:-},%X{spanId:-},%X{runId:-},%X{sessionId:-}] "
 
 management:
+  # 需要把 actuator 暴露到独立端口（例如只对编排网络开放）时设置 APP_MANAGEMENT_PORT；
+  # 留空表示与业务同端口。
+  server:
+    port: ${APP_MANAGEMENT_PORT:}
   endpoints:
     web:
       exposure:
-        include: health,info,metrics,prometheus
+        # metrics/prometheus 仍由 Prometheus 在容器网络内抓取（backend:8080）；
+        # 若把 8080 发布到公网，请改为只暴露 health 或设置 APP_MANAGEMENT_PORT。
+        include: ${APP_ACTUATOR_ENDPOINTS:health,info,metrics,prometheus}
   endpoint:
     health:
       probes:

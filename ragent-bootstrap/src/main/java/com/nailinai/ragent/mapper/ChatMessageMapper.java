@@ -88,6 +88,14 @@ public interface ChatMessageMapper {
             """)
     int deleteBySessionId(String sessionId);
 
+    /** 历史数据补领：把无主消息归给指定用户。只影响 owner 为 NULL 的行。 */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE chat_message
+            SET owner_user_id = #{userId}
+            WHERE owner_user_id IS NULL
+            """)
+    int claimOwnerless(@org.apache.ibatis.annotations.Param("userId") Long userId);
+
     /**
      * 查询某个 run 已落库的助手消息：run 恢复时用它做幂等判断——
      * 若上一次进程在「保存回答之后、写终态之前」挂掉，恢复不应再生成一遍回答。
