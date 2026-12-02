@@ -40,9 +40,15 @@
         />
       </section>
 
-      <section v-else-if="activeTab === 'chunks'" class="detail-panel">
+      <section v-else-if="activeTab === 'chunks'" ref="chunkListRef" class="detail-panel">
         <div v-if="detail.chunks?.length" class="chunk-list">
-          <article v-for="chunk in detail.chunks" :key="chunk.chunkIndex" class="chunk-card">
+          <article
+            v-for="chunk in detail.chunks"
+            :key="chunk.chunkIndex"
+            :data-chunk-index="chunk.chunkIndex"
+            class="chunk-card"
+            :class="{ 'is-highlighted': isHighlightedChunk(chunk.chunkIndex) }"
+          >
             <header class="chunk-head">
               <span class="chunk-index">#{{ chunk.chunkIndex }}</span>
               <span v-if="chunk.page" class="chunk-meta">第 {{ chunk.page }} 页</span>
@@ -61,7 +67,7 @@
       </section>
 
       <section v-else class="detail-panel detail-panel--preview">
-        <PdfPreview :doc-id="detail.id" />
+        <PdfPreview :doc-id="detail.id" :initial-page="previewPage" />
       </section>
     </div>
 
@@ -74,7 +80,7 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { docApi } from '@/api'
 import { documentStatusMeta } from '@/utils/knowledge'
 import { formatDate, formatNumber } from '@/utils/format'
@@ -91,7 +97,10 @@ const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'))
 const props = defineProps({
   modelValue: Boolean,
   docId: { type: [String, Number], default: null },
-  kbName: { type: String, default: '知识库' }
+  kbName: { type: String, default: '知识库' },
+  initialTab: { type: String, default: 'content' },
+  initialPage: { type: Number, default: 1 },
+  highlightChunkIndex: { type: Number, default: null }
 })
 
 defineEmits(['update:modelValue'])
@@ -100,10 +109,38 @@ const detail = ref(null)
 const loading = ref(false)
 const error = ref('')
 const activeTab = ref('content')
+const chunkListRef = ref(null)
 
 let loadEpoch = 0
 
 const isPdf = computed(() => String(detail.value?.fileType || '').toLowerCase() === 'pdf')
+const previewPage = computed(() => Math.max(1, Math.trunc(Number(props.initialPage) || 1)))
+
+function isHighlightedChunk(chunkIndex) {
+  return props.highlightChunkIndex !== null
+    && props.highlightChunkIndex !== undefined
+    && Number(chunkIndex) === Number(props.highlightChunkIndex)
+}
+
+function resolveInitialTab(docDetail) {
+  const candidate = props.initialTab || 'content'
+  const pdf = String(docDetail?.fileType || '').toLowerCase() === 'pdf'
+  if (candidate === 'preview' && !pdf) {
+    return props.highlightChunkIndex !== null && props.highlightChunkIndex !== undefined
+      ? 'chunks'
+      : 'content'
+  }
+  return ['content', 'chunks', 'preview'].includes(candidate) ? candidate : 'content'
+}
+
+async function scrollHighlightedChunk() {
+  if (activeTab.value !== 'chunks' || props.highlightChunkIndex === null || props.highlightChunkIndex === undefined) {
+    return
+  }
+  await nextTick()
+  const card = chunkListRef.value?.querySelector(`[data-chunk-index="${props.highlightChunkIndex}"]`)
+  card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+}
 
 const tabs = computed(() => {
   const list = [
@@ -138,6 +175,8 @@ async function load() {
     const response = await docApi.getDetail(props.docId)
     if (current !== loadEpoch) return
     detail.value = response.data
+    activeTab.value = resolveInitialTab(response.data)
+    await scrollHighlightedChunk()
   } catch (loadError) {
     if (current === loadEpoch) {
       error.value = loadError.message || '获取文档详情失败'
@@ -153,6 +192,15 @@ watch(
   () => [props.modelValue, props.docId],
   ([open]) => {
     if (open) load()
+  }
+)
+
+watch(
+  () => [props.initialTab, props.highlightChunkIndex],
+  () => {
+    if (!props.modelValue || !detail.value) return
+    activeTab.value = resolveInitialTab(detail.value)
+    scrollHighlightedChunk()
   }
 )
 </script>
@@ -225,6 +273,11 @@ watch(
   background: var(--surface-1);
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
+}
+
+.chunk-card.is-highlighted {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-soft);
 }
 
 .chunk-head {

@@ -16,18 +16,13 @@
         深度思考中<template v-if="showEllipsis">…</template>
       </span>
       <span v-if="content" class="thinking-hint">{{ content.length }} 字</span>
-      <svg
+      <Icon
         v-if="content"
         class="thinking-chevron"
         :class="{ 'is-open': expanded }"
-        width="12"
-        height="12"
-        viewBox="0 0 12 12"
-        fill="none"
-        aria-hidden="true"
-      >
-        <path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+        name="chevron-down"
+        :size="12"
+      />
     </button>
     <p v-if="content && !expanded" class="thinking-preview">{{ previewText }}</p>
     <div v-if="content && expanded" :id="contentId" class="thinking-content">{{ content }}</div>
@@ -36,6 +31,7 @@
 
 <script setup>
 import { computed, ref, useId } from 'vue'
+import Icon from '@/ui/Icon.vue'
 
 const props = defineProps({
   active: Boolean,
@@ -77,8 +73,8 @@ const previewText = computed(() => {
   align-self: flex-start;
   padding: 5px 10px;
   border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
   color: var(--content-secondary);
   font-size: var(--text-sm);
   cursor: pointer;

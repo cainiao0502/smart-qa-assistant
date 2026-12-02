@@ -1,7 +1,9 @@
 <template>
   <article class="message-row assistant">
-    <div class="message-side">
-      <div class="message-avatar assistant-avatar" aria-hidden="true">问</div>
+    <div class="message-side" aria-hidden="true">
+      <div class="assistant-avatar">
+        <BrandMark variant="ink" :size="18" />
+      </div>
     </div>
 
     <div class="message-stack assistant">
@@ -18,6 +20,10 @@
   </article>
 </template>
 
+<script setup>
+import BrandMark from '@/components/brand/BrandMark.vue'
+</script>
+
 <style scoped>
 .message-row.assistant {
   display: flex;
@@ -31,18 +37,16 @@
   padding-top: 20px;
 }
 
-.message-avatar.assistant-avatar {
+.assistant-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--content-muted);
 }
 
 .message-stack.assistant {

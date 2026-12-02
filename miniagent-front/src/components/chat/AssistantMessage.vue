@@ -1,7 +1,9 @@
 <template>
   <article class="message-row assistant" :class="{ 'msg-enter': message._isNew }">
-    <div class="message-side">
-      <div class="message-avatar assistant-avatar" aria-hidden="true">问</div>
+    <div class="message-side" aria-hidden="true">
+      <div class="assistant-avatar">
+        <BrandMark variant="ink" :size="18" />
+      </div>
     </div>
 
     <div class="message-stack assistant">
@@ -22,8 +24,10 @@
         :content="message.content"
         :streaming="isStreaming"
         :clarify="message.answerMode === 'clarify'"
+        :references="message.references || []"
         :render-markdown="renderMarkdown"
         :render-stream-markdown="renderStreamMarkdown"
+        @open-reference="$emit('open-reference', $event)"
       />
 
       <ApprovalCard
@@ -53,6 +57,7 @@ import ThinkingBlock from './ThinkingBlock.vue'
 import AssistantActivity from './AssistantActivity.vue'
 import ApprovalCard from './ApprovalCard.vue'
 import MessageActions from './MessageActions.vue'
+import BrandMark from '@/components/brand/BrandMark.vue'
 
 defineProps({
   message: { type: Object, required: true },
@@ -65,7 +70,7 @@ defineProps({
   feedbackRating: { type: Function, required: true }
 })
 
-defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval'])
+defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', 'approval'])
 </script>
 
 <style scoped>
@@ -82,27 +87,25 @@ defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval'])
 
 .message-side {
   flex: none;
-  padding-top: 20px;
+  padding-top: 19px;
 }
 
-.message-avatar.assistant-avatar {
+.assistant-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-family: var(--font-serif);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--content-muted);
 }
 
 .message-stack.assistant {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   flex: 1;
   min-width: 0;
   max-width: 760px;
@@ -111,6 +114,7 @@ defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval'])
 .message-meta {
   display: flex;
   align-items: center;
+  align-self: flex-start;
   gap: 7px;
   min-height: 20px;
   font-size: var(--text-sm);
@@ -126,10 +130,9 @@ defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval'])
     padding-top: 18px;
   }
 
-  .message-avatar.assistant-avatar {
+  .assistant-avatar {
     width: 24px;
     height: 24px;
-    font-size: var(--text-xs);
   }
 
   .message-stack.assistant {

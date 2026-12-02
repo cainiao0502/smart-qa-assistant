@@ -50,9 +50,7 @@
             <span class="context-dot" aria-hidden="true"></span>
             <span class="context-name">{{ kbName }}</span>
             <span v-if="contextSummary" class="context-summary">{{ contextSummary }}</span>
-            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <Icon name="chevron-down" :size="12" />
           </button>
         </div>
 
@@ -75,6 +73,9 @@
             :disabled="!question.trim() || isSessionLoading"
             @click="$emit('send')"
           >
+            <template #icon>
+              <Icon name="send" :size="14" />
+            </template>
             发送
           </Button>
         </div>
@@ -84,9 +85,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import TextArea from '@/ui/TextArea.vue'
 import Button from '@/ui/Button.vue'
+import Icon from '@/ui/Icon.vue'
 
 const props = defineProps({
   question: { type: String, default: '' },
@@ -120,6 +122,24 @@ function onKeydown(event) {
   emit('send')
 }
 
+function onGlobalKeydown(event) {
+  if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+  const target = event.target
+  const tag = target?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return
+  if (document.querySelector('[role="dialog"]')) return
+  event.preventDefault()
+  textareaRef.value?.focus?.()
+}
+
+onMounted(() => {
+  document.addEventListener('keydown', onGlobalKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onGlobalKeydown)
+})
+
 function onSteeringKeydown(event) {
   if (event.key !== 'Enter') return
   if (event.isComposing || event.keyCode === 229) return
@@ -138,44 +158,35 @@ defineExpose({ focus })
 <style scoped>
 .composer-area {
   flex: none;
-  padding: 10px 20px 16px;
-  background: var(--surface-2);
+  padding: 10px 28px 20px;
+  background: var(--surface-1);
 }
 
 .composer {
   width: min(var(--content-max), 100%);
   margin: 0 auto;
   border: 1px solid var(--stroke-default);
-  border-radius: var(--radius-xl);
-  background: var(--glass-bg-strong);
-  box-shadow: var(--elevation-2);
+  border-radius: var(--radius-lg);
+  background: var(--surface-3);
+  box-shadow: var(--elevation-1);
   overflow: hidden;
   transition:
     border-color var(--dur-hover) var(--ease-standard),
     box-shadow var(--dur-hover) var(--ease-standard);
 }
 
-@supports (backdrop-filter: blur(1px)) {
-  .composer {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
-}
-
 .composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  box-shadow:
-    var(--elevation-2),
-    var(--focus-ring);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--stroke-default));
+  box-shadow: var(--elevation-2);
 }
 
 .steering-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px 6px 12px;
+  padding: 7px 10px 7px 14px;
   border-bottom: 1px solid var(--stroke-subtle);
-  background: color-mix(in srgb, var(--status-warning-soft) 70%, transparent);
+  background: var(--status-warning-soft);
 }
 
 .steering-label {
@@ -190,8 +201,8 @@ defineExpose({ focus })
 }
 
 .steering-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--status-warning);
 }
@@ -199,11 +210,11 @@ defineExpose({ focus })
 .steering-input {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
   color: var(--content-primary);
   font-family: inherit;
   font-size: var(--text-base);
@@ -224,11 +235,11 @@ defineExpose({ focus })
 
 .steering-submit {
   flex: none;
-  height: 26px;
+  height: 28px;
   padding: 0 12px;
-  border: 1px solid color-mix(in srgb, var(--status-warning) 36%, transparent);
-  border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  border: 1px solid color-mix(in srgb, var(--status-warning) 34%, transparent);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
   color: var(--status-warning);
   font-family: inherit;
   font-size: var(--text-sm);
@@ -237,7 +248,7 @@ defineExpose({ focus })
 }
 
 .steering-submit:hover:not(:disabled) {
-  background: var(--status-warning-soft);
+  background: var(--surface-3);
 }
 
 .steering-submit:disabled {
@@ -246,14 +257,14 @@ defineExpose({ focus })
 }
 
 .composer :deep(.chat-textarea) {
-  min-height: 52px;
+  min-height: 56px;
   padding: 14px 16px 6px;
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  font-size: var(--text-body);
-  line-height: 1.7;
+  font-size: var(--text-md);
+  line-height: 1.65;
 }
 
 .composer :deep(.chat-textarea:focus) {
@@ -266,7 +277,7 @@ defineExpose({ focus })
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 4px 10px 9px 12px;
+  padding: 4px 8px 8px 10px;
 }
 
 .composer-left {
@@ -278,13 +289,13 @@ defineExpose({ focus })
 .context-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 320px;
-  height: 28px;
+  gap: 7px;
+  max-width: 340px;
+  height: 30px;
   padding: 0 9px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--content-muted);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -294,14 +305,14 @@ defineExpose({ focus })
 }
 
 .context-chip:hover {
+  border-color: var(--stroke-subtle);
   background: var(--surface-2);
-  border-color: var(--stroke-default);
 }
 
 .context-dot {
   flex: none;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--content-muted);
 }
@@ -324,30 +335,32 @@ defineExpose({ focus })
   color: var(--content-muted);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  letter-spacing: 0.02em;
 }
 
 .composer-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: none;
 }
 
 .composer-hint {
   color: var(--content-muted);
   font-size: var(--text-xs);
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 
 .composer-right :deep(.send-btn) {
   height: 32px;
-  padding: 0 18px;
+  padding: 0 14px;
   border-radius: var(--radius-sm);
 }
 
 @media (max-width: 720px) {
   .composer-area {
-    padding: 8px 10px 12px;
+    padding: 8px 10px 10px;
   }
 
   .composer :deep(.chat-textarea) {
@@ -367,7 +380,7 @@ defineExpose({ focus })
   }
 
   .composer-right :deep(.send-btn) {
-    height: 36px;
+    height: 34px;
   }
 }
 </style>

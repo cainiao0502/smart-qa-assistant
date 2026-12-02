@@ -177,8 +177,28 @@ export const metricsApi = {
   // 管理员看板（/api/admin/** 由服务端 admin 校验）
   overview: (params) => api.get('/admin/metrics/overview', { params }),
   timeseries: (params) => api.get('/admin/metrics/timeseries', { params }),
+  negativeFeedback: (params) => api.get('/admin/metrics/negative-feedback', { params }),
   // 普通用户自己的用量
   myUsage: (params) => api.get('/me/usage', { params }),
+}
+
+export const apiKeyApi = {
+  list: () => api.get('/api-keys'),
+  create: (data) => api.post('/api-keys', data),
+  revoke: (id) => api.delete(`/api-keys/${id}`),
+}
+
+export const memoryApi = {
+  list: () => api.get('/memory'),
+  delete: (memoryId) => api.delete(`/memory/${memoryId}`),
+}
+
+export const retrievalDebugApi = {
+  search: (data) => api.post('/retrieval/debug/search', data),
+}
+
+export const auditApi = {
+  recent: (params) => api.get('/admin/audit', { params }),
 }
 
 export const modelAdminApi = {

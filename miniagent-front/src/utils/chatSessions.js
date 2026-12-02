@@ -40,6 +40,7 @@ export function upsertRecentSession(session) {
     title: session.title || '未命名会话',
     preview: session.preview || '',
     kbId: session.kbId ?? null,
+    kbIds: Array.isArray(session.kbIds) ? session.kbIds : undefined,
     kbName: session.kbName || '',
     updatedAt: session.updatedAt || new Date().toISOString()
   })

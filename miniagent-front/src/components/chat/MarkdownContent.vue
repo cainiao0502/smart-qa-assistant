@@ -2,35 +2,80 @@
   <div
     class="message-bubble markdown-body"
     :class="{ 'is-streaming': streaming, 'is-clarify': clarify }"
+    @click="onBodyClick"
     v-html="html"
   ></div>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import { linkifyCitationsHtml, parseCitationHref } from '@/utils/citations'
 
 const props = defineProps({
   content: { type: String, default: '' },
   streaming: Boolean,
   clarify: Boolean,
+  references: { type: Array, default: () => [] },
   renderMarkdown: { type: Function, required: true },
   renderStreamMarkdown: { type: Function, required: true }
 })
 
+const emit = defineEmits(['open-reference'])
+
 const html = computed(() => {
   if (!props.content) return ''
-  return props.streaming
+  const rendered = props.streaming
     ? props.renderStreamMarkdown(props.content)
     : props.renderMarkdown(props.content)
+  return linkifyCitationsHtml(rendered, props.references)
 })
+
+function onBodyClick(event) {
+  const link = event?.target?.closest?.('a.md-cite-link')
+  if (!link) return
+  const index = parseCitationHref(link.getAttribute('href') || '')
+  if (index < 0) return
+  const ref = props.references?.[index]
+  if (!ref) return
+  event.preventDefault()
+  emit('open-reference', ref)
+}
 </script>
 
 <style scoped>
 .markdown-body {
+  max-width: 664px;
   font-size: var(--text-body);
   line-height: 1.75;
   color: var(--content-primary);
   word-break: break-word;
+}
+
+.markdown-body :deep(.md-cite-link) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  margin: 0 2px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.9em;
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.markdown-body :deep(.md-cite-link:hover) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.markdown-body :deep(.md-cite-page) {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-family: var(--font-mono);
+  font-size: 0.78em;
 }
 
 .markdown-body.is-clarify {
@@ -133,6 +178,16 @@ const html = computed(() => {
   background: transparent;
   font-size: 12.5px;
   line-height: 1.65;
+}
+
+.markdown-body :deep(.md-table-wrap) {
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+}
+
+.markdown-body :deep(.md-table-wrap table) {
+  margin: 0;
 }
 
 .markdown-body :deep(table) {

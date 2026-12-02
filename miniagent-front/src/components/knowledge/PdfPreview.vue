@@ -43,7 +43,8 @@ import Spinner from '@/ui/Spinner.vue'
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker
 
 const props = defineProps({
-  docId: { type: [String, Number], required: true }
+  docId: { type: [String, Number], required: true },
+  initialPage: { type: Number, default: 1 }
 })
 
 const canvasRef = ref(null)
@@ -78,12 +79,18 @@ function destroyDocument() {
   loadingTask = null
 }
 
+function clampPage(target, totalPages = total.value) {
+  const parsed = Math.trunc(Number(target) || 1)
+  if (!totalPages || totalPages < 1) return Math.max(1, parsed)
+  return Math.min(totalPages, Math.max(1, parsed))
+}
+
 async function load() {
   destroyDocument()
   const current = renderEpoch
   loading.value = true
   error.value = ''
-  page.value = 1
+  page.value = clampPage(props.initialPage, 0)
   total.value = 0
 
   try {
@@ -96,7 +103,7 @@ async function load() {
     if (current !== renderEpoch) return
     total.value = previewDocument.numPages
     await nextTick()
-    await renderPage(1)
+    await renderPage(clampPage(props.initialPage, previewDocument.numPages))
   } catch (loadError) {
     if (current === renderEpoch) {
       const unauthorized = loadError?.status === 401
@@ -147,17 +154,26 @@ async function renderPage(pageNumber) {
   page.value = pageNumber
 }
 
-async function changePage(delta) {
-  const next = page.value + delta
-  if (next < 1 || next > total.value) return
+async function goToPage(target) {
+  if (!previewDocument) return
+  const targetPage = clampPage(target, total.value)
+  if (targetPage === page.value && !error.value) return
   loading.value = true
+  error.value = ''
   try {
-    await renderPage(next)
+    await renderPage(targetPage)
+    if (scrollRef.value) scrollRef.value.scrollTop = 0
   } catch (renderError) {
     error.value = renderError?.message || 'PDF 页面渲染失败'
   } finally {
     loading.value = false
   }
+}
+
+async function changePage(delta) {
+  const next = page.value + delta
+  if (next < 1 || next > total.value) return
+  await goToPage(next)
 }
 
 function scheduleResize() {
@@ -173,6 +189,17 @@ function scheduleResize() {
 }
 
 watch(() => props.docId, load)
+
+watch(
+  () => props.initialPage,
+  (nextPage) => {
+    if (previewDocument && !loading.value) {
+      goToPage(nextPage)
+    }
+  }
+)
+
+defineExpose({ goToPage })
 
 // 错误态会移除滚动容器；重试后新节点出现时才重新挂观察器。
 watch(scrollRef, (next, previous) => {

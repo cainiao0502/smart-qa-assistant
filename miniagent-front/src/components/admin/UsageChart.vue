@@ -96,8 +96,9 @@ function showLabel(index) {
 
 .usage-chart__head h2 {
   color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
 .usage-chart__head span {
@@ -118,6 +119,7 @@ function showLabel(index) {
   gap: 6px;
   height: 180px;
   padding-top: 6px;
+  border-bottom: 1px solid var(--stroke-default);
 }
 
 .usage-chart__bars.is-dense {
@@ -139,22 +141,29 @@ function showLabel(index) {
   align-items: flex-end;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
+  background: transparent;
   overflow: hidden;
 }
 
 .usage-chart__fill {
   width: 100%;
-  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
   background: var(--accent);
-  transition: height var(--dur-pop) var(--ease-standard);
+  opacity: 0.82;
+  transition:
+    height var(--dur-pop) var(--ease-standard),
+    opacity var(--dur-hover) var(--ease-standard);
+}
+
+.usage-chart__column:hover .usage-chart__fill {
+  opacity: 1;
 }
 
 .usage-chart__label {
   color: var(--content-muted);
   font-family: var(--font-mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

@@ -20,10 +20,7 @@
           <span class="run-status-text">{{ statusText }}</span>
           <code class="run-id" :title="detail.runId">{{ shortRunId(detail.runId) }}</code>
           <IconButton label="复制运行 ID" size="sm" @click="copyRunId">
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="5.2" y="2.6" width="8" height="9.4" rx="1.4" stroke="currentColor" stroke-width="1.3" />
-              <path d="M10.6 2.6V1.8c0-.5-.4-.8-.8-.8H3.4c-.5 0-.8.4-.8.8v9.4c0 .5.4.8.8.8h1.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-            </svg>
+            <Icon name="copy" :size="14" />
           </IconButton>
         </div>
         <span v-if="usageText" class="run-usage">{{ usageText }}</span>
@@ -149,7 +146,11 @@
           </span>
         </div>
 
-        <ReferencePanel v-if="effectiveReferences.length" :message="sourceMessage" />
+        <ReferencePanel
+          v-if="effectiveReferences.length"
+          :message="sourceMessage"
+          @open-source="$emit('open-source', $event)"
+        />
         <EmptyState
           v-else
           title="没有参考来源"
@@ -193,6 +194,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, onMounted, ref, watch } from 'vue'
 import { useExecutionTasks } from '@/composables/useExecutionTasks'
 import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
@@ -218,7 +221,7 @@ const props = defineProps({
   initialTab: { type: String, default: 'overview' }
 })
 
-defineEmits(['update:modelValue', 'resume'])
+defineEmits(['update:modelValue', 'resume', 'open-source'])
 
 const toast = useToast()
 const activeTab = ref('overview')

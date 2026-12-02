@@ -12,9 +12,7 @@
     <span v-if="usageText" class="activity-usage">{{ usageText }}</span>
     <span v-if="message.runId" class="activity-link">
       查看运行
-      <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-        <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+      <Icon name="chevron-right" :size="11" />
     </span>
   </button>
 </template>
@@ -23,6 +21,7 @@
 import { computed } from 'vue'
 import { useExecutionTasks } from '@/composables/useExecutionTasks'
 import StatusDot from '@/ui/StatusDot.vue'
+import Icon from '@/ui/Icon.vue'
 
 const props = defineProps({
   message: { type: Object, required: true }
@@ -91,11 +90,11 @@ const summary = computed(() => {
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  margin-top: 10px;
-  padding: 6px 10px;
+  margin-top: 12px;
+  padding: 7px 10px;
   border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
   color: var(--content-secondary);
   font-size: var(--text-sm);
   text-align: left;
@@ -109,7 +108,7 @@ const summary = computed(() => {
 }
 
 .activity-strip.is-clickable:hover {
-  background: var(--surface-2);
+  background: var(--surface-3);
   border-color: var(--stroke-default);
 }
 

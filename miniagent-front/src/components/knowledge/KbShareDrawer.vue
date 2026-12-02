@@ -44,9 +44,7 @@
           variant="danger"
           @click="handleRemoveMember(member)"
         >
-          <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-            <path d="M2.5 3.8h9M5.4 3.8V2.6h3.2v1.2M3.6 3.8l.5 7.2c0 .5.4.8.9.8h4c.5 0 .9-.3.9-.8l.5-7.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon name="trash" :size="14" />
         </IconButton>
       </li>
     </ul>
@@ -60,6 +58,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { reactive, ref, watch } from 'vue'
 import { kbApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'

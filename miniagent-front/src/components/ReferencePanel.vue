@@ -7,9 +7,7 @@
       <span class="ref-count">
         {{ references.length }}<small> 条命中片段</small>
       </span>
-      <svg class="ref-chevron" :class="{ open: panelOpen }" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-        <path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+      <Icon class="ref-chevron" :class="{ open: panelOpen }" name="chevron-down" :size="12" />
     </button>
 
     <!-- 展开态：片段列表（grid rows 过渡，0fr -> 1fr） -->
@@ -21,28 +19,38 @@
           class="reference-item"
           :class="{ expanded: isExpanded(refIndex) }"
         >
-          <button type="button" class="item-head" :aria-expanded="isExpanded(refIndex)" @click="toggleItem(refIndex)">
-            <span class="item-index">{{ String(refIndex + 1).padStart(2, '0') }}</span>
-            <span class="item-name" :title="reference.documentName || `文档 #${reference.docId}`">
-              {{ reference.documentName || `文档 #${reference.docId}` }}
-            </span>
-            <span class="item-badges">
-              <span v-if="reference.fileType" class="item-badge type">{{ reference.fileType.toUpperCase() }}</span>
-              <span v-if="reference.page" class="item-badge page">P{{ reference.page }}</span>
-              <span v-if="reference.section" class="item-badge section" :title="reference.section">
-                {{ reference.section }}
+          <div class="item-head-wrap">
+            <button type="button" class="item-head" :aria-expanded="isExpanded(refIndex)" @click="toggleItem(refIndex)">
+              <span class="item-index">{{ String(refIndex + 1).padStart(2, '0') }}</span>
+              <span class="item-name" :title="reference.documentName || `文档 #${reference.docId}`">
+                {{ reference.documentName || `文档 #${reference.docId}` }}
               </span>
-              <span v-if="reference.score !== undefined && reference.score !== null" class="item-badge score">
-                Score {{ formatScore(reference.score) }}
+              <span class="item-badges">
+                <span v-if="reference.fileType" class="item-badge type">{{ reference.fileType.toUpperCase() }}</span>
+                <span v-if="reference.page" class="item-badge page">P{{ reference.page }}</span>
+                <span v-if="reference.section" class="item-badge section" :title="reference.section">
+                  {{ reference.section }}
+                </span>
+                <span v-if="reference.score !== undefined && reference.score !== null" class="item-badge score">
+                  Score {{ formatScore(reference.score) }}
+                </span>
+                <span v-if="reference.rerankScore !== undefined && reference.rerankScore !== null" class="item-badge rerank">
+                  Rerank {{ formatScore(reference.rerankScore) }}
+                </span>
               </span>
-              <span v-if="reference.rerankScore !== undefined && reference.rerankScore !== null" class="item-badge rerank">
-                Rerank {{ formatScore(reference.rerankScore) }}
-              </span>
-            </span>
-            <svg class="item-chevron" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
-              <path d="M4.5 2.5 L8 6 L4.5 9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </button>
+              <Icon class="item-chevron" name="chevron-right" :size="12" />
+            </button>
+            <button
+              v-if="reference.docId"
+              type="button"
+              class="item-jump-btn"
+              :title="reference.page ? `跳转到第 ${reference.page} 页` : '查看原文档切片'"
+              @click="$emit('open-source', reference)"
+            >
+              <span>{{ reference.page ? `第 ${reference.page} 页` : '查看原文' }}</span>
+              <Icon name="external" :size="12" />
+            </button>
+          </div>
           <div class="item-body">
             <div class="item-body-inner">
               <p v-if="reference.hitReason" class="item-reason">
@@ -58,11 +66,15 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, ref } from 'vue'
 
 const props = defineProps({
   message: { type: Object, required: true }
 })
+
+defineEmits(['open-source'])
 
 const references = computed(() => {
   if (Array.isArray(props.message.references)) return props.message.references
@@ -192,11 +204,18 @@ function formatScore(score) {
 }
 .reference-item:last-child { border-bottom: none; }
 
+.item-head-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .item-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   padding: 8px 12px;
   border: none;
   background: transparent;
@@ -207,6 +226,28 @@ function formatScore(score) {
 }
 .item-head:hover {
   background: var(--accent-soft);
+}
+
+.item-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  height: 26px;
+  margin-right: 10px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.item-jump-btn:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .item-head:focus-visible {
   outline: 2px solid var(--accent);
@@ -245,6 +286,17 @@ function formatScore(score) {
 .item-badge.type {
   color: var(--content-muted);
   border-color: var(--stroke-default);
+}
+.item-badge.page {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.item-badge.section {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--content-secondary);
+  background: var(--surface-3);
 }
 .item-badge.score {
   color: var(--status-success);

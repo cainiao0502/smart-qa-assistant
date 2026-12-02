@@ -5,25 +5,16 @@
     </div>
 
     <div class="chat-actions">
-      <Button
-        variant="secondary"
-        size="sm"
-        aria-label="新对话"
-        @click="$emit('new-chat')"
-      >
-        <template #icon>
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-          </svg>
-        </template>
-        新对话
-      </Button>
+      <button type="button" class="chat-action" @click="$emit('new-chat')">
+        <Icon name="plus" :size="14" />
+        <span>新对话</span>
+      </button>
     </div>
   </header>
 </template>
 
 <script setup>
-import Button from '@/ui/Button.vue'
+import Icon from '@/ui/Icon.vue'
 
 defineProps({
   title: { type: String, default: '新对话' }
@@ -40,7 +31,7 @@ defineEmits(['new-chat'])
   gap: 16px;
   flex: none;
   min-height: 52px;
-  padding: 10px 20px;
+  padding: 10px 24px;
   border-bottom: 1px solid var(--stroke-subtle);
   background: var(--surface-1);
 }
@@ -48,7 +39,7 @@ defineEmits(['new-chat'])
 .chat-heading {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -59,6 +50,7 @@ defineEmits(['new-chat'])
   white-space: nowrap;
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.008em;
   color: var(--content-primary);
 }
 
@@ -69,17 +61,52 @@ defineEmits(['new-chat'])
   flex: none;
 }
 
+.chat-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background var(--dur-hover) var(--ease-standard),
+    border-color var(--dur-hover) var(--ease-standard),
+    color var(--dur-hover) var(--ease-standard),
+    transform var(--dur-press) var(--ease-standard);
+}
+
+.chat-action:hover {
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--stroke-default));
+  color: var(--accent);
+}
+
+.chat-action:active {
+  transform: scale(0.97);
+}
+
 @media (max-width: 720px) {
   .chat-header {
-    padding: 8px 10px;
+    padding: 8px 14px;
     gap: 8px;
   }
 
   .chat-title {
-    max-width: 52vw;
+    max-width: 56vw;
   }
 
-  .chat-actions :deep(.ui-btn__label) {
+  .chat-action {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .chat-action span {
     display: none;
   }
 }

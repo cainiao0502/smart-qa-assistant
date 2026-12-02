@@ -156,9 +156,16 @@ export function useMarkdownRenderer() {
     if (cached !== undefined) {
       return cached
     }
-    // marked 不做 XSS 消毒：输出可能复述文档/工具内容，必须过 DOMPurify 再进 v-html
-    const html = markedInstance
-      ? sanitizeHtml(markedInstance.parse(normalized))
+    // marked 不做 XSS 消毒：输出可能复述文档/工具内容，必须过 DOMPurify 再进 v-html；
+    // 先把表格包裹在横向滚动容器内，再交给 DOMPurify 清洗并校验闭合结构
+    const rawHtml = markedInstance
+      ? markedInstance
+          .parse(normalized)
+          .replace(/<table>/g, '<div class="md-table-wrap"><table>')
+          .replace(/<\/table>/g, '</table></div>')
+      : null
+    const html = rawHtml !== null
+      ? sanitizeHtml(rawHtml)
       : escapeHtml(normalized).replace(/\n/g, '<br>')
     cacheSet(cacheKey, html)
     return html

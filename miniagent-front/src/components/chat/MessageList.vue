@@ -31,6 +31,7 @@
               :feedback-rating="feedbackRating"
               @open-run="$emit('open-run', $event)"
               @open-sources="$emit('open-sources', $event)"
+              @open-reference="$emit('open-reference', $event)"
               @copy="$emit('copy', $event)"
               @feedback="(msg, rating) => $emit('feedback', msg, rating)"
               @approval="(msg, approved) => $emit('approval', msg, approved)"
@@ -78,7 +79,7 @@ const props = defineProps({
   prompts: { type: Array, default: () => [] }
 })
 
-defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval', 'select-prompt'])
+defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', 'approval', 'select-prompt'])
 
 const PAGE_SIZE = 150
 
@@ -150,7 +151,7 @@ onMounted(() => {
   display: flex;
   flex: 1;
   min-height: 0;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .chat-main {
@@ -165,7 +166,7 @@ onMounted(() => {
   width: min(var(--content-max), 100%);
   min-height: 100%;
   margin: 0 auto;
-  padding: 24px 24px 20px;
+  padding: 28px 28px 24px;
   display: flex;
   flex-direction: column;
 }
@@ -187,7 +188,7 @@ onMounted(() => {
   padding: 0 14px;
   border: 1px solid var(--stroke-subtle);
   border-radius: var(--radius-pill);
-  background: var(--surface-1);
+  background: var(--surface-2);
   color: var(--content-muted);
   font-size: var(--text-sm);
   cursor: pointer;
@@ -208,7 +209,7 @@ onMounted(() => {
   padding: 0 14px;
   border: 1px solid var(--stroke-default);
   border-radius: var(--radius-pill);
-  background: var(--glass-bg-strong);
+  background: var(--surface-3);
   box-shadow: var(--elevation-2);
   color: var(--content-secondary);
   font-size: var(--text-sm);
@@ -229,7 +230,7 @@ onMounted(() => {
 
 @media (max-width: 720px) {
   .chat-main-inner {
-    padding: 16px 14px 14px;
+    padding: 18px 14px 16px;
   }
 }
 

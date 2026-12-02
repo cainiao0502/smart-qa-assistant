@@ -48,12 +48,12 @@ defineProps({
 }
 
 .message-bubble {
-  padding: 10px 14px;
-  border-radius: var(--radius-lg) var(--radius-xs) var(--radius-lg) var(--radius-lg);
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
+  padding: 9px 14px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-md) var(--radius-xs) var(--radius-md) var(--radius-md);
+  background: var(--surface-2);
   color: var(--content-primary);
-  font-size: var(--text-body);
+  font-size: var(--text-md);
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;

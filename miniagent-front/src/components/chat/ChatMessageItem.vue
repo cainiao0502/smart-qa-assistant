@@ -16,6 +16,7 @@
     :feedback-rating="feedbackRating"
     @open-run="$emit('open-run', $event)"
     @open-sources="$emit('open-sources', $event)"
+    @open-reference="$emit('open-reference', $event)"
     @copy="$emit('copy', $event)"
     @feedback="(msg, rating) => $emit('feedback', msg, rating)"
     @approval="(msg, approved) => $emit('approval', msg, approved)"
@@ -37,5 +38,5 @@ defineProps({
   feedbackRating: { type: Function, required: true }
 })
 
-defineEmits(['open-run', 'open-sources', 'copy', 'feedback', 'approval'])
+defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', 'approval'])
 </script>

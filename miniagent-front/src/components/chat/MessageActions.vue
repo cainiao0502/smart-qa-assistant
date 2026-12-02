@@ -6,9 +6,7 @@
       class="action-btn"
       @click="$emit('open-run', message)"
     >
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M3 3.5h10M3 8h10M3 12.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-      </svg>
+      <Icon name="list" :size="13" />
       运行详情
     </button>
     <button
@@ -17,17 +15,11 @@
       class="action-btn"
       @click="$emit('open-sources', message)"
     >
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <path d="M6.2 9.8a3.2 3.2 0 0 0 4.5 0l2-2a3.2 3.2 0 0 0-4.5-4.5l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-        <path d="M9.8 6.2a3.2 3.2 0 0 0-4.5 0l-2 2a3.2 3.2 0 0 0 4.5 4.5l1-1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-      </svg>
+      <Icon name="link" :size="13" />
       来源 {{ message.references.length }}
     </button>
     <button type="button" class="action-btn" @click="$emit('copy', message.content)">
-      <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <rect x="5.2" y="2.6" width="8" height="9.4" rx="1.4" stroke="currentColor" stroke-width="1.3" />
-        <path d="M10.6 2.6V1.8c0-.5-.4-.8-.8-.8H3.4c-.5 0-.8.4-.8.8v9.4c0 .5.4.8.8.8h1.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-      </svg>
+      <Icon name="copy" :size="13" />
       复制
     </button>
     <button
@@ -54,6 +46,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 defineProps({
   message: { type: Object, required: true },
   feedbackRating: { type: Function, required: true }

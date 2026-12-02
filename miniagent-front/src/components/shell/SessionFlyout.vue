@@ -17,16 +17,11 @@
           </div>
           <div class="flyout-actions">
             <IconButton label="刷新对话记录" size="sm" @click="refresh">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
+              <Icon name="refresh" :size="15" />
             </IconButton>
             <Button variant="primary" size="sm" @click="createNew">
               <template #icon>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                </svg>
+                <Icon name="plus" :size="13" />
               </template>
               新建
             </Button>
@@ -68,9 +63,7 @@
                 class="session-delete"
                 @click="removeSession(session)"
               >
-                <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                  <path d="M2.5 3.8h9M5.4 3.8V2.6h3.2v1.2M3.6 3.8l.5 7.2c0 .5.4.8.9.8h4c.5 0 .9-.3.9-.8l.5-7.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
+                <Icon name="trash" :size="14" />
               </IconButton>
             </div>
           </template>
@@ -86,9 +79,7 @@
             description="发起第一个问题后，这里会自动出现可继续的对话记录。"
           >
             <template #icon>
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <path d="M3.4 4.6h13.2v8.6H8.2L4.6 16v-2.8H3.4V4.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-              </svg>
+              <Icon name="message" :size="20" />
             </template>
           </EmptyState>
         </div>
@@ -121,6 +112,7 @@ import IconButton from '@/ui/IconButton.vue'
 import TextField from '@/ui/TextField.vue'
 import Skeleton from '@/ui/Skeleton.vue'
 import EmptyState from '@/ui/EmptyState.vue'
+import Icon from '@/ui/Icon.vue'
 
 const props = defineProps({
   open: Boolean
@@ -372,25 +364,18 @@ onBeforeUnmount(() => {
 
 .session-flyout {
   position: fixed;
-  left: calc(var(--shell-gap) + var(--rail-width) + var(--shell-gap));
-  top: var(--shell-gap);
-  bottom: var(--shell-gap);
+  left: calc(var(--rail-width) + 8px);
+  top: 8px;
+  bottom: 8px;
   display: flex;
   flex-direction: column;
   width: var(--flyout-width);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-xl);
-  background: var(--glass-bg-strong);
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-3);
   box-shadow: var(--elevation-3);
   pointer-events: auto;
   overflow: hidden;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .session-flyout {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
 }
 
 .flyout-scrim {

@@ -12,13 +12,15 @@
     <section class="context-section">
       <h3 class="context-section-title">知识库范围</h3>
       <SelectMenu
-        :model-value="selectedKbId ?? NO_KB"
+        :model-value="effectiveKbIds"
         :options="kbOptions"
+        multiple
+        searchable
         label="知识库范围"
-        placeholder="通用助手（不使用知识库）"
-        @update:model-value="onKbChange"
+        placeholder="通用助手（留空则不使用知识库）"
+        @update:model-value="onKbIdsChange"
       />
-      <p class="context-hint">选择知识库后，回答会基于检索到的片段生成。</p>
+      <p class="context-hint">支持多选知识库做联合检索；不选时以通用助手模式直接回答。</p>
     </section>
 
     <section class="context-section">
@@ -92,8 +94,8 @@
               multiple
               searchable
               label="指定文档范围"
-              placeholder="默认检索当前知识库全部文档"
-              :disabled="!selectedKbId"
+              placeholder="默认检索所选知识库全部文档"
+              :disabled="!effectiveKbIds.length"
               @update:model-value="updateOption('documentIds', $event)"
             />
           </div>
@@ -132,12 +134,12 @@ import TextField from '@/ui/TextField.vue'
 import NumberField from '@/ui/NumberField.vue'
 import Slider from '@/ui/Slider.vue'
 import SelectMenu from '@/ui/SelectMenu.vue'
-import { NO_KB } from '@/composables/useChatSession'
 
 const props = defineProps({
   modelValue: Boolean,
   knowledgeBases: { type: Array, default: () => [] },
   selectedKbId: { default: null },
+  selectedKbIds: { type: Array, default: null },
   retrievalOptions: { type: Object, required: true },
   selectedSkillNames: { type: Array, default: () => [] },
   availableSkills: { type: Array, default: () => [] },
@@ -148,15 +150,24 @@ const props = defineProps({
 const emit = defineEmits([
   'update:modelValue',
   'update:selectedKbId',
+  'update:selectedKbIds',
   'update:retrievalOptions',
   'update:selectedSkillNames',
   'reset'
 ])
 
-const kbOptions = computed(() => [
-  { value: NO_KB, label: '通用助手（不使用知识库）' },
-  ...props.knowledgeBases.map((kb) => ({ value: kb.id, label: kb.name }))
-])
+const effectiveKbIds = computed(() => {
+  if (Array.isArray(props.selectedKbIds)) return props.selectedKbIds
+  return props.selectedKbId !== null && props.selectedKbId !== undefined ? [props.selectedKbId] : []
+})
+
+const kbOptions = computed(() =>
+  props.knowledgeBases.map((kb) => ({
+    value: kb.id,
+    label: kb.name,
+    hint: kb.role || ''
+  }))
+)
 
 const fileTypeOptions = ['pdf', 'txt', 'md', 'doc', 'docx'].map((type) => ({
   value: type,
@@ -164,11 +175,18 @@ const fileTypeOptions = ['pdf', 'txt', 'md', 'doc', 'docx'].map((type) => ({
 }))
 
 const documentOptions = computed(() => {
-  return props.availableDocuments.map((doc) => ({
-    value: doc.id,
-    label: doc.name,
-    hint: doc.fileType ? String(doc.fileType).toUpperCase() : ''
-  }))
+  const multi = effectiveKbIds.value.length > 1
+  return props.availableDocuments.map((doc) => {
+    const typeText = doc.fileType ? String(doc.fileType).toUpperCase() : ''
+    const hintParts = []
+    if (multi && doc.kbName) hintParts.push(doc.kbName)
+    if (typeText) hintParts.push(typeText)
+    return {
+      value: doc.id,
+      label: doc.name,
+      hint: hintParts.join(' · ')
+    }
+  })
 })
 
 const skillOptions = computed(() => {
@@ -189,8 +207,10 @@ const advancedFilterCount = computed(() => {
   return count
 })
 
-function onKbChange(value) {
-  emit('update:selectedKbId', value === NO_KB ? null : value)
+function onKbIdsChange(values) {
+  const list = Array.isArray(values) ? values : []
+  emit('update:selectedKbIds', list)
+  emit('update:selectedKbId', list.length ? list[0] : null)
 }
 
 function updateOption(key, value) {
