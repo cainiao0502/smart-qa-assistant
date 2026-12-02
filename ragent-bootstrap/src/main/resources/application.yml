@@ -300,6 +300,7 @@ app:
       enabled: ${APP_AGENT_SUBAGENT_ENABLED:false}
       max-depth: ${APP_AGENT_SUBAGENT_MAX_DEPTH:2}
       max-steps: ${APP_AGENT_SUBAGENT_MAX_STEPS:3}
+      timeout-ms: ${APP_AGENT_SUBAGENT_TIMEOUT_MS:180000}
     # 工具审批（ToolApprovalGate）：对 MCP 工具中「有副作用或会外联」的调用要求人工确认。
     # 判定依据是 MCP 协议自带的 annotations（readOnlyHint / destructiveHint / openWorldHint），
     # 未声明时按最保守档位处理——服务端不表态不等于安全。内置工具（自研、只读）不在管辖范围。
@@ -329,6 +330,9 @@ app:
   document:
     # 单份文档解析后的文本上限（字符）。超出部分不入库索引，避免超大文档撑爆内存与切片量。
     max-parse-chars: ${APP_DOCUMENT_MAX_PARSE_CHARS:200000}
+    # PDF 扫描页兜底：单页有效可见字符低于该阈值且画面非全白，且配置了视觉模型时渲染截图走 OCR
+    pdf-vision-min-chars: ${APP_DOCUMENT_PDF_VISION_MIN_CHARS:40}
+    pdf-render-dpi: ${APP_DOCUMENT_PDF_RENDER_DPI:150}
     # 入库 outbox worker：数据库租约领取（SKIP LOCKED）+ 指数重试。
     # 关闭后退回旧 @Async + DocumentTaskScheduler 路径。
     worker:
@@ -359,11 +363,21 @@ app:
     history-token-budget: 6000
     chunk-size: 500
     chunk-overlap: 80
+    # Adaptive RAG 快路径：无工具/Skill 需求且首轮检索高置信度命中的简单单跳问答直接流式作答
+    adaptive-fast-path:
+      enabled: ${APP_RAG_ADAPTIVE_FAST_PATH_ENABLED:true}
+      min-score: ${APP_RAG_ADAPTIVE_FAST_PATH_MIN_SCORE:0.50}
+      min-rerank-score: ${APP_RAG_ADAPTIVE_FAST_PATH_MIN_RERANK_SCORE:0.25}
+      max-question-chars: ${APP_RAG_ADAPTIVE_FAST_PATH_MAX_QUESTION_CHARS:160}
     # small-to-big：检索命中后取相邻切片拼入上下文（Dify parent-child 模式解决的问题：
     # 小切片匹配准但缺上下文）。window 为命中片两侧各取的邻居数，0 等于关闭
     context-expansion:
       enabled: true
       window: 1
+      # Section-aware Parent-Child：同章节内聚扩展，避免盲目跨章节滑窗污染并限制单段字符上限
+      parent-section-enabled: ${APP_RAG_PARENT_SECTION_ENABLED:true}
+      max-parent-chunks: ${APP_RAG_MAX_PARENT_CHUNKS:6}
+      max-parent-chars: ${APP_RAG_MAX_PARENT_CHARS:3200}
     # Contextual Retrieval（Anthropic 方案，默认关闭）：
     # 入库时为每个切片生成 50-100 token 的文档级上下文，前置到 embedding 与关键词索引，
     # 缓解「切片脱离原文后指代不清」。失败自动降级为原文，不阻断入库。
@@ -372,6 +386,7 @@ app:
       max-doc-chars: ${APP_RAG_CONTEXTUAL_MAX_DOC_CHARS:100000}
       max-context-chars: ${APP_RAG_CONTEXTUAL_MAX_CONTEXT_CHARS:600}
       cache-size: ${APP_RAG_CONTEXTUAL_CACHE_SIZE:5000}
+      concurrency: ${APP_RAG_CONTEXTUAL_CONCURRENCY:8}
     # chunk_tokens 重建：tsv 是 chunk_tokens 的生成列，本 runner 启动时把 NULL 行与
     # 旧格式行（历史版本错误复用查询侧 24-token 上限，长切片只有头部 ~25 字进 tsv 索引）
     # 重分词为全量结果；重分词与现值相同的行幂等跳过。关闭后旧格式切片在关键词通道
