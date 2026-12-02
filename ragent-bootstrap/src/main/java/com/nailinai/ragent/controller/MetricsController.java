@@ -1,5 +1,6 @@
 package com.nailinai.ragent.controller;
 
+import com.nailinai.ragent.chat.service.FeedbackService;
 import com.nailinai.ragent.dto.response.MetricsOverviewResponse;
 import com.nailinai.ragent.dto.response.MetricsTimeseriesPoint;
 import com.nailinai.ragent.dto.response.UsageSummaryResponse;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 用量与质量看板。
@@ -28,9 +30,11 @@ import java.util.List;
 public class MetricsController {
 
     private final MetricsService metricsService;
+    private final FeedbackService feedbackService;
 
-    public MetricsController(MetricsService metricsService) {
+    public MetricsController(MetricsService metricsService, FeedbackService feedbackService) {
         this.metricsService = metricsService;
+        this.feedbackService = feedbackService;
     }
 
     @GetMapping("/admin/metrics/overview")
@@ -51,6 +55,15 @@ public class MetricsController {
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime to) {
         return Result.success(metricsService.timeseries(metric, bucket, from, to));
+    }
+
+    /** 管理员查看或导出近期负反馈样本（供离线评估集回流） */
+    @GetMapping("/admin/metrics/negative-feedback")
+    public Result<List<Map<String, Object>>> negativeFeedback(
+            @RequestParam(required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime since,
+            @RequestParam(defaultValue = "200") int limit) {
+        return Result.success(feedbackService.exportNegativeCandidates(since, limit));
     }
 
     @GetMapping("/me/usage")
