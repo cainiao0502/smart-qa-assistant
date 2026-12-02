@@ -20,10 +20,7 @@
           :disabled="!selectedKbId || loading"
           @click="loadConfig"
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
@@ -185,6 +182,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { kbApi, kbRetrievalApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
@@ -496,7 +495,7 @@ async function reset() {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .retrieval-kb-select {
@@ -513,7 +512,7 @@ async function reset() {
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
-  padding: 16px 20px 24px;
+  padding: 20px 28px 32px;
 }
 
 .retrieval-loading {

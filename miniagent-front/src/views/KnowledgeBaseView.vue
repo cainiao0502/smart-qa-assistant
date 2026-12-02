@@ -1,19 +1,15 @@
 <template>
   <section class="knowledge-page">
-    <header class="knowledge-header">
-      <div class="knowledge-heading">
-        <h1>知识库</h1>
-        <p>{{ summaryLine }}</p>
-      </div>
-      <Button variant="primary" @click="createOpen = true">
-        <template #icon>
-          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-            <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-          </svg>
-        </template>
-        新建知识库
-      </Button>
-    </header>
+    <PageHeader title="知识库" :description="summaryLine">
+      <template #actions>
+        <Button variant="primary" @click="createOpen = true">
+          <template #icon>
+            <Icon name="plus" :size="14" />
+          </template>
+          新建知识库
+        </Button>
+      </template>
+    </PageHeader>
 
     <Toolbar>
       <template #start>
@@ -33,12 +29,9 @@
           class="knowledge-filter"
         />
         <IconButton label="刷新知识库列表" @click="load">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon name="refresh" :size="15" />
         </IconButton>
-        <span class="knowledge-count">{{ filteredKbs.length }} / {{ knowledgeBases.length }}</span>
+        <span class="knowledge-count mono">{{ filteredKbs.length }} / {{ knowledgeBases.length }}</span>
       </template>
     </Toolbar>
 
@@ -50,85 +43,100 @@
         </div>
       </div>
 
-      <DataTable
-        v-if="!error || knowledgeBases.length"
-        :columns="columns"
-        :rows="filteredKbs"
-        :loading="loading"
-        row-key="id"
-        clickable
-        @row-click="goToDocuments"
+      <div v-if="loading && !knowledgeBases.length" class="kb-grid" aria-busy="true">
+        <div v-for="index in 3" :key="`kb-skeleton-${index}`" class="kb-card is-skeleton">
+          <span class="kb-skeleton-line is-title"></span>
+          <span class="kb-skeleton-line"></span>
+          <span class="kb-skeleton-line is-short"></span>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="!filteredKbs.length"
+        class="knowledge-empty"
+        :title="knowledgeBases.length ? '没有匹配的知识库' : '还没有知识库'"
+        :description="knowledgeBases.length
+          ? '换个关键词，或清空筛选条件。'
+          : '创建一个知识库，把文档装进去，聊天页就能基于内容回答。'"
       >
-        <template #cell-name="{ row }">
-          <div class="kb-cell">
-            <span class="kb-icon" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 18 18" fill="none">
-                <path d="M2.8 4.4A1.6 1.6 0 0 1 4.4 2.8h3.2l1.4 1.6h4.6a1.6 1.6 0 0 1 1.6 1.6v7.6a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6V4.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-              </svg>
-            </span>
-            <span class="kb-cell-copy">
-              <span class="kb-cell-title">
-                <strong :title="row.name">{{ row.name }}</strong>
-                <Chip
-                  v-if="row.role && row.role !== 'OWNER'"
-                  :tone="roleTone(row.role)"
-                >
-                  {{ roleLabel(row.role) }}
-                </Chip>
-                <StatusBadge
-                  v-if="row.hasIndexAnomaly"
-                  label="索引异常"
-                  tone="warning"
-                  :title="`${row.zeroChunkDocumentCount} 篇已索引文档切片为 0`"
-                />
-              </span>
-              <span class="kb-cell-desc" :title="row.description || ''">
-                {{ row.description || '暂无描述' }}
-              </span>
-            </span>
-          </div>
+        <template #icon>
+          <Icon name="folder" :size="20" />
         </template>
-
-        <template #cell-documents="{ row }">
-          <span v-if="row.metricsError" class="kb-metrics-missing" title="文档规模加载失败">—</span>
-          <span v-else>{{ formatNumber(row.documentCount) }}</span>
-        </template>
-
-        <template #cell-chunks="{ row }">
-          <span v-if="row.metricsError" class="kb-metrics-missing" title="文档规模加载失败">—</span>
-          <span v-else>{{ formatNumber(row.chunkCount) }}</span>
-        </template>
-
-        <template #cell-createdAt="{ row }">
-          <span class="kb-date">{{ formatDate(row.createdAt) }}</span>
-        </template>
-
-        <template #cell-actions="{ row }">
-          <KebabMenu
-            :items="menuItems(row)"
-            label="知识库操作"
-            @select="(key) => handleMenu(key, row)"
-          />
-        </template>
-
-        <template #empty>
-          <EmptyState
-            :title="knowledgeBases.length ? '没有匹配的知识库' : '还没有知识库'"
-            :description="knowledgeBases.length
-              ? '换个关键词，或清空筛选条件。'
-              : '创建一个知识库，把文档装进去，聊天页就能基于内容回答。'"
+        <template #action>
+          <Button
+            v-if="knowledgeBases.length"
+            variant="ghost"
+            size="sm"
+            @click="resetFilters"
           >
-            <template #icon>
-              <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                <path d="M2.8 4.4A1.6 1.6 0 0 1 4.4 2.8h3.2l1.4 1.6h4.6a1.6 1.6 0 0 1 1.6 1.6v7.6a1.6 1.6 0 0 1-1.6 1.6H4.4a1.6 1.6 0 0 1-1.6-1.6V4.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-              </svg>
-            </template>
-            <template v-if="knowledgeBases.length" #action>
-              <Button variant="ghost" size="sm" @click="resetFilters">清空筛选</Button>
-            </template>
-          </EmptyState>
+            清空筛选
+          </Button>
+          <Button
+            v-else
+            variant="primary"
+            size="sm"
+            @click="createOpen = true"
+          >
+            新建知识库
+          </Button>
         </template>
-      </DataTable>
+      </EmptyState>
+
+      <div v-else class="kb-grid">
+        <article
+          v-for="row in filteredKbs"
+          :key="row.id"
+          class="kb-card"
+          @click="onCardClick(row, $event)"
+        >
+          <header class="kb-card__head">
+            <span class="kb-card__icon" aria-hidden="true">
+              <Icon name="folder" :size="17" />
+            </span>
+            <h2 class="kb-card__name" :title="row.name">
+              <router-link class="kb-card__link" :to="`/knowledge/${row.id}`">{{ row.name }}</router-link>
+            </h2>
+            <Chip
+              v-if="row.role && row.role !== 'OWNER'"
+              :tone="roleTone(row.role)"
+            >
+              {{ roleLabel(row.role) }}
+            </Chip>
+            <StatusBadge
+              v-if="row.hasIndexAnomaly"
+              label="索引异常"
+              tone="warning"
+              :title="`${row.zeroChunkDocumentCount} 篇已索引文档切片为 0`"
+            />
+            <span class="kb-card__menu" @click.stop @keydown.stop>
+              <KebabMenu
+                :items="menuItems(row)"
+                label="知识库操作"
+                @select="(key) => handleMenu(key, row)"
+              />
+            </span>
+          </header>
+
+          <p class="kb-card__desc" :title="row.description || ''">
+            {{ row.description || '暂无描述' }}
+          </p>
+
+          <footer class="kb-card__foot">
+            <span class="kb-card__stats mono">
+              <span v-if="row.metricsError" title="文档规模加载失败">—</span>
+              <template v-else>
+                {{ formatNumber(row.documentCount) }} 文档 · {{ formatNumber(row.chunkCount) }} 切片
+              </template>
+            </span>
+            <span class="kb-card__date">{{ formatDate(row.createdAt) }}</span>
+          </footer>
+        </article>
+
+        <button type="button" class="kb-card kb-card--new" @click="createOpen = true">
+          <Icon name="plus" :size="18" />
+          <span>新建知识库</span>
+        </button>
+      </div>
     </div>
 
     <KbCreateDrawer v-model="createOpen" @created="load" />
@@ -146,13 +154,14 @@ import { useToast } from '@/composables/useToast'
 import { summarizeDocuments, roleLabel, roleTone } from '@/utils/knowledge'
 import { formatDate, formatNumber } from '@/utils/format'
 import Button from '@/ui/Button.vue'
+import Icon from '@/ui/Icon.vue'
+import PageHeader from '@/ui/PageHeader.vue'
 import IconButton from '@/ui/IconButton.vue'
 import Chip from '@/ui/Chip.vue'
 import StatusBadge from '@/ui/StatusBadge.vue'
 import TextField from '@/ui/TextField.vue'
 import SelectMenu from '@/ui/SelectMenu.vue'
 import Toolbar from '@/ui/Toolbar.vue'
-import DataTable from '@/ui/DataTable.vue'
 import KebabMenu from '@/ui/KebabMenu.vue'
 import EmptyState from '@/ui/EmptyState.vue'
 import KbCreateDrawer from '@/components/knowledge/KbCreateDrawer.vue'
@@ -178,14 +187,6 @@ const shareTarget = ref(null)
 const healthOptions = [
   { value: 'all', label: '全部' },
   { value: 'anomaly', label: '索引异常' }
-]
-
-const columns = [
-  { key: 'name', label: '知识库' },
-  { key: 'documents', label: '文档', width: 88, align: 'right', mono: true, secondary: true },
-  { key: 'chunks', label: '切片', width: 88, align: 'right', mono: true, secondary: true },
-  { key: 'createdAt', label: '创建时间', width: 120, secondary: true },
-  { key: 'actions', label: '', width: 56, align: 'center' }
 ]
 
 const filteredKbs = computed(() => {
@@ -226,6 +227,12 @@ function menuItems(kb) {
 
 function goToDocuments(kb) {
   router.push({ path: `/knowledge/${kb.id}` })
+}
+
+function onCardClick(kb, event) {
+  if (event.target?.closest?.('a, button')) return
+  if (window.getSelection?.()?.toString()) return
+  goToDocuments(kb)
 }
 
 function resetFilters() {
@@ -290,51 +297,21 @@ onMounted(load)
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
-}
-
-.knowledge-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px 14px;
-  flex: none;
-}
-
-.knowledge-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.knowledge-heading h1 {
-  font-size: var(--text-xl);
-  font-weight: var(--weight-semibold);
-  color: var(--content-primary);
-}
-
-.knowledge-heading p {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
+  background: var(--surface-1);
 }
 
 .knowledge-search {
-  width: 260px;
+  width: 280px;
 }
 
 .knowledge-filter {
-  width: 132px;
+  width: 136px;
 }
 
 .knowledge-count {
   color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
 }
 
 .knowledge-body {
@@ -342,89 +319,201 @@ onMounted(load)
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
 }
 
 .knowledge-error {
-  margin: 12px 20px;
+  margin: 16px 28px 0;
 }
 
-.kb-cell {
+.knowledge-empty {
+  flex: 1;
+}
+
+.kb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  align-content: start;
+  padding: 20px 28px 28px;
+}
+
+.kb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  color: var(--content-secondary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-hover) var(--ease-standard),
+    background var(--dur-hover) var(--ease-standard);
+}
+
+.kb-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--stroke-default));
+  background: var(--surface-2);
+}
+
+.kb-card__link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius-xs);
+}
+
+.kb-card__head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
-.kb-icon {
+.kb-card__icon {
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.kb-cell-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.kb-card__name {
+  flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
-.kb-cell-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.kb-cell-title strong {
+.kb-card__link {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--content-primary);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
 }
 
-.kb-cell-desc {
+.kb-card__menu {
+  flex: none;
+  margin-left: -4px;
+}
+
+.kb-card__desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2.9em;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+
+.kb-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--stroke-subtle);
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+}
+
+.kb-card__stats {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--content-muted);
-  font-size: var(--text-sm);
 }
 
-.kb-date {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
+.kb-card__date {
+  flex: none;
 }
 
-.kb-metrics-missing {
+.kb-card--new {
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 164px;
+  border-style: dashed;
+  border-color: var(--stroke-default);
+  background: transparent;
   color: var(--content-muted);
-  cursor: help;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.kb-card--new:hover {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--stroke-default));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.kb-card.is-skeleton {
+  cursor: default;
+  gap: 12px;
+  min-height: 164px;
+}
+
+.kb-skeleton-line {
+  display: block;
+  height: 10px;
+  width: 78%;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  animation: kb-skeleton-fade 1.4s ease-in-out infinite;
+}
+
+.kb-skeleton-line.is-title {
+  width: 52%;
+  height: 14px;
+}
+
+.kb-skeleton-line.is-short {
+  width: 40%;
+}
+
+@keyframes kb-skeleton-fade {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 
 @media (max-width: 900px) {
-  .knowledge-header {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 14px 12px 10px;
-  }
-
   .knowledge-search {
     width: 100%;
   }
 
-  .knowledge-error {
-    margin: 10px 12px;
+  .kb-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 14px 16px 20px;
   }
 
-  .knowledge-count {
-    display: none;
+  .knowledge-error {
+    margin: 12px 16px 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-skeleton-line {
+    animation: none;
   }
 }
 </style>

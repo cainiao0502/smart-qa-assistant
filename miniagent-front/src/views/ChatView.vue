@@ -20,6 +20,7 @@
       :prompts="exampleQuestions"
       @open-run="openRunDetail"
       @open-sources="openRunDetail($event, 'sources')"
+      @open-reference="openReferenceSource"
       @copy="copyMessage"
       @feedback="submitFeedback"
       @approval="submitApproval"
@@ -50,12 +51,14 @@
       v-model="contextOpen"
       :knowledge-bases="knowledgeBases"
       :selected-kb-id="selectedKbId"
+      :selected-kb-ids="selectedKbIds"
       :retrieval-options="retrievalOptions"
       :selected-skill-names="selectedSkillNames"
       :available-skills="availableSkills"
       :available-documents="availableDocuments"
       :is-knowledge-base-mode="isKnowledgeBaseMode"
       @update:selected-kb-id="selectedKbId = $event"
+      @update:selected-kb-ids="selectedKbIds = $event"
       @update:retrieval-options="retrievalOptions = $event"
       @update:selected-skill-names="selectedSkillNames = $event"
       @reset="resetRetrievalOptions"
@@ -70,12 +73,22 @@
       :retrieval-config="inspectorMessage?.retrievalConfig || null"
       :initial-tab="inspectorInitialTab"
       @resume="resumeRunFromDetail"
+      @open-source="openReferenceSource"
+    />
+
+    <DocumentDetailDrawer
+      v-model="refDocOpen"
+      :doc-id="refDocId"
+      :kb-name="refDocKbName"
+      :initial-tab="refDocTab"
+      :initial-page="refDocPage"
+      :highlight-chunk-index="refDocChunkIndex"
     />
   </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '@/api'
 import { useToast } from '@/composables/useToast'
@@ -84,6 +97,8 @@ import MessageList from '@/components/chat/MessageList.vue'
 import Composer from '@/components/chat/Composer.vue'
 import ContextDrawer from '@/components/chat/ContextDrawer.vue'
 import RunInspectorDrawer from '@/components/chat/RunInspectorDrawer.vue'
+
+const DocumentDetailDrawer = defineAsyncComponent(() => import('@/components/knowledge/DocumentDetailDrawer.vue'))
 import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 import { useStreamingEngine } from '@/composables/useStreamingEngine'
 import { useThinkingTransition } from '@/composables/useThinkingTransition'
@@ -115,6 +130,7 @@ const { feedbackRating, submitFeedback } = feedback
 
 const {
   selectedKbId,
+  selectedKbIds,
   selectedSkillNames,
   availableSkills,
   knowledgeBases,
@@ -150,6 +166,27 @@ function openRunDetail(message, initialTab = 'overview') {
   inspectorMessage.value = message || null
   inspectorInitialTab.value = initialTab
   requestOpenRunDetail(message)
+}
+
+const refDocOpen = ref(false)
+const refDocId = ref(null)
+const refDocTab = ref('content')
+const refDocPage = ref(1)
+const refDocChunkIndex = ref(null)
+const refDocKbName = ref('引用文档')
+
+function openReferenceSource(reference) {
+  if (!reference?.docId) {
+    toast.info('该引用未关联可预览的原文档')
+    return
+  }
+  const isPdf = String(reference.fileType || '').toLowerCase() === 'pdf'
+  refDocId.value = reference.docId
+  refDocTab.value = isPdf && reference.page ? 'preview' : 'chunks'
+  refDocPage.value = Number(reference.page) > 0 ? Number(reference.page) : 1
+  refDocChunkIndex.value = reference.chunkIndex ?? null
+  refDocKbName.value = reference.documentName || currentKnowledgeBaseName.value || '引用文档'
+  refDocOpen.value = true
 }
 
 const exampleQuestions = [
@@ -337,15 +374,13 @@ onBeforeUnmount(() => {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
+  background: var(--surface-1);
   overflow: hidden;
 }
 
 .chat-footer {
   flex: none;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .chat-page :deep(.message-row) {

@@ -4,18 +4,13 @@
       <template #actions>
         <Button variant="primary" size="sm" @click="openCreate">
           <template #icon>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            </svg>
+            <Icon name="plus" :size="13" />
           </template>
           添加 MCP
         </Button>
         <IconButton label="刷新 MCP 服务" :disabled="loading" @click="fetchOverview">
           <Spinner v-if="loading" :size="14" />
-          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon v-else name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
@@ -201,6 +196,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, onMounted, ref, watch } from 'vue'
 import { mcpApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
@@ -507,7 +504,7 @@ onMounted(fetchOverview)
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .mcp-notice {
@@ -611,6 +608,10 @@ onMounted(fetchOverview)
   padding-left: 14px;
   color: var(--content-muted);
   font-size: var(--text-xs);
+}
+
+.mcp-item.is-selected .mcp-item__meta {
+  color: var(--content-secondary);
 }
 
 .mcp-list-footer {

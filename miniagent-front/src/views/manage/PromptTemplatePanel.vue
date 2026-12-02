@@ -11,10 +11,7 @@
           :label="selectedSummary.customized ? `已自定义 v${selectedSummary.activeVersion}` : '默认模板'"
         />
         <IconButton label="刷新模板列表" :disabled="loadingList" @click="loadSummaries">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
@@ -280,6 +277,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, onMounted, ref } from 'vue'
 import { promptAdminApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
@@ -546,7 +545,7 @@ function parseVariables() {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .prompt-list-toolbar {

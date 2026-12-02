@@ -7,24 +7,17 @@
       <template #actions>
         <Button variant="primary" size="sm" @click="openCreateDialog">
           <template #icon>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-              <path d="M6 1.6v8.8M1.6 6h8.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-            </svg>
+            <Icon name="plus" :size="13" />
           </template>
           新建 Skill
         </Button>
         <IconButton label="导入 SKILL.md" :disabled="importing" @click="triggerImport">
           <Spinner v-if="importing" :size="14" />
-          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M8 11V2.6m0 0L4.6 6M8 2.6 11.4 6M2.8 11.5V13a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon v-else name="upload" :size="15" />
         </IconButton>
         <IconButton label="重新加载 Skills" :disabled="reloading" @click="reloadSkills">
           <Spinner v-if="reloading" :size="14" />
-          <svg v-else width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon v-else name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
@@ -361,6 +354,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { skillApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
@@ -1022,7 +1017,7 @@ onMounted(async () => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .hidden-file-input {
@@ -1122,7 +1117,7 @@ onMounted(async () => {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
   background: var(--surface-sunken);
-  color: var(--content-muted);
+  color: var(--content-secondary);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
 }

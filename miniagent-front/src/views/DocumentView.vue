@@ -7,30 +7,32 @@
       @files="uploadFiles"
       @reject="onRejectFiles"
     >
-      <header class="workspace-header">
-        <div class="workspace-heading">
+      <PageHeader :title="kbName" :description="summaryLine">
+        <template #back>
           <IconButton label="返回知识库" @click="goBack">
-            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M9.6 3.2 5 8l4.6 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <Icon name="chevron-left" :size="15" />
           </IconButton>
+        </template>
 
-          <div class="workspace-title">
-            <span class="workspace-breadcrumb">知识库 / {{ kbName }}</span>
-            <h1>{{ kbName }}</h1>
-            <p>{{ summaryLine }}</p>
-          </div>
-        </div>
-
-        <Button variant="primary" @click="fileDropRef?.openPicker()">
-          <template #icon>
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M8 11V2.6m0 0L4.6 6M8 2.6 11.4 6M2.8 11.5V13a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
-          </template>
-          上传文档
-        </Button>
-      </header>
+        <template #actions>
+          <Button
+            v-if="isAdmin"
+            variant="secondary"
+            @click="debugOpen = true"
+          >
+            <template #icon>
+              <Icon name="zoom-in" :size="14" />
+            </template>
+            召回测试
+          </Button>
+          <Button variant="primary" @click="fileDropRef?.openPicker()">
+            <template #icon>
+              <Icon name="upload" :size="14" />
+            </template>
+            上传文档
+          </Button>
+        </template>
+      </PageHeader>
 
       <Toolbar>
         <template #start>
@@ -50,10 +52,7 @@
             class="workspace-filter"
           />
           <IconButton label="刷新文档列表" @click="loadData">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-            </svg>
+            <Icon name="refresh" :size="15" />
           </IconButton>
           <span class="workspace-count">{{ filteredDocuments.length }} / {{ documents.length }}</span>
         </template>
@@ -93,10 +92,7 @@
           <template #cell-doc="{ row }">
             <div class="doc-cell">
               <span class="doc-icon" :class="`is-${fileTypeTone(row.fileType)}`" aria-hidden="true">
-                <svg width="15" height="15" viewBox="0 0 18 18" fill="none">
-                  <path d="M4.2 2.4h6.2l3.4 3.4v9.8H4.2V2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                  <path d="M10.4 2.4v3.4h3.4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                </svg>
+                <Icon name="file" :size="16" />
               </span>
               <span class="doc-copy">
                 <strong :title="row.name">{{ row.name }}</strong>
@@ -151,10 +147,7 @@
                 : '把 PDF、TXT、MD、DOC、DOCX 拖进这个页面，或点击右上角上传。'"
             >
               <template #icon>
-                <svg width="20" height="20" viewBox="0 0 18 18" fill="none" aria-hidden="true">
-                  <path d="M4.2 2.4h6.2l3.4 3.4v9.8H4.2V2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                  <path d="M10.4 2.4v3.4h3.4" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" />
-                </svg>
+                <Icon name="file" :size="20" />
               </template>
               <template v-if="documents.length" #action>
                 <Button variant="ghost" size="sm" @click="resetFilters">清空筛选</Button>
@@ -169,6 +162,16 @@
       v-model="detailOpen"
       :doc-id="detailDocId"
       :kb-name="kbName"
+      :initial-tab="detailInitialTab"
+      :highlight-chunk-index="detailHighlightChunk"
+    />
+
+    <RetrievalDebugDrawer
+      v-if="isAdmin"
+      v-model="debugOpen"
+      :kb-id="kbId"
+      :kb-name="kbName"
+      @open-chunk="openDebugChunk"
     />
   </section>
 </template>
@@ -190,6 +193,8 @@ import {
 import { formatDate, formatNumber } from '@/utils/format'
 import Button from '@/ui/Button.vue'
 import IconButton from '@/ui/IconButton.vue'
+import Icon from '@/ui/Icon.vue'
+import PageHeader from '@/ui/PageHeader.vue'
 import TextField from '@/ui/TextField.vue'
 import SelectMenu from '@/ui/SelectMenu.vue'
 import Toolbar from '@/ui/Toolbar.vue'
@@ -200,12 +205,18 @@ import ProgressBar from '@/ui/ProgressBar.vue'
 import EmptyState from '@/ui/EmptyState.vue'
 import FileDrop from '@/ui/FileDrop.vue'
 import DocumentDetailDrawer from '@/components/knowledge/DocumentDetailDrawer.vue'
+import RetrievalDebugDrawer from '@/components/knowledge/RetrievalDebugDrawer.vue'
+import { tokenStore } from '@/utils/auth'
 
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
 const kbId = computed(() => route.params.kbId)
+const isAdmin = computed(() => {
+  void route.fullPath
+  return tokenStore.getUser()?.role === 'admin'
+})
 const kbName = ref('知识库')
 const documents = ref([])
 const loading = ref(false)
@@ -216,6 +227,9 @@ const fileDropRef = ref(null)
 
 const detailOpen = ref(false)
 const detailDocId = ref(null)
+const detailInitialTab = ref('content')
+const detailHighlightChunk = ref(null)
+const debugOpen = ref(false)
 
 const statusOptions = [
   { value: 'ALL', label: '全部状态' },
@@ -367,6 +381,16 @@ async function handleMenu(command, doc) {
 
 function openDetail(doc) {
   detailDocId.value = doc.id
+  detailInitialTab.value = 'content'
+  detailHighlightChunk.value = null
+  detailOpen.value = true
+}
+
+function openDebugChunk(chunk) {
+  if (!chunk?.docId) return
+  detailDocId.value = chunk.docId
+  detailInitialTab.value = 'chunks'
+  detailHighlightChunk.value = chunk.chunkIndex ?? null
   detailOpen.value = true
 }
 
@@ -528,54 +552,7 @@ onBeforeUnmount(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
-}
-
-.workspace-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex: none;
-  padding: 14px 20px;
-}
-
-.workspace-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.workspace-title {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.workspace-breadcrumb {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--content-muted);
-  font-size: var(--text-xs);
-}
-
-.workspace-title h1 {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-xl);
-  font-weight: var(--weight-semibold);
-  color: var(--content-primary);
-}
-
-.workspace-title p {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
+  background: var(--surface-1);
 }
 
 .workspace-search {
@@ -598,7 +575,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 16px;
   flex: none;
-  padding: 9px 20px;
+  padding: 9px 28px;
   border-bottom: 1px solid var(--stroke-subtle);
   background: var(--accent-soft);
 }
@@ -643,7 +620,7 @@ onBeforeUnmount(() => {
 }
 
 .workspace-error {
-  margin: 12px 20px;
+  margin: 16px 28px;
 }
 
 .doc-cell {
@@ -719,12 +696,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-  .workspace-header {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 12px;
-  }
-
   .workspace-search {
     width: 100%;
   }

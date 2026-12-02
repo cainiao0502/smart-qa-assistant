@@ -14,6 +14,7 @@ function safeRedirect(value) {
 
 const ADMIN_TAB_ROUTES = Object.freeze({
   overview: '/admin/overview',
+  audit: '/admin/audit',
   mcp: '/admin/mcp',
   skills: '/admin/skills',
   prompts: '/admin/prompts',
@@ -75,6 +76,12 @@ const router = createRouter({
           name: 'admin-overview',
           component: () => import('@/views/admin/UsageOverviewPanel.vue'),
           meta: { title: '运营概览' }
+        },
+        {
+          path: 'audit',
+          name: 'admin-audit',
+          component: () => import('@/views/admin/AuditLogPanel.vue'),
+          meta: { title: '审计日志' }
         },
         {
           path: 'mcp',

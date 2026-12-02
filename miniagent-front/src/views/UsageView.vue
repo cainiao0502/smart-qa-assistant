@@ -12,10 +12,7 @@
           @update:model-value="setRange"
         />
         <IconButton label="刷新用量数据" :disabled="loading" @click="load">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path d="M13.2 6.4A5.4 5.4 0 1 0 13 9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M13.4 3v3.6H9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <Icon name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
@@ -62,6 +59,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed } from 'vue'
 import { metricsApi } from '@/api'
 import { useUsageRange } from '@/composables/useUsageRange'
@@ -117,9 +116,7 @@ const detailItems = computed(() => {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .usage-body {
@@ -130,23 +127,19 @@ const detailItems = computed(() => {
   min-height: 0;
   overflow-y: auto;
   width: 100%;
-  max-width: 960px;
-  margin: 0 auto;
-  padding: 18px 20px 32px;
+  padding: 24px 28px 40px;
 }
 
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 28px;
 }
 
 .usage-panel {
-  padding: 16px 18px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+  padding: 4px 0 8px;
+  border-top: 1px solid var(--stroke-subtle);
 }
 
 .usage-panel__head {
@@ -154,12 +147,13 @@ const detailItems = computed(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  padding-top: 14px;
+  margin-bottom: 4px;
 }
 
 .usage-panel__head h2 {
   color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
 }
 
@@ -181,7 +175,7 @@ const detailItems = computed(() => {
 
 @media (max-width: 720px) {
   .usage-body {
-    padding: 12px;
+    padding: 16px 16px 28px;
   }
 
   .usage-panel__head {

@@ -1,77 +1,104 @@
 <template>
   <div class="auth-page">
-    <div class="auth-card">
-      <IconButton
-        class="auth-theme-toggle"
-        :label="resolvedTheme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
-        @click="toggleTheme"
-      >
-        <svg v-if="resolvedTheme === 'dark'" width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <circle cx="10" cy="10" r="3.6" stroke="currentColor" stroke-width="1.5" />
-          <path d="M10 2.4v1.8M10 15.8v1.8M2.4 10h1.8M15.8 10h1.8M4.6 4.6l1.3 1.3M14.1 14.1l1.3 1.3M15.4 4.6l-1.3 1.3M5.9 14.1l-1.3 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-        </svg>
-        <svg v-else width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="M16.4 12.2A6.8 6.8 0 0 1 7.8 3.6a6.8 6.8 0 1 0 8.6 8.6Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
-        </svg>
-      </IconButton>
-
-      <header class="auth-header">
-        <div class="auth-brand" aria-hidden="true">问</div>
-        <h1>Ragent</h1>
-        <p>面向知识库的 Agent / RAG 工作台</p>
-      </header>
-
-      <div class="auth-mode">
-        <h2>{{ isLogin ? '登录' : '创建账号' }}</h2>
-        <p>{{ isLogin ? '登录后继续你的会话与知识库。' : '注册后即可创建知识库并开始对话。' }}</p>
+    <aside class="auth-aside">
+      <div class="auth-aside__brand">
+        <BrandMark :size="34" />
+        <span class="auth-aside__wordmark">Ragent</span>
+        <span class="auth-aside__tag">智能问答工作台</span>
       </div>
 
-      <form class="auth-form" @submit.prevent="handleSubmit">
-        <div class="form-field">
-          <label class="field-label" for="auth-username">用户名</label>
-          <input
-            id="auth-username"
-            v-model="form.username"
-            type="text"
-            class="field-input"
-            placeholder="3-64 位字母数字下划线"
-            autocomplete="username"
-            :aria-invalid="Boolean(errorMessage)"
-            :aria-describedby="errorMessage ? 'auth-error' : undefined"
-          />
-        </div>
-
-        <div class="form-field">
-          <label class="field-label" for="auth-password">密码</label>
-          <input
-            id="auth-password"
-            v-model="form.password"
-            type="password"
-            class="field-input"
-            placeholder="6-128 位"
-            :autocomplete="isLogin ? 'current-password' : 'new-password'"
-            :aria-invalid="Boolean(errorMessage)"
-            :aria-describedby="errorMessage ? 'auth-error' : undefined"
-          />
-        </div>
-
-        <div v-if="errorMessage" id="auth-error" class="form-error" role="alert">
-          {{ errorMessage }}
-        </div>
-
-        <button type="submit" class="submit-btn" :disabled="loading">
-          <Spinner v-if="loading" :size="16" />
-          <span>{{ isLogin ? '登录' : '注册' }}</span>
-        </button>
-      </form>
-
-      <div class="form-footer">
-        <span>{{ isLogin ? '还没有账号？' : '已有账号？' }}</span>
-        <button type="button" class="switch-btn" @click="toggleMode">
-          {{ isLogin ? '去注册' : '去登录' }}
-        </button>
+      <div class="auth-aside__body">
+        <p class="auth-aside__eyebrow">RAG · Agent · MCP</p>
+        <h1 class="auth-aside__title">把文档<br />变成可以追问的答案。</h1>
+        <p class="auth-aside__desc">
+          上传、切分、检索、多步执行，一条链路跑完。每一次回答都能回到原文。
+        </p>
       </div>
-    </div>
+
+      <ol class="auth-points">
+        <li>
+          <span class="auth-points__index mono">01</span>
+          <span>混合检索：关键词 + 向量 + 重排</span>
+        </li>
+        <li>
+          <span class="auth-points__index mono">02</span>
+          <span>Agent 执行轨迹可回放、可插话</span>
+        </li>
+        <li>
+          <span class="auth-points__index mono">03</span>
+          <span>引用定位到页码与切片</span>
+        </li>
+      </ol>
+
+      <footer class="auth-aside__foot mono">本地部署 · 数据不出内网</footer>
+    </aside>
+
+    <main class="auth-main">
+      <div class="auth-card">
+        <IconButton
+          class="auth-theme-toggle"
+          :label="resolvedTheme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
+          @click="toggleTheme"
+        >
+          <Icon :name="resolvedTheme === 'dark' ? 'sun' : 'moon'" :size="16" />
+        </IconButton>
+
+        <div class="auth-mobile-brand">
+          <BrandMark :size="40" />
+        </div>
+
+        <header class="auth-header">
+          <h1>{{ isLogin ? '登录' : '创建账号' }}</h1>
+          <p>{{ isLogin ? '登录后继续你的会话与知识库。' : '注册后即可创建知识库并开始对话。' }}</p>
+        </header>
+
+        <form class="auth-form" @submit.prevent="handleSubmit">
+          <div class="form-field">
+            <label class="field-label" for="auth-username">用户名</label>
+            <input
+              id="auth-username"
+              v-model="form.username"
+              type="text"
+              class="field-input"
+              placeholder="3-64 位字母数字下划线"
+              autocomplete="username"
+              :aria-invalid="Boolean(errorMessage)"
+              :aria-describedby="errorMessage ? 'auth-error' : undefined"
+            />
+          </div>
+
+          <div class="form-field">
+            <label class="field-label" for="auth-password">密码</label>
+            <input
+              id="auth-password"
+              v-model="form.password"
+              type="password"
+              class="field-input"
+              placeholder="6-128 位"
+              :autocomplete="isLogin ? 'current-password' : 'new-password'"
+              :aria-invalid="Boolean(errorMessage)"
+              :aria-describedby="errorMessage ? 'auth-error' : undefined"
+            />
+          </div>
+
+          <div v-if="errorMessage" id="auth-error" class="form-error" role="alert">
+            {{ errorMessage }}
+          </div>
+
+          <button type="submit" class="submit-btn" :disabled="loading">
+            <Spinner v-if="loading" :size="16" />
+            <span>{{ isLogin ? '登录' : '注册' }}</span>
+          </button>
+        </form>
+
+        <div class="form-footer">
+          <span>{{ isLogin ? '还没有账号？' : '已有账号？' }}</span>
+          <button type="button" class="switch-btn" @click="toggleMode">
+            {{ isLogin ? '去注册' : '去登录' }}
+          </button>
+        </div>
+      </div>
+    </main>
   </div>
 </template>
 
@@ -81,6 +108,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { authApi } from '@/api'
 import { tokenStore } from '@/utils/auth'
 import { useTheme } from '@/composables/useTheme'
+import BrandMark from '@/components/brand/BrandMark.vue'
+import Icon from '@/ui/Icon.vue'
 import IconButton from '@/ui/IconButton.vue'
 import Spinner from '@/ui/Spinner.vue'
 
@@ -143,22 +172,145 @@ async function handleSubmit() {
 
 <style scoped>
 .auth-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+  min-height: 100dvh;
+  background: var(--surface-0);
+}
+
+/* ---------- 左侧：品牌与产品主张 ---------- */
+.auth-aside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 40px;
+  overflow: hidden;
+  padding: 44px 48px 32px;
+  border-right: 1px solid var(--stroke-subtle);
+  background: var(--surface-1);
+  color: var(--content-primary);
+}
+
+/* 点阵底纹：工作台的坐标纸感，只做氛围不抢内容 */
+.auth-aside::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, var(--accent) 1px, transparent 1px);
+  background-size: 22px 22px;
+  opacity: 0.15;
+  pointer-events: none;
+}
+
+.auth-aside__brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 1;
+}
+
+.auth-aside__brand :deep(.brand-mark) {
+  color: var(--accent);
+}
+
+.auth-aside__wordmark {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.auth-aside__tag {
+  margin-left: 2px;
+  padding-left: 10px;
+  border-left: 1px solid var(--stroke-default);
+  color: var(--content-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.06em;
+}
+
+.auth-aside__body {
+  position: relative;
+  z-index: 1;
+  max-width: 460px;
+}
+
+.auth-aside__eyebrow {
+  margin-bottom: 18px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.16em;
+}
+
+.auth-aside__title {
+  font-size: 44px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.24;
+  letter-spacing: -0.03em;
+  color: var(--content-primary);
+}
+
+.auth-aside__desc {
+  max-width: 400px;
+  margin-top: 16px;
+  color: var(--content-muted);
+  font-size: var(--text-md);
+  line-height: 1.75;
+}
+
+.auth-points {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-width: 460px;
+}
+
+.auth-points li {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 11px 0;
+  border-top: 1px solid var(--stroke-subtle);
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+}
+
+.auth-points__index {
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+}
+
+.auth-aside__foot {
+  position: relative;
+  z-index: 1;
+  color: var(--content-muted);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.1em;
+}
+
+/* ---------- 右侧：表单 ---------- */
+.auth-main {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 100dvh;
-  padding: 24px;
-  background: var(--bg-app-gradient), var(--surface-0);
+  padding: 32px 24px;
 }
 
 .auth-card {
   position: relative;
-  width: min(400px, 100%);
-  padding: 30px 28px 26px;
+  width: min(392px, 100%);
+  padding: 30px 28px 24px;
   border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   background: var(--surface-3);
-  box-shadow: var(--elevation-3);
+  box-shadow: var(--elevation-2);
 }
 
 .auth-theme-toggle {
@@ -167,54 +319,29 @@ async function handleSubmit() {
   right: 14px;
 }
 
+.auth-mobile-brand {
+  display: none;
+  justify-content: center;
+  margin-bottom: 16px;
+  color: var(--accent);
+}
+
 .auth-header {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 5px;
-  text-align: center;
-}
-
-.auth-brand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
-  margin-bottom: 4px;
-  border-radius: var(--radius-md);
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-family: var(--font-serif);
-  font-size: var(--text-title);
-  font-weight: var(--weight-semibold);
-  line-height: 1;
+  padding-right: 34px;
 }
 
 .auth-header h1 {
   color: var(--content-primary);
-  font-size: var(--text-xl);
+  font-size: var(--text-title);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
 }
 
 .auth-header p {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
-}
-
-.auth-mode {
-  margin: 22px 0 16px;
-}
-
-.auth-mode h2 {
-  color: var(--content-primary);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-}
-
-.auth-mode p {
-  margin-top: 2px;
   color: var(--content-muted);
   font-size: var(--text-sm);
 }
@@ -223,6 +350,7 @@ async function handleSubmit() {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  margin-top: 22px;
 }
 
 .form-field {
@@ -250,6 +378,7 @@ async function handleSubmit() {
   outline: none;
   transition:
     border-color var(--dur-hover) var(--ease-standard),
+    background var(--dur-hover) var(--ease-standard),
     box-shadow var(--dur-hover) var(--ease-standard);
 }
 
@@ -259,13 +388,14 @@ async function handleSubmit() {
 
 .field-input:focus {
   border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .form-error {
   padding: 9px 11px;
-  border: 1px solid color-mix(in srgb, var(--status-danger) 28%, transparent);
-  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--status-danger) 26%, transparent);
+  border-left-width: 3px;
+  border-radius: var(--radius-xs);
   background: var(--status-danger-soft);
   color: var(--status-danger);
   font-size: var(--text-sm);
@@ -278,8 +408,8 @@ async function handleSubmit() {
   justify-content: center;
   gap: 8px;
   width: 100%;
-  height: 42px;
-  margin-top: 2px;
+  height: 44px;
+  margin-top: 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: var(--accent);
@@ -298,7 +428,7 @@ async function handleSubmit() {
 }
 
 .submit-btn:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
 .submit-btn:disabled {
@@ -311,13 +441,13 @@ async function handleSubmit() {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  margin-top: 20px;
+  margin-top: 18px;
   color: var(--content-muted);
   font-size: var(--text-sm);
 }
 
 .switch-btn {
-  padding: 0;
+  padding: 2px 0;
   border: 0;
   background: none;
   color: var(--accent);
@@ -331,23 +461,36 @@ async function handleSubmit() {
   color: var(--accent-strong);
 }
 
-@media (max-width: 480px) {
+@media (max-width: 900px) {
   .auth-page {
-    padding: 16px;
-    align-items: flex-start;
-    padding-top: 12vh;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auth-aside {
+    display: none;
+  }
+
+  .auth-main {
+    padding: 24px 16px;
   }
 
   .auth-card {
-    padding: 24px 20px 20px;
+    padding: 26px 20px 20px;
+    box-shadow: none;
+  }
+
+  .auth-mobile-brand {
+    display: flex;
+  }
+
+  .auth-header {
+    padding-right: 0;
+    text-align: center;
+    align-items: center;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .submit-btn {
-    transition: none;
-  }
-
   .submit-btn:active:not(:disabled) {
     transform: none;
   }

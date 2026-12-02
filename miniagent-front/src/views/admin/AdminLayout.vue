@@ -1,7 +1,10 @@
 <template>
   <section class="admin-page">
     <aside class="admin-nav" aria-label="管理控制台导航">
-      <div class="admin-brand">管理控制台</div>
+      <div class="admin-brand">
+        <span class="admin-brand__label mono">ADMIN</span>
+        <span class="admin-brand__name">管理控制台</span>
+      </div>
 
       <nav class="admin-nav__groups">
         <div v-for="group in groups" :key="group.label" class="admin-group">
@@ -21,9 +24,7 @@
       </nav>
 
       <router-link to="/knowledge" class="admin-back">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path d="M9.6 3.2 5 8l4.6 4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <Icon name="chevron-left" :size="14" />
         返回知识库
       </router-link>
     </aside>
@@ -59,6 +60,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SelectMenu from '@/ui/SelectMenu.vue'
+import Icon from '@/ui/Icon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -66,7 +68,10 @@ const router = useRouter()
 const groups = [
   {
     label: '运营',
-    items: [{ to: '/admin/overview', label: '运营概览' }]
+    items: [
+      { to: '/admin/overview', label: '运营概览' },
+      { to: '/admin/audit', label: '审计日志' }
+    ]
   },
   {
     label: '接入',
@@ -115,26 +120,37 @@ function goTo(path) {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xl);
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 .admin-nav {
   display: flex;
   flex-direction: column;
   flex: none;
-  width: 208px;
-  padding: 14px 10px 10px;
+  width: 204px;
+  padding: 18px 12px 12px;
   border-right: 1px solid var(--stroke-subtle);
-  background: var(--surface-1);
+  background: color-mix(in srgb, var(--surface-0) 46%, var(--surface-1));
 }
 
 .admin-brand {
-  padding: 2px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 8px 16px;
+}
+
+.admin-brand__label {
+  color: var(--content-muted);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+}
+
+.admin-brand__name {
   color: var(--content-primary);
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
 }
 
 .admin-nav__groups {
@@ -150,20 +166,22 @@ function goTo(path) {
 }
 
 .admin-group__label {
-  padding: 0 10px 4px;
+  padding: 0 8px 5px;
   color: var(--content-muted);
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 11px;
   font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
 }
 
 .admin-nav__item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
   color: var(--content-secondary);
   font-size: var(--text-base);
   text-decoration: none;
@@ -183,16 +201,27 @@ function goTo(path) {
   font-weight: var(--weight-medium);
 }
 
+.admin-nav__item.is-active::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
 .admin-nav__dot {
-  width: 4px;
-  height: 4px;
+  width: 3px;
+  height: 3px;
   border-radius: 50%;
   background: currentColor;
-  opacity: 0.35;
+  opacity: 0.3;
 }
 
 .admin-nav__item.is-active .admin-nav__dot {
-  opacity: 1;
+  opacity: 0.9;
 }
 
 .admin-back {
@@ -200,7 +229,7 @@ function goTo(path) {
   align-items: center;
   gap: 6px;
   margin-top: auto;
-  padding: 8px 10px;
+  padding: 10px 8px 2px;
   border-top: 1px solid var(--stroke-subtle);
   color: var(--content-muted);
   font-size: var(--text-sm);
@@ -269,7 +298,7 @@ function goTo(path) {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--surface-1);
 }
 
 @media (max-width: 1100px) {
