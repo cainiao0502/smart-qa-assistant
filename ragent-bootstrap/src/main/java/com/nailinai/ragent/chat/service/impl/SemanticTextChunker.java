@@ -53,18 +53,53 @@ public class SemanticTextChunker implements TextChunker {
     }
 
     /**
-     * 将文本拆分为最小语义单元（句子/标题/段落）。
-     * 每个 segment 是一个不可再分的语义片段。
+     * 将文本拆分为最小语义单元（围栏代码块 / Markdown 表格 / 标题 / 句子段落）。
+     * 每个 segment 是一个尽量完整的语义结构。
      */
     private List<String> splitIntoSegments(String content) {
         List<String> segments = new ArrayList<>();
         StringBuilder current = new StringBuilder();
 
-        String[] lines = content.split("\\n");
-        for (String line : lines) {
-            String trimmed = line.trim();
+        String[] lines = content.split("\\R", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String rawLine = lines[i];
+            String trimmed = rawLine.trim();
 
-            // 标题行作为独立 segment
+            // 1. 围栏代码块（``` 或 ~~~）：保持缩进与换行完整，不被 # 注释或句子标点打断
+            String fence = detectFenceMarker(trimmed);
+            if (fence != null) {
+                flushSegment(current, segments);
+                String openingLine = rawLine;
+                List<String> blockLines = new ArrayList<>();
+                blockLines.add(rawLine);
+                int j = i + 1;
+                while (j < lines.length) {
+                    blockLines.add(lines[j]);
+                    if (isClosingFence(lines[j].trim(), fence)) {
+                        break;
+                    }
+                    j++;
+                }
+                segments.addAll(splitFencedCodeBlock(blockLines, openingLine, fence));
+                i = j;
+                continue;
+            }
+
+            // 2. Markdown 管道表格：完整表格尽量保留在同一个 chunk；超长表格按行拆分并重复表头
+            if (isTableBlockStart(lines, i)) {
+                flushSegment(current, segments);
+                List<String> tableLines = new ArrayList<>();
+                int j = i;
+                while (j < lines.length && isTableRowLine(lines[j])) {
+                    tableLines.add(lines[j].trim());
+                    j++;
+                }
+                segments.addAll(splitMarkdownTable(tableLines));
+                i = j - 1;
+                continue;
+            }
+
+            // 3. 标题行作为独立 segment
             if (isHeadingLine(trimmed)) {
                 flushSegment(current, segments);
                 if (!trimmed.isEmpty()) {
@@ -73,13 +108,13 @@ public class SemanticTextChunker implements TextChunker {
                 continue;
             }
 
-            // 空行 = 段落边界
+            // 4. 空行 = 段落边界
             if (trimmed.isEmpty()) {
                 flushSegment(current, segments);
                 continue;
             }
 
-            // 段落内按句子边界拆分
+            // 5. 段落内按句子边界拆分
             List<String> sentences = splitSentences(trimmed);
             for (String sentence : sentences) {
                 if (sentence.isEmpty()) continue;
@@ -96,6 +131,136 @@ public class SemanticTextChunker implements TextChunker {
         flushSegment(current, segments);
 
         return segments;
+    }
+
+    private String detectFenceMarker(String trimmed) {
+        if (trimmed.startsWith("```")) {
+            return "```";
+        }
+        if (trimmed.startsWith("~~~")) {
+            return "~~~";
+        }
+        return null;
+    }
+
+    private boolean isClosingFence(String trimmed, String fence) {
+        return trimmed.startsWith(fence) && trimmed.substring(fence.length()).trim().isEmpty();
+    }
+
+    private List<String> splitFencedCodeBlock(List<String> blockLines, String openingLine, String fence) {
+        String joined = String.join("\n", blockLines).trim();
+        if (joined.length() <= chunkSize) {
+            return joined.isEmpty() ? List.of() : List.of(joined);
+        }
+
+        // 超长代码块按行切分，尽量在每片保留 ```lang 与闭合 ```
+        List<String> result = new ArrayList<>();
+        String trimmedOpening = openingLine.trim();
+        boolean hasClosing = blockLines.size() > 1 && isClosingFence(blockLines.get(blockLines.size() - 1).trim(), fence);
+        int bodyStart = 1;
+        int bodyEnd = hasClosing ? blockLines.size() - 1 : blockLines.size();
+        int wrapperCost = trimmedOpening.length() + fence.length() + 2;
+        boolean wrapEachPiece = wrapperCost < chunkSize / 2;
+
+        StringBuilder piece = new StringBuilder();
+        if (wrapEachPiece) {
+            piece.append(trimmedOpening);
+        }
+        for (int idx = bodyStart; idx < bodyEnd; idx++) {
+            String codeLine = blockLines.get(idx);
+            int extraLen = (piece.length() > 0 ? 1 : 0) + codeLine.length();
+            int closeReserve = wrapEachPiece ? fence.length() + 1 : 0;
+            if (piece.length() + extraLen + closeReserve > chunkSize && hasContentBeyondHeader(piece, wrapEachPiece, trimmedOpening)) {
+                if (wrapEachPiece) {
+                    piece.append('\n').append(fence);
+                }
+                result.add(piece.toString());
+                piece = new StringBuilder();
+                if (wrapEachPiece) {
+                    piece.append(trimmedOpening);
+                }
+            }
+            if (piece.length() > 0) {
+                piece.append('\n');
+            }
+            piece.append(codeLine);
+        }
+        if (piece.length() > 0) {
+            if (wrapEachPiece && hasContentBeyondHeader(piece, true, trimmedOpening)) {
+                piece.append('\n').append(fence);
+                result.add(piece.toString());
+            } else if (!wrapEachPiece) {
+                result.add(piece.toString());
+            }
+        }
+        return result.isEmpty() ? List.of(joined) : result;
+    }
+
+    private boolean hasContentBeyondHeader(StringBuilder piece, boolean wrapped, String header) {
+        if (!wrapped) {
+            return piece.length() > 0;
+        }
+        return piece.length() > header.length();
+    }
+
+    private boolean isTableBlockStart(String[] lines, int index) {
+        if (index + 1 >= lines.length) {
+            return false;
+        }
+        if (!isTableRowLine(lines[index])) {
+            return false;
+        }
+        return isTableSeparatorRow(lines[index + 1].trim()) || isTableRowLine(lines[index + 1]);
+    }
+
+    private boolean isTableRowLine(String line) {
+        if (line == null) {
+            return false;
+        }
+        String trimmed = line.trim();
+        if (!trimmed.startsWith("|")) {
+            return false;
+        }
+        return trimmed.indexOf('|', 1) > 0;
+    }
+
+    private boolean isTableSeparatorRow(String trimmed) {
+        return trimmed.matches("\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)+\\|?");
+    }
+
+    private List<String> splitMarkdownTable(List<String> tableLines) {
+        String whole = String.join("\n", tableLines);
+        if (whole.length() <= chunkSize) {
+            return List.of(whole);
+        }
+        if (tableLines.size() <= 2) {
+            return List.of(whole);
+        }
+
+        // 提取表头（第1行 + 若第2行为分隔线一并带上），超长表格续片时自动重复表头
+        boolean hasSeparator = isTableSeparatorRow(tableLines.get(1));
+        String headerBlock = hasSeparator
+                ? tableLines.get(0) + "\n" + tableLines.get(1)
+                : tableLines.get(0);
+        int dataStart = hasSeparator ? 2 : 1;
+
+        List<String> result = new ArrayList<>();
+        StringBuilder current = new StringBuilder(headerBlock);
+        int rowsInCurrent = 0;
+        for (int idx = dataStart; idx < tableLines.size(); idx++) {
+            String row = tableLines.get(idx);
+            if (current.length() + 1 + row.length() > chunkSize && rowsInCurrent > 0) {
+                result.add(current.toString());
+                current = new StringBuilder(headerBlock);
+                rowsInCurrent = 0;
+            }
+            current.append('\n').append(row);
+            rowsInCurrent++;
+        }
+        if (rowsInCurrent > 0) {
+            result.add(current.toString());
+        }
+        return result.isEmpty() ? List.of(whole) : result;
     }
 
     /**
@@ -192,14 +357,28 @@ public class SemanticTextChunker implements TextChunker {
         if (chunkOverlap <= 0 || chunkText.length() <= chunkOverlap) {
             return "";
         }
+        String trimmed = chunkText.trim();
+        // 结构化代码块/表格结尾不做裸尾串滑窗重叠，避免把残缺 ``` 或 | cell | 片段带进下一片
+        if (trimmed.endsWith("```") || trimmed.endsWith("~~~") || endsWithTableRow(trimmed)) {
+            return "";
+        }
 
         String tail = chunkText.substring(chunkText.length() - chunkOverlap);
+        if (tail.contains("```") || tail.contains("~~~")) {
+            return "";
+        }
         // 尝试在句子边界处截断
         int sentenceBreak = findSentenceBreak(tail);
         if (sentenceBreak > 0) {
             return tail.substring(sentenceBreak).trim();
         }
         return tail.trim();
+    }
+
+    private boolean endsWithTableRow(String text) {
+        int lastNewline = text.lastIndexOf('\n');
+        String lastLine = lastNewline >= 0 ? text.substring(lastNewline + 1) : text;
+        return isTableRowLine(lastLine);
     }
 
     /**

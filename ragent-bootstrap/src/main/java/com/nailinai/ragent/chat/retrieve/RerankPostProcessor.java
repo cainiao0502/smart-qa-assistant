@@ -17,9 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.DoubleSummaryStatistics;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -152,19 +150,14 @@ public class RerankPostProcessor implements SearchPostProcessor {
 
         Set<String> queryTokens = tokenize(context.effectiveQuery());
 
-        // 语义分量归一路径：只有向量通道的命中带 cosine 相似度。关键词通道的 score 是
-        // 归一 ts_rank，量纲完全不同，绝不能冒充语义分（旧实现对 score=null 的结果回退
+        // 语义分量路径：只有向量通道的命中带 cosine 相似度。关键词通道的 score 是
+        // 绝对 ts_rank_cd，量纲完全不同，绝不能冒充语义分（旧实现对 score=null 的结果回退
         // rawScore 充当语义分，与 cosine 直接混算）。去重合并后，双通道共同命中的切片
         // 即使主通道是 keyword，其向量侧 cosine 仍保留在 channelScores 里——这里按
         // scoreFrom(vector) 取证，而不是主通道身份，共同命中不再被当成「无语义证据」。
-        DoubleSummaryStatistics semanticStats = inputs.stream()
-                .map(r -> r.scoreFrom(VectorSearchChannel.CHANNEL_NAME))
-                .filter(Objects::nonNull)
-                .mapToDouble(Double::doubleValue)
-                .summaryStatistics();
-
+        //
         // cross-encoder 精排：配置开启且客户端可用时，用「query+候选文本」成对打分替代
-        // 向量 cosine 启发式作为语义分量来源（对所有通道统一适用，不再只有向量通道有语义证据）。
+        // 向量 cosine 作为语义分量来源（对所有通道统一适用，不再只有向量通道有语义证据）。
         Map<Integer, Double> crossEncoderScores = tryCrossEncoderRerank(inputs, context, effectiveCrossEncoder);
         if (crossEncoderScores != null) {
             // 向链路下游广播 CE 实际生效：ThresholdFilterPostProcessor 据此切换阈值量纲
@@ -201,7 +194,7 @@ public class RerankPostProcessor implements SearchPostProcessor {
             DocumentChunk chunk = result.chunk();
             double semanticScore = crossEncoderScores != null
                     ? crossEncoderScores.getOrDefault(index, 0.0)
-                    : normalizedSemanticScore(result, semanticStats);
+                    : semanticScore(result);
             // 词法分量归一路径：computeLexicalScore 是命中 token 占比，天然 ∈ [0,1]，无需再归一。
             double lexicalScore = computeLexicalScore(queryTokens, chunk);
             double rerankScore;
@@ -284,21 +277,18 @@ public class RerankPostProcessor implements SearchPostProcessor {
     }
 
     /**
-     * 语义分归一：向量通道命中（无论是否为主通道——去重合并后双通道命中保留全部身份）
-     * 的 cosine 在候选集内 min-max 归一到 [0,1]；无向量证据的命中记 0，不冒充语义分。
+     * 语义分绝对值：向量通道命中（无论是否为主通道——去重合并后双通道命中保留全部身份）
+     * 直接取 cosine 绝对分并钳制到 [0,1]；无向量证据的命中记 0，不冒充语义分。
+     *
+     * <p>不得做候选集内 min-max 归一化：批内归一会把低相关批次的第一名抬到 1.0
+     * （绕过绝对阈值）并把高相关批次的次优项压成 0.0（被阈值误杀）。</p>
      */
-    private double normalizedSemanticScore(SearchResult result, DoubleSummaryStatistics stats) {
+    private double semanticScore(SearchResult result) {
         Double score = result.scoreFrom(VectorSearchChannel.CHANNEL_NAME);
-        if (score == null) {
+        if (score == null || !Double.isFinite(score)) {
             return 0.0;
         }
-        double min = stats.getMin();
-        double max = stats.getMax();
-        if (max <= min) {
-            // 候选集中语义分全部相同（或只有一个向量结果），无法区分高低，给满分避免误伤
-            return 1.0;
-        }
-        return (score - min) / (max - min);
+        return Math.max(0.0, Math.min(1.0, score));
     }
 
     /**

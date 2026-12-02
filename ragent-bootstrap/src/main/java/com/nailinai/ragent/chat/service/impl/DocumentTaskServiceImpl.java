@@ -20,7 +20,9 @@ import com.nailinai.ragent.chat.retrieve.KeywordTokenizer;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
 import com.nailinai.ragent.chat.service.TextChunker;
 import com.nailinai.ragent.framework.util.TokenEstimateUtils;
+import com.nailinai.ragent.user.context.UserIdHolder;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
@@ -31,7 +33,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.Semaphore;
 import java.util.stream.Collectors;
 
 /**
@@ -56,6 +64,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private final TransactionTemplate transactionTemplate;
     /** 期望的向量维度，对应 document_chunk.embedding 的 VECTOR(维度) 定义 */
     private final int embeddingDim;
+    /** Contextual Retrieval 并发度：默认 8（首片先串行预热前缀缓存，其余切片虚拟线程并发） */
+    private int contextualConcurrency = 8;
 
     /**
      * 自身代理。retryStaleTasks 里必须经代理调用 executeAsync 才能触发 @Async；
@@ -65,6 +75,11 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     @Autowired
     @Lazy
     private DocumentTaskService self;
+
+    @Autowired(required = false)
+    public void setContextualConcurrency(@Value("${app.rag.contextual.concurrency:8}") int contextualConcurrency) {
+        this.contextualConcurrency = Math.max(1, contextualConcurrency);
+    }
 
     public DocumentTaskServiceImpl(DocumentTaskMapper documentTaskMapper,
                                    DocumentMapper documentMapper,
@@ -182,20 +197,18 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             log.info("Document {} chunked into {} pieces, took {}ms", docId, chunks.size(), chunkDurationMs);
 
             // 步骤2.5（可选）：Contextual Retrieval——为每个切片生成文档级上下文。
-            // 默认关闭；开启后 embedding 与关键词分词都使用「上下文 + 原文」，chunk_text 仍存原文。
+            // 默认关闭；开启后首片先预热前缀缓存，其余切片在信号量限流下并发补全，保持输出有序。
             updateTask(taskId, TaskStatus.RUNNING, TaskProgress.CONTEXTUALIZING, null,
                     parseDurationMs, chunkDurationMs, null, null);
-            List<String> contextHeaders = new ArrayList<>(chunks.size());
-            List<String> embeddingInputs = new ArrayList<>(chunks.size());
             long contextualStart = System.currentTimeMillis();
-            for (String chunk : chunks) {
-                String context = contextualEnrichmentService.buildContext(document.getName(), content, chunk);
-                String normalized = context == null ? "" : context.trim();
-                contextHeaders.add(normalized);
-                embeddingInputs.add(normalized.isEmpty() ? chunk : normalized + "\n" + chunk);
+            List<String> contextHeaders = enrichChunks(document.getName(), content, chunks);
+            List<String> embeddingInputs = new ArrayList<>(chunks.size());
+            for (int i = 0; i < chunks.size(); i++) {
+                String normalized = contextHeaders.get(i);
+                embeddingInputs.add(normalized.isEmpty() ? chunks.get(i) : normalized + "\n" + chunks.get(i));
             }
-            log.info("Document {} contextual enrichment finished in {}ms ({} chunks)",
-                    docId, System.currentTimeMillis() - contextualStart, chunks.size());
+            log.info("Document {} contextual enrichment finished in {}ms ({} chunks, concurrency={})",
+                    docId, System.currentTimeMillis() - contextualStart, chunks.size(), contextualConcurrency);
             List<String> metadataJson = chunkMetadataMapper.map(parsedDocument, chunks);
 
             // 步骤3：调用 embedding 模型为每个 chunk 生成向量（最耗时步骤）
@@ -331,6 +344,76 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             paragraphCounter += countParagraphs(chunks.get(i));
         }
         return results;
+    }
+
+    /**
+     * 为切片列表生成文档级上下文（Contextual Retrieval）。
+     *
+     * <p>多片且并发度 > 1 时：先串行处理第 0 片以预热 provider 的文档前缀缓存，
+     * 其余切片再用信号量限流的虚拟线程并发补全，最终严格按切片原序返回。</p>
+     */
+    List<String> enrichChunks(String documentName, String documentContent, List<String> chunks) {
+        if (chunks == null || chunks.isEmpty()) {
+            return List.of();
+        }
+        String[] results = new String[chunks.size()];
+        results[0] = safeBuildContext(documentName, documentContent, chunks.get(0));
+        if (chunks.size() == 1 || contextualConcurrency <= 1) {
+            for (int i = 1; i < chunks.size(); i++) {
+                results[i] = safeBuildContext(documentName, documentContent, chunks.get(i));
+            }
+            return Arrays.asList(results);
+        }
+
+        Semaphore permits = new Semaphore(contextualConcurrency);
+        Long ownerUserId = UserIdHolder.get();
+        Map<String, String> parentMdc = MDC.getCopyOfContextMap();
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<String>> futures = new ArrayList<>(chunks.size() - 1);
+            for (int i = 1; i < chunks.size(); i++) {
+                final String chunk = chunks.get(i);
+                futures.add(executor.submit(() -> {
+                    permits.acquire();
+                    UserIdHolder.set(ownerUserId);
+                    if (parentMdc != null) {
+                        MDC.setContextMap(parentMdc);
+                    }
+                    try {
+                        return safeBuildContext(documentName, documentContent, chunk);
+                    } finally {
+                        UserIdHolder.clear();
+                        MDC.clear();
+                        permits.release();
+                    }
+                }));
+            }
+            for (int i = 1; i < chunks.size(); i++) {
+                try {
+                    results[i] = futures.get(i - 1).get();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Contextual enrichment interrupted at chunk {}, remaining chunks fallback to empty", i);
+                    for (int j = i; j < chunks.size(); j++) {
+                        results[j] = "";
+                    }
+                    break;
+                } catch (Exception ex) {
+                    log.warn("Contextual enrichment failed for chunk {}: {}", i, ex.getMessage());
+                    results[i] = "";
+                }
+            }
+        }
+        return Arrays.asList(results);
+    }
+
+    private String safeBuildContext(String documentName, String documentContent, String chunk) {
+        try {
+            String context = contextualEnrichmentService.buildContext(documentName, documentContent, chunk);
+            return context == null ? "" : context.trim();
+        } catch (Exception ex) {
+            log.warn("Contextual enrichment failed for document={}: {}", documentName, ex.getMessage());
+            return "";
+        }
     }
 
     private int countParagraphs(String text) {

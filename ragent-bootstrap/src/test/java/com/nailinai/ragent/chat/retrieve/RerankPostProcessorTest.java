@@ -128,13 +128,13 @@ class RerankPostProcessorTest {
         RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, false);
         List<SearchResult> output = processor.process(new java.util.ArrayList<>(List.of(merged)), context);
 
-        // 语义分：候选集内唯一向量分 → min=max → 归一 1.0；rerankScore = 0.75×1.0 + 0.25×1.0 = 1.0
+        // 语义分取向量 cosine 绝对值 0.6；rerankScore = 0.75×0.6 + 0.25×1.0 = 0.70
         // 旧实现（按主通道身份判定）语义分记 0 → 上限只剩 0.25，死于 0.6 阈值
-        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(1.0, within(1e-9));
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.70, within(1e-9));
     }
 
     @Test
-    @DisplayName("weighted 模式：只算语义+词法加权，不再有隐式 RRF 分量")
+    @DisplayName("weighted 模式：只算语义绝对分+词法加权，不再有隐式 RRF 分量或批内 min-max 失真")
     void weightedMode_shouldNotAddRrf() {
         SearchResult doubleHit = doubleHit();
         SearchResult vectorOnly = vectorOnly();
@@ -142,9 +142,27 @@ class RerankPostProcessorTest {
         RerankPostProcessor processor = new RerankPostProcessor(true, 0.75, 0.25, false);
         List<SearchResult> output = processor.process(new java.util.ArrayList<>(List.of(doubleHit, vectorOnly)), context);
 
-        // 双通道语义归一 1.0、词法 0 → 0.75；单通道语义归一 0.0、词法 0 → 0.0
-        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.75, within(1e-9));
-        assertThat(output.get(1).chunk().getRerankScore()).isCloseTo(0.0, within(1e-9));
+        // 双通道 cosine 0.9、词法 0 → 0.75×0.9 = 0.675；单通道 cosine 0.8、词法 0 → 0.75×0.8 = 0.60
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.675, within(1e-9));
+        assertThat(output.get(1).chunk().getRerankScore()).isCloseTo(0.60, within(1e-9));
+    }
+
+    @Test
+    @DisplayName("去批内 min-max 失真：低相关批不被抬成 1.0，高相关批次优不被压成 0.0")
+    void heuristicRerank_shouldPreserveAbsoluteCosineScaleAcrossThreshold() {
+        RerankPostProcessor rerank = new RerankPostProcessor(true, 0.75, 0.25, false);
+        ThresholdFilterPostProcessor threshold = new ThresholdFilterPostProcessor(0.0, 0.0);
+        SearchContext thresholdCtx = SearchContext.of("query", "query", 4, 0.4);
+
+        List<SearchResult> lowBatch = rerank.process(
+                List.of(result(1L, 0.25), result(2L, 0.20)), thresholdCtx);
+        assertThat(threshold.process(lowBatch, thresholdCtx)).isEmpty();
+
+        List<SearchResult> highBatch = rerank.process(
+                List.of(result(3L, 0.90), result(4L, 0.85)), thresholdCtx);
+        assertThat(threshold.process(highBatch, thresholdCtx))
+                .extracting(r -> r.chunk().getDocId())
+                .containsExactly(3L, 4L);
     }
 
     @Test
@@ -168,7 +186,7 @@ class RerankPostProcessorTest {
         List<SearchResult> output = processor.process(
                 new java.util.ArrayList<>(List.of(doubleHit(), vectorOnly())), context);
 
-        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.75, within(1e-9));
+        assertThat(output.get(0).chunk().getRerankScore()).isCloseTo(0.675, within(1e-9));
     }
 
     private SearchResult doubleHit() {

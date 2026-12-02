@@ -1,16 +1,21 @@
 package com.nailinai.ragent.chat.service.impl;
 
 import com.nailinai.ragent.chat.service.ChunkMetadataMapper;
+import com.nailinai.ragent.chat.service.ContextualEnrichmentService;
 import com.nailinai.ragent.entity.Document;
 import com.nailinai.ragent.entity.DocumentChunk;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class DocumentTaskServiceImplChunkTest {
 
@@ -65,5 +70,35 @@ class DocumentTaskServiceImplChunkTest {
 
         assertThat(chunks.get(0).getContextHeader()).isNull();
         assertThat(chunks.get(0).getChunkTokens()).contains("alpha");
+    }
+
+    @Test
+    @DisplayName("Contextual Retrieval 并发补全：首片预热缓存后其余切片并发完成，顺序与失败兜底均严格正确")
+    void enrichChunks_shouldPrimeFirstChunkAndRunRemainingConcurrentlyInOrder() {
+        ContextualEnrichmentService enrichmentService = mock(ContextualEnrichmentService.class);
+        List<String> recordedOrder = Collections.synchronizedList(new ArrayList<>());
+        when(enrichmentService.buildContext(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            String chunk = invocation.getArgument(2);
+            recordedOrder.add(chunk);
+            if ("c2".equals(chunk)) {
+                throw new RuntimeException("transient failure");
+            }
+            Thread.sleep(200);
+            return "ctx-" + chunk;
+        });
+
+        DocumentTaskServiceImpl svc = new DocumentTaskServiceImpl(
+                null, null, null, null, null, null, enrichmentService,
+                new ChunkMetadataMapper(), mock(PlatformTransactionManager.class), 2);
+        svc.setContextualConcurrency(4);
+
+        long start = System.currentTimeMillis();
+        List<String> result = svc.enrichChunks("doc.md", "full text", List.of("c0", "c1", "c2", "c3", "c4"));
+        long elapsed = System.currentTimeMillis() - start;
+
+        assertThat(result).containsExactly("ctx-c0", "ctx-c1", "", "ctx-c3", "ctx-c4");
+        assertThat(recordedOrder.get(0)).isEqualTo("c0");
+        // 串行 5*200 = 1000ms，预热首片 + 4 并发仅需 ~400ms
+        assertThat(elapsed).isLessThan(750L);
     }
 }

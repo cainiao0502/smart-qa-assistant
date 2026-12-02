@@ -12,11 +12,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * NeighborContextExpander 相邻切片扩展的单元测试。
@@ -128,5 +131,49 @@ class NeighborContextExpanderTest {
         chunk.setChunkIndex(index);
         chunk.setChunkText(text);
         return chunk;
+    }
+
+    private DocumentChunk chunkWithSection(Long docId, int index, String text, String section) {
+        DocumentChunk chunk = chunk(docId, index, text);
+        chunk.setMetadataJson("{\"section\":\"" + section + "\",\"type\":\"text\"}");
+        return chunk;
+    }
+
+    @Test
+    @DisplayName("同章节 Parent-Child 扩展：拼回同章节全部邻近子切片，并跳过同章节二次命中的重复扩写")
+    void parentSectionExpansion_shouldMergeFullSectionAndAvoidDuplicateExpansion() {
+        DocumentChunk s0 = chunkWithSection(1L, 0, "其他章节内容。", "# 概览");
+        DocumentChunk s1 = chunkWithSection(1L, 1, "退款前需提交申请。", "# 退款政策");
+        DocumentChunk s2 = chunkWithSection(1L, 2, "审核周期为3个工作日。", "# 退款政策");
+        DocumentChunk s3 = chunkWithSection(1L, 3, "超时自动退回原支付渠道。", "# 退款政策");
+        DocumentChunk s4 = chunkWithSection(1L, 4, "下一章联系客服。", "# 联系方式");
+
+        when(mapper.selectByDocIdAndSection(1L, 1L, "# 退款政策", 1, 6))
+                .thenReturn(List.of(s1, s2, s3));
+
+        List<DocumentChunk> results = expander.expand(1L, List.of(s1, s3));
+
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).getChunkText())
+                .isEqualTo("退款前需提交申请。\n审核周期为3个工作日。\n超时自动退回原支付渠道。")
+                .doesNotContain("其他章节内容")
+                .doesNotContain("下一章联系客服");
+        // 同章节第二个命中切片 s3 不再重复粘贴整章正文
+        assertThat(results.get(1).getChunkText()).isEqualTo("超时自动退回原支付渠道。");
+    }
+
+    @Test
+    @DisplayName("滑窗邻居兜底不跨章节污染：忽略 section 不同的前后邻居")
+    void slidingWindow_shouldSkipCrossSectionNeighbors() {
+        DocumentChunk prev = chunkWithSection(1L, 0, "无关的注销账号流程。", "# 账号注销");
+        DocumentChunk hit = chunkWithSection(1L, 1, "核心退款条件说明。", "# 退款政策");
+        DocumentChunk next = chunkWithSection(1L, 2, "联系邮箱为 support@example.com。", "# 联系我们");
+        when(mapper.selectByDocIdAndSection(anyLong(), anyLong(), anyString(), anyInt(), anyInt()))
+                .thenReturn(List.of());
+        stubNeighbors(1L, List.of(prev, hit, next));
+
+        DocumentChunk result = expander.expand(1L, List.of(hit)).get(0);
+
+        assertThat(result.getChunkText()).isEqualTo("核心退款条件说明。");
     }
 }

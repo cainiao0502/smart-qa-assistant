@@ -2,11 +2,15 @@ package com.nailinai.ragent.chat.retrieve;
 
 import com.nailinai.ragent.entity.DocumentChunk;
 import com.nailinai.ragent.mapper.DocumentChunkMapper;
+import com.nailinai.ragent.util.ChunkMetadataUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,17 +19,16 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * 相邻切片上下文扩展（small-to-big 检索）。
+ * 相邻与父子章节上下文扩展（small-to-big 检索）。
  *
  * <p>检索以小切片匹配（精确），但孤立切片可能缺上下文（片段开头引用前文、结尾话没说完）。
- * 参照 Dify parent-child 模式解决的问题：命中后按 {@code (doc_id, chunk_index)} 取相邻切片，
- * 把命中切片的正文扩展为「前一片 + 命中片 + 后一片」，让模型拿到连续文本。
- * 阈值过滤与引用标识（docId + chunkIndex）始终以命中切片为准，相邻切片只贡献正文。</p>
- *
- * <p>去重说明：切分器会在相邻切片之间保留 chunkOverlap 重叠文本（前一片的尾部 ==
- * 后一片的头部的同一段字符串），直接拼接会把重叠内容重复注入 prompt。扩展时按
- * 「邻居尾部 vs 命中片头部」做有界后缀匹配，尽力裁掉重叠部分；匹配不到就原样拼接，
- * 属于尽力而为的优化而非正确性依赖。</p>
+ * 本类支持两级上下文扩展：</p>
+ * <ol>
+ *   <li><b>Section-aware Parent-Child 扩展</b>（优先）：当命中切片带有非空 {@code section} 元数据时，
+ *       拉取同章节（Parent）下邻近的有序子切片并按字符上限合并，同时对同章节二次命中的兄弟切片去重不重复扩写；</li>
+ *   <li><b>章节边界守卫的滑动邻居扩展</b>（回落）：无章节元数据或未命中章节扩展时，按
+ *       {@code (doc_id, chunk_index ± window)} 扩展相邻切片，并过滤跨章节的不相关邻居。</li>
+ * </ol>
  */
 @Component
 public class NeighborContextExpander {
@@ -38,6 +41,9 @@ public class NeighborContextExpander {
     private final DocumentChunkMapper documentChunkMapper;
     private final boolean enabled;
     private final int window;
+    private boolean parentSectionEnabled = true;
+    private int maxParentChunks = 6;
+    private int maxParentChars = 3200;
 
     public NeighborContextExpander(DocumentChunkMapper documentChunkMapper,
                                    @Value("${app.rag.context-expansion.enabled:true}") boolean enabled,
@@ -45,6 +51,16 @@ public class NeighborContextExpander {
         this.documentChunkMapper = documentChunkMapper;
         this.enabled = enabled;
         this.window = Math.max(0, window);
+    }
+
+    @Autowired(required = false)
+    public void setParentSectionOptions(
+            @Value("${app.rag.context-expansion.parent-section-enabled:true}") boolean parentSectionEnabled,
+            @Value("${app.rag.context-expansion.max-parent-chunks:6}") int maxParentChunks,
+            @Value("${app.rag.context-expansion.max-parent-chars:3200}") int maxParentChars) {
+        this.parentSectionEnabled = parentSectionEnabled;
+        this.maxParentChunks = Math.max(1, maxParentChunks);
+        this.maxParentChars = Math.max(500, maxParentChars);
     }
 
     /** 评估等场景使用：显式关闭扩展，mapper 允许为 null（关闭时不会触达） */
@@ -68,16 +84,23 @@ public class NeighborContextExpander {
         boolean effectiveEnabled = config == null ? enabled : config.contextExpansionEnabled();
         int effectiveWindow = config == null ? window : config.contextExpansionWindow();
         if (!effectiveEnabled || documentChunkMapper == null || effectiveWindow <= 0
-                || kbId == null || chunks == null || chunks.isEmpty()) {
+                || chunks == null || chunks.isEmpty()) {
             return chunks;
         }
 
-        // 按 docId 分组收集需要的切片号：命中号 ± window
+        // 1. 优先尝试 Section-aware Parent-Child 扩展；成功处理的切片不再走普通 ±window
+        Set<DocumentChunk> handledByParent = expandParentSections(kbId, chunks);
+
+        // 2. 其余切片按 docId 分组收集需要的切片号：命中号 ± window（兼容跨库联合检索时每片自带 kbId）
         Map<Long, Set<Integer>> wantedByDoc = new LinkedHashMap<>();
+        Map<Long, Long> kbIdByDoc = new LinkedHashMap<>();
         for (DocumentChunk chunk : chunks) {
-            if (chunk.getDocId() == null || chunk.getChunkIndex() == null) {
+            Long effectiveKbId = chunk.getKbId() != null ? chunk.getKbId() : kbId;
+            if (effectiveKbId == null || handledByParent.contains(chunk)
+                    || chunk.getDocId() == null || chunk.getChunkIndex() == null) {
                 continue;
             }
+            kbIdByDoc.putIfAbsent(chunk.getDocId(), effectiveKbId);
             Set<Integer> wanted = wantedByDoc.computeIfAbsent(chunk.getDocId(), k -> new LinkedHashSet<>());
             for (int offset = -effectiveWindow; offset <= effectiveWindow; offset++) {
                 int index = chunk.getChunkIndex() + offset;
@@ -94,8 +117,9 @@ public class NeighborContextExpander {
         for (Map.Entry<Long, Set<Integer>> entry : wantedByDoc.entrySet()) {
             try {
                 // 同文档切片量有限且 doc_id 有索引，按文档逐个查询成本可接受
+                Long docKbId = kbIdByDoc.getOrDefault(entry.getKey(), kbId);
                 List<DocumentChunk> fetched = documentChunkMapper.selectByDocIdAndChunkIndexes(
-                        kbId, entry.getKey(), List.copyOf(entry.getValue()));
+                        docKbId, entry.getKey(), List.copyOf(entry.getValue()));
                 Map<Integer, DocumentChunk> byIndex = new TreeMap<>();
                 for (DocumentChunk neighbor : fetched) {
                     if (neighbor.getChunkIndex() != null) {
@@ -111,6 +135,9 @@ public class NeighborContextExpander {
         }
 
         for (DocumentChunk chunk : chunks) {
+            if (handledByParent.contains(chunk)) {
+                continue;
+            }
             Map<Integer, DocumentChunk> byIndex = neighborsByDoc.get(chunk.getDocId());
             if (byIndex == null || byIndex.isEmpty() || chunk.getChunkIndex() == null) {
                 continue;
@@ -120,17 +147,167 @@ public class NeighborContextExpander {
         return chunks;
     }
 
+    private Set<DocumentChunk> expandParentSections(Long kbId, List<DocumentChunk> chunks) {
+        Set<DocumentChunk> handled = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        if (!parentSectionEnabled) {
+            return handled;
+        }
+        Map<SectionKey, TreeMap<Integer, DocumentChunk>> sectionCache = new LinkedHashMap<>();
+        Map<Long, Set<Integer>> coveredIndexesByDoc = new LinkedHashMap<>();
+
+        for (DocumentChunk chunk : chunks) {
+            if (chunk == null || chunk.getDocId() == null || chunk.getChunkIndex() == null) {
+                continue;
+            }
+            Long effectiveKbId = chunk.getKbId() != null ? chunk.getKbId() : kbId;
+            if (effectiveKbId == null) {
+                continue;
+            }
+            String section = ChunkMetadataUtils.section(chunk.getMetadataJson());
+            if (!StringUtils.hasText(section)) {
+                continue;
+            }
+            SectionKey key = new SectionKey(chunk.getDocId(), section);
+            TreeMap<Integer, DocumentChunk> sectionChunks = sectionCache.get(key);
+            if (sectionChunks == null || !sectionChunks.containsKey(chunk.getChunkIndex())) {
+                try {
+                    List<DocumentChunk> fetched = documentChunkMapper.selectByDocIdAndSection(
+                            effectiveKbId, chunk.getDocId(), section, chunk.getChunkIndex(), maxParentChunks);
+                    if (fetched != null && !fetched.isEmpty()) {
+                        sectionChunks = new TreeMap<>();
+                        for (DocumentChunk item : fetched) {
+                            if (item != null && item.getChunkIndex() != null) {
+                                sectionChunks.put(item.getChunkIndex(), item);
+                            }
+                        }
+                        sectionCache.put(key, sectionChunks);
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("parent section lookup failed for docId={}, section={}: {}",
+                            chunk.getDocId(), section, ex.getMessage());
+                    continue;
+                }
+            }
+            if (sectionChunks == null || sectionChunks.isEmpty()) {
+                continue;
+            }
+
+            Set<Integer> covered = coveredIndexesByDoc.computeIfAbsent(chunk.getDocId(), k -> new LinkedHashSet<>());
+            if (covered.contains(chunk.getChunkIndex())) {
+                // 同父章节的更高排名切片已完整注入本段父上下文；次级命中保持自身原切片供引用溯源，避免重复灌入全文
+                handled.add(chunk);
+                continue;
+            }
+
+            TreeMap<Integer, DocumentChunk> working = new TreeMap<>(sectionChunks);
+            working.putIfAbsent(chunk.getChunkIndex(), chunk);
+            List<DocumentChunk> selected = selectBoundedParentWindow(working, chunk);
+            for (DocumentChunk picked : selected) {
+                if (picked.getChunkIndex() != null) {
+                    covered.add(picked.getChunkIndex());
+                }
+            }
+            chunk.setChunkText(mergeOrderedChunks(selected, chunk));
+            handled.add(chunk);
+        }
+        return handled;
+    }
+
+    /** 从命中片向左右交替纳同章节子切片，受 maxParentChunks 与 maxParentChars 双重约束。 */
+    private List<DocumentChunk> selectBoundedParentWindow(TreeMap<Integer, DocumentChunk> sectionChunks,
+                                                            DocumentChunk hit) {
+        List<DocumentChunk> ordered = new ArrayList<>(sectionChunks.values());
+        int hitPos = -1;
+        for (int i = 0; i < ordered.size(); i++) {
+            if (hit.getChunkIndex().equals(ordered.get(i).getChunkIndex())) {
+                hitPos = i;
+                break;
+            }
+        }
+        if (hitPos < 0) {
+            return List.of(hit);
+        }
+        TreeMap<Integer, DocumentChunk> picked = new TreeMap<>();
+        picked.put(hit.getChunkIndex(), hit);
+        int usedChars = hit.getChunkText() == null ? 0 : hit.getChunkText().length();
+        int left = hitPos - 1;
+        int right = hitPos + 1;
+        while (picked.size() < maxParentChunks && (left >= 0 || right < ordered.size())) {
+            boolean progressed = false;
+            if (left >= 0 && picked.size() < maxParentChunks) {
+                DocumentChunk candidate = ordered.get(left--);
+                int len = candidate.getChunkText() == null ? 0 : candidate.getChunkText().length();
+                if (usedChars + len <= maxParentChars) {
+                    picked.put(candidate.getChunkIndex(), candidate);
+                    usedChars += len;
+                    progressed = true;
+                }
+            }
+            if (right < ordered.size() && picked.size() < maxParentChunks) {
+                DocumentChunk candidate = ordered.get(right++);
+                int len = candidate.getChunkText() == null ? 0 : candidate.getChunkText().length();
+                if (usedChars + len <= maxParentChars) {
+                    picked.put(candidate.getChunkIndex(), candidate);
+                    usedChars += len;
+                    progressed = true;
+                }
+            }
+            if (!progressed) {
+                break;
+            }
+        }
+        return new ArrayList<>(picked.values());
+    }
+
+    private String mergeOrderedChunks(List<DocumentChunk> ordered, DocumentChunk hit) {
+        if (ordered.isEmpty()) {
+            return hit.getChunkText() == null ? "" : hit.getChunkText();
+        }
+        StringBuilder merged = new StringBuilder();
+        String prevText = null;
+        int hitIndex = hit.getChunkIndex();
+        for (DocumentChunk item : ordered) {
+            String text = item.getChunkText();
+            if (!StringUtils.hasText(text)) {
+                continue;
+            }
+            String segment;
+            if (hitIndex == item.getChunkIndex()) {
+                segment = text;
+            } else if (item.getChunkIndex() < hitIndex) {
+                DocumentChunk next = nextInList(ordered, item.getChunkIndex());
+                String anchor = next != null && StringUtils.hasText(next.getChunkText()) ? next.getChunkText() : "";
+                segment = anchor.isEmpty() ? text : trimOverlapTail(text, anchor);
+            } else {
+                segment = prevText == null ? text : trimOverlapHead(text, prevText);
+            }
+            if (merged.length() > 0 && StringUtils.hasText(segment)) {
+                merged.append('\n');
+            }
+            if (StringUtils.hasText(segment)) {
+                merged.append(segment);
+                prevText = text;
+            }
+        }
+        return merged.toString();
+    }
+
+    private DocumentChunk nextInList(List<DocumentChunk> ordered, int chunkIndex) {
+        for (int i = 0; i < ordered.size() - 1; i++) {
+            if (chunkIndex == ordered.get(i).getChunkIndex()) {
+                return ordered.get(i + 1);
+            }
+        }
+        return null;
+    }
+
     /**
-     * 把命中片与前后邻居合并为一段连续文本。
-     *
-     * <p>去重方向刻意保持「命中片完整、裁邻居」：命中片是引用展示的主体
-     * （reference 面板按 docId + chunkIndex 指向它），必须保持原文从真实开头开始；
-     * 重叠文本（前邻居尾部 == 命中片头部，或命中片尾部 == 后邻居头部）
-     * 统一从邻居一侧裁掉。</p>
+     * 把命中片与前后邻居合并为一段连续文本（跳过跨章节的非相关邻居）。
      */
     private String mergeWithNeighbors(Map<Integer, DocumentChunk> byIndex, DocumentChunk hit, int effectiveWindow) {
         int hitIndex = hit.getChunkIndex();
         String hitText = hit.getChunkText() == null ? "" : hit.getChunkText();
+        String hitSection = ChunkMetadataUtils.section(hit.getMetadataJson());
 
         StringBuilder merged = new StringBuilder();
         for (int offset = -effectiveWindow; offset <= effectiveWindow; offset++) {
@@ -140,6 +317,11 @@ public class NeighborContextExpander {
             } else {
                 DocumentChunk neighbor = byIndex.get(hitIndex + offset);
                 if (neighbor == null || neighbor.getChunkText() == null || neighbor.getChunkText().isBlank()) {
+                    continue;
+                }
+                String neighborSection = ChunkMetadataUtils.section(neighbor.getMetadataJson());
+                if (StringUtils.hasText(hitSection) && StringUtils.hasText(neighborSection)
+                        && !hitSection.equals(neighborSection)) {
                     continue;
                 }
                 String neighborText = neighbor.getChunkText();
@@ -156,6 +338,9 @@ public class NeighborContextExpander {
             merged.append(segment);
         }
         return merged.toString();
+    }
+
+    private record SectionKey(Long docId, String section) {
     }
 
     /** 裁掉 {@code tail} 文本的尾部：其与 {@code keepWhole} 的头部重复的重叠区 */

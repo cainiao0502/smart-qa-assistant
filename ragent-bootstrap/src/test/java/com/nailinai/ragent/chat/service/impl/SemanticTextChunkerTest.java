@@ -93,4 +93,52 @@ class SemanticTextChunkerTest {
         assertThat(chunks).hasSizeGreaterThan(1);
         assertThat(chunks).allSatisfy(chunk -> assertThat(chunk).isNotBlank());
     }
+
+    @Test
+    @DisplayName("Markdown 围栏代码块不被 # 注释或句子标点拆散，保持换行与缩进完整")
+    void fencedCodeBlock_shouldRemainIntactWithoutHeadingOrSentenceSplits() {
+        String doc = """
+                前置说明。
+
+                ```python
+                # this is a comment, not a heading
+                def calc(a, b):
+                    # version 1.0 check. Keep indent.
+                    return a + b
+                ```
+
+                后置说明。
+                """;
+        List<String> chunks = chunker.split(doc);
+        assertThat(chunks).hasSize(1);
+        assertThat(chunks.get(0))
+                .contains("# this is a comment, not a heading\n")
+                .contains("    return a + b");
+    }
+
+    @Test
+    @DisplayName("Markdown 表格短表整块保留，超长表格按行切分且续片保留表头")
+    void markdownTable_shouldStayIntactWhenSmallAndRepeatHeaderWhenOversized() {
+        SemanticTextChunker smallChunker = new SemanticTextChunker(180, 40);
+        String smallTable = """
+                | 指标 | 数值 | 说明 |
+                | --- | --- | --- |
+                | P95 | 120ms | 达标 |
+                | QPS | 500 | 正常 |
+                """;
+        List<String> smallChunks = smallChunker.split(smallTable);
+        assertThat(smallChunks).hasSize(1);
+        assertThat(smallChunks.get(0)).contains("| P95 | 120ms | 达标 |").contains("| QPS | 500 | 正常 |");
+
+        StringBuilder bigTable = new StringBuilder("| ID | 名称 | 备注 |\n| --- | --- | --- |\n");
+        for (int i = 1; i <= 10; i++) {
+            bigTable.append("| ").append(i).append(" | 条目").append(i)
+                    .append(" | 这是一段用于触发表格跨片切分的详细说明字段内容 |\n");
+        }
+        List<String> splitChunks = smallChunker.split(bigTable.toString());
+        assertThat(splitChunks).hasSizeGreaterThan(1);
+        assertThat(splitChunks).allSatisfy(chunk -> assertThat(chunk)
+                .startsWith("| ID | 名称 | 备注 |\n| --- | --- | --- |")
+                .hasSizeLessThanOrEqualTo(180));
+    }
 }

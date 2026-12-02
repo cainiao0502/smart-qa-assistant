@@ -41,4 +41,32 @@ class ChunkMetadataMapperTest {
 
         assertThat(objectMapper.readTree(metadata.get(0)).path("page").asInt()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("代码块内 # 注释不污染 section，且代码与表格正确识别为 code/table 类型")
+    void map_shouldIgnoreCodeCommentHeadingsAndTagCodeTableTypes() throws Exception {
+        ParsedDocument document = ParsedDocument.ofPages(List.of(
+                new ParsedPage(1, """
+                        # 安装指南
+                        ```bash
+                        # not a section heading
+                        echo hello
+                        ```
+
+                        | 键 | 值 |
+                        | --- | --- |
+                        | port | 8080 |
+                        """, java.util.Map.of())));
+
+        List<String> metadata = mapper.map(document, List.of(
+                "```bash\n# not a section heading\necho hello\n```",
+                "| 键 | 值 |\n| --- | --- |\n| port | 8080 |"));
+
+        JsonNode codeMeta = objectMapper.readTree(metadata.get(0));
+        JsonNode tableMeta = objectMapper.readTree(metadata.get(1));
+        assertThat(codeMeta.path("section").asText()).isEqualTo("# 安装指南");
+        assertThat(codeMeta.path("type").asText()).isEqualTo("code");
+        assertThat(tableMeta.path("section").asText()).isEqualTo("# 安装指南");
+        assertThat(tableMeta.path("type").asText()).isEqualTo("table");
+    }
 }

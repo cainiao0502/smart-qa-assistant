@@ -109,10 +109,39 @@ class KeywordTokenizerTest {
     }
 
     @Test
-    @DisplayName("toTokenString 输出空格分隔的 token 串，与 tokenize 一致")
-    void toTokenString_shouldMatchTokenize() {
-        String tokenString = KeywordTokenizer.toTokenString("重排序模型 hnsw");
+    @DisplayName("toTokenString 输出空格分隔的 token 串，保留词频且对异常重复封顶")
+    void toTokenString_shouldPreserveBoundedTermFrequency() {
+        assertThat(KeywordTokenizer.toTokenString("重排序模型 hnsw"))
+                .isEqualTo("重排 排序 序模 模型 hnsw");
 
-        assertThat(tokenString).isEqualTo("重排 排序 序模 模型 hnsw");
+        // 保留真实词频，让 ts_rank_cd 区分高频核心词与偶发提及
+        assertThat(KeywordTokenizer.toTokenString("向量检索 向量"))
+                .isEqualTo("向量 量检 检索 向量");
+
+        // 单个词极端重复时受 MAX_TERM_FREQ_PER_CHUNK 上限约束
+        String spam = "rag ".repeat(50);
+        long count = java.util.Arrays.stream(KeywordTokenizer.toTokenString(spam).split(" "))
+                .filter("rag"::equals)
+                .count();
+        assertThat(count).isEqualTo(KeywordTokenizer.MAX_TERM_FREQ_PER_CHUNK);
+    }
+
+    @Test
+    @DisplayName("查询侧先过滤停用词再截断 MAX_QUERY_TOKENS；全停用词查询保守回退")
+    void toTsQueryOr_shouldFilterStopwordsWithFallback() {
+        // 前段放入 28 个停用词（> MAX_QUERY_TOKENS=24）：若不过滤停用词，
+        // 截断会吃掉末尾真正的核心术语「量子退火」
+        String longFillerQuery = "请问 一下 如何 怎么 怎样 什么 哪些 哪个 是否 能否 可以 应该 需要 "
+                + "这个 那个 这些 那些 帮我 关于 以及 或者 如果 因为 所以 "
+                + "what how why when the 量子退火";
+        String tsQuery = KeywordTokenizer.toTsQueryOr(longFillerQuery);
+
+        assertThat(tsQuery).isNotNull();
+        assertThat(tsQuery).contains("'量子'").contains("'退火'");
+        assertThat(tsQuery).doesNotContain("'请问'").doesNotContain("'what'").doesNotContain("'the'");
+
+        // 全为停用词时回退原 token，不退化为 null 导致关键词通道静默跳过
+        assertThat(KeywordTokenizer.toTsQueryOr("how to"))
+                .isEqualTo("'how' | 'to'");
     }
 }

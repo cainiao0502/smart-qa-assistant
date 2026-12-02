@@ -48,10 +48,25 @@ public class ChunkMetadataMapper {
             if (!section.isBlank()) {
                 metadata.put("section", section);
             }
-            metadata.put("type", "text");
+            metadata.put("type", resolveChunkType(chunk));
             result.add(JsonUtils.toJson(metadata));
         }
         return result;
+    }
+
+    private String resolveChunkType(String chunk) {
+        if (chunk == null) {
+            return "text";
+        }
+        String trimmed = chunk.trim();
+        if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+            return "code";
+        }
+        String[] lines = trimmed.split("\\R");
+        if (lines.length >= 2 && lines[0].trim().startsWith("|") && lines[0].indexOf('|', 1) > 0) {
+            return "table";
+        }
+        return "text";
     }
 
     private List<int[]> pageRanges(ParsedDocument document) {
@@ -84,10 +99,28 @@ public class ChunkMetadataMapper {
             return "";
         }
         int end = Math.max(0, Math.min(offset, fullText.length()));
-        Matcher matcher = HEADING.matcher(fullText.substring(0, end));
+        String prefix = fullText.substring(0, end);
+        String activeFence = null;
         String section = "";
-        while (matcher.find()) {
-            section = matcher.group(1).trim();
+        for (String line : prefix.split("\\R", -1)) {
+            String trimmed = line.trim();
+            if (activeFence == null) {
+                if (trimmed.startsWith("```")) {
+                    activeFence = "```";
+                    continue;
+                }
+                if (trimmed.startsWith("~~~")) {
+                    activeFence = "~~~";
+                    continue;
+                }
+                Matcher matcher = HEADING.matcher(trimmed);
+                if (matcher.matches()) {
+                    section = matcher.group(1).trim();
+                }
+            } else if (trimmed.startsWith(activeFence)
+                    && trimmed.substring(activeFence.length()).trim().isEmpty()) {
+                activeFence = null;
+            }
         }
         return section;
     }
