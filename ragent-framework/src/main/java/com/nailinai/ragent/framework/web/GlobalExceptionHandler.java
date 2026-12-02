@@ -10,6 +10,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -51,6 +52,16 @@ public class GlobalExceptionHandler {
     public Result<Void> handleNotPermissionException(cn.dev33.satoken.exception.NotPermissionException ex) {
         log.warn("Not permission: {}", ex.getCode());
         return Result.failure(ErrorCode.FORBIDDEN, "无权限访问");
+    }
+
+    /**
+     * 客户端在 SSE / 异步响应期间主动断开连接时，容器会派发 {@link AsyncRequestNotUsableException}。
+     * 此时响应头多为 {@code text/event-stream} 且连接已关闭，既不能再序列化 JSON {@link Result}
+     * （会触发 {@code HttpMessageNotWritableException}），也不应作为服务器内部错误记 ERROR。
+     */
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public void handleAsyncRequestNotUsable(AsyncRequestNotUsableException ex) {
+        log.debug("Async request closed by client: {}", ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
