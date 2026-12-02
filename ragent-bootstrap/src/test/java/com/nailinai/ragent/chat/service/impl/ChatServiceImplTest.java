@@ -392,6 +392,37 @@ class ChatServiceImplTest {
                         .isEqualTo(ErrorCode.CONFLICT));
     }
 
+    @Test
+    @DisplayName("多知识库请求：进入编排前对每个 kbIds 逐个校验读权限")
+    void multiKbChat_shouldVerifyReadPermissionForAllKbIds() {
+        com.nailinai.ragent.kb.KnowledgeBaseAccessService accessService =
+                mock(com.nailinai.ragent.kb.KnowledgeBaseAccessService.class);
+        service.setKbAccessService(accessService);
+        when(guardrailManager.validate(any())).thenReturn(GuardrailResult.pass());
+        when(accessService.requireReadable(1L, 7L))
+                .thenReturn(new com.nailinai.ragent.entity.KnowledgeBase());
+        doThrow(new BusinessException(ErrorCode.NOT_FOUND, "无权访问知识库"))
+                .when(accessService).requireReadable(2L, 7L);
+
+        ChatRequest multiReq = new ChatRequest();
+        multiReq.setSessionId("sess-1");
+        multiReq.setKbIds(List.of(1L, 2L));
+        multiReq.setQuestion("联合问题");
+
+        UserIdHolder.set(7L);
+        try {
+            assertThatThrownBy(() -> service.chat(multiReq))
+                    .isInstanceOf(BusinessException.class)
+                    .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                            .isEqualTo(ErrorCode.NOT_FOUND));
+            verify(accessService).requireReadable(1L, 7L);
+            verify(accessService).requireReadable(2L, 7L);
+            verify(sessionExecutionGuard, never()).tryAcquire(anyString());
+        } finally {
+            UserIdHolder.clear();
+        }
+    }
+
     private AgentRunEntity buildRun(String status) {
         AgentRunEntity run = new AgentRunEntity();
         run.setRunId("run-1");

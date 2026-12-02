@@ -191,7 +191,7 @@ public class ChatServiceImpl implements ChatService {
         // 先校验会话归属再写消息：知道 sessionId 不能成为读写他人会话的入口
         List<ChatMessage> recentMessages = memoryService.getRecentMessages(request.getSessionId(), historyLimit);
         assertSessionOwner(recentMessages);
-        memoryService.saveUserMessage(request.getSessionId(), request.getKbId(), request.getQuestion());
+        memoryService.saveUserMessage(request.getSessionId(), request.primaryKbId(), request.getQuestion());
         List<ChatMessage> history = contextWindowManager.trimHistory(recentMessages, 2);
 
         IntentDecision decision = intentClassifier.classify(request);
@@ -201,7 +201,7 @@ public class ChatServiceImpl implements ChatService {
             String clarification = outcome.clarification();
             memoryService.saveAssistantMessage(
                     request.getSessionId(),
-                    request.getKbId(),
+                    request.primaryKbId(),
                     null,
                     clarification,
                     JsonUtils.toJson(List.of()),
@@ -223,7 +223,7 @@ public class ChatServiceImpl implements ChatService {
             String answer = directChat(history, request.getQuestion(), request.getSkillNames());
             memoryService.saveAssistantMessage(
                     request.getSessionId(),
-                    request.getKbId(),
+                    request.primaryKbId(),
                     null,
                     answer,
                     JsonUtils.toJson(List.of()),
@@ -254,7 +254,7 @@ public class ChatServiceImpl implements ChatService {
 
             memoryService.saveAssistantMessage(
                     request.getSessionId(),
-                    request.getKbId(),
+                    request.primaryKbId(),
                     orchestration.getRunId(),
                     answer,
                     JsonUtils.toJson(orchestration.getReferences()),
@@ -327,7 +327,7 @@ public class ChatServiceImpl implements ChatService {
         // 先校验会话归属再写消息：知道 sessionId 不能成为读写他人会话的入口
         List<ChatMessage> recentMessages = memoryService.getRecentMessages(request.getSessionId(), historyLimit);
         assertSessionOwner(recentMessages);
-        memoryService.saveUserMessage(request.getSessionId(), request.getKbId(), request.getQuestion());
+        memoryService.saveUserMessage(request.getSessionId(), request.primaryKbId(), request.getQuestion());
         ChatAgentOrchestrator.ToolOrchestrationResult orchestration = null;
         // 运行创建后、orchestration 赋值前也可能抛异常（例如路由装配阶段）。
         // 用 onRunCreated 记下 runId，失败处理才能把这条 RUNNING 记录终结掉。
@@ -575,7 +575,7 @@ public class ChatServiceImpl implements ChatService {
 
             memoryService.saveAssistantMessage(
                     request.getSessionId(),
-                    request.getKbId(),
+                    request.primaryKbId(),
                     orchestration.getRunId(),
                     answer,
                     JsonUtils.toJson(orchestration.getReferences()),
@@ -696,14 +696,20 @@ public class ChatServiceImpl implements ChatService {
      * 变成明确的 404，而不是让 Agent 在空检索结果上继续消耗 token。</p>
      */
     private void assertKnowledgeBaseReadable(ChatRequest request) {
-        if (kbAccessService == null || request == null || request.getKbId() == null) {
+        if (kbAccessService == null || request == null) {
+            return;
+        }
+        List<Long> kbIds = request.resolvedKbIds();
+        if (kbIds.isEmpty()) {
             return;
         }
         Long userId = UserIdHolder.get();
         if (userId == null) {
             return;
         }
-        kbAccessService.requireReadable(request.getKbId(), userId);
+        for (Long kbId : kbIds) {
+            kbAccessService.requireReadable(kbId, userId);
+        }
     }
 
     private void assertSessionOwner(List<ChatMessage> messages) {
@@ -837,7 +843,7 @@ public class ChatServiceImpl implements ChatService {
                         orchestration.getUsage());
                 memoryService.saveAssistantMessage(
                         request.getSessionId(),
-                        request.getKbId(),
+                        request.primaryKbId(),
                         runId,
                         answer,
                         JsonUtils.toJson(orchestration.getReferences()),
@@ -926,6 +932,7 @@ public class ChatServiceImpl implements ChatService {
     private Map<String, Object> buildRetrievalConfig(ChatRequest request, RetrievalResult retrievalResult) {
         // LinkedHashMap 而非 Map.of：键数已到 10 个（Map.of 的上限），后续加键不再受限
         Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("kbIds", request.resolvedKbIds());
         config.put("topK", request.getTopK() == null ? topK : Math.max(1, Math.min(request.getTopK(), 20)));
         config.put("scoreThreshold", request.getScoreThreshold() == null
                 ? Double.valueOf(String.format(Locale.ROOT, "%.3f", defaultScoreThreshold))
@@ -962,7 +969,7 @@ public class ChatServiceImpl implements ChatService {
 
         memoryService.saveAssistantMessage(
                 request.getSessionId(),
-                request.getKbId(),
+                request.primaryKbId(),
                 null,
                 clarification,
                 JsonUtils.toJson(List.of()),
@@ -1062,7 +1069,7 @@ public class ChatServiceImpl implements ChatService {
 
         memoryService.saveAssistantMessage(
                 request.getSessionId(),
-                request.getKbId(),
+                request.primaryKbId(),
                 null,
                 answer,
                 JsonUtils.toJson(List.of()),
@@ -1189,7 +1196,7 @@ public class ChatServiceImpl implements ChatService {
             if (hasPartialAnswer && !isClientDisconnect(exception)) {
                 memoryService.saveAssistantMessage(
                         request.getSessionId(),
-                        request.getKbId(),
+                        request.primaryKbId(),
                         orchestration.getRunId(),
                         partialAnswer,
                         JsonUtils.toJson(orchestration.getReferences()),

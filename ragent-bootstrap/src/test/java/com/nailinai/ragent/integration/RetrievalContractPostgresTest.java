@@ -142,6 +142,27 @@ class RetrievalContractPostgresTest {
         assertThat(chunkMapper.selectTopKByKeyword(kbId, tsQuery, null, null, null, 5, 1L)).isEmpty();
     }
 
+    @Test
+    @DisplayName("T1-#7 多知识库联合检索（SQL 层）：同时召回有权限的多库切片并拦截无权限库")
+    void multiKbRetrieval_shouldReturnAuthorizedKbsAndBlockForeignKb() {
+        Long kb1 = insertKbWithOneChunk("it-multi-kb1", 1L, longChunkWithTailTerm());
+        Long kb2 = insertKbWithOneChunk("it-multi-kb2", 1L, longChunkWithTailTerm());
+        Long foreignKb = insertKbWithOneChunk("it-multi-kb3", 2L, longChunkWithTailTerm());
+
+        String tsQuery = KeywordTokenizer.toTsQueryOr("量子退火");
+        List<DocumentChunk> keywordHits = chunkMapper.selectTopKByKeywordInKbs(
+                List.of(kb1, kb2, foreignKb), tsQuery, null, null, null, 10, 1L);
+        assertThat(keywordHits)
+                .extracting(DocumentChunk::getKbId)
+                .containsExactlyInAnyOrder(kb1, kb2);
+
+        List<DocumentChunk> vectorHits = chunkMapper.selectTopKByKbIds(
+                List.of(kb1, kb2, foreignKb), embeddingLiteral(), null, null, null, 10, 1L);
+        assertThat(vectorHits)
+                .extracting(DocumentChunk::getKbId)
+                .containsExactlyInAnyOrder(kb1, kb2);
+    }
+
     /** 60 个填充汉字后接「量子退火」——旧入库截断下尾部 bigram 物理不在 tsv 里 */
     private static String longChunkWithTailTerm() {
         StringBuilder chunk = new StringBuilder();

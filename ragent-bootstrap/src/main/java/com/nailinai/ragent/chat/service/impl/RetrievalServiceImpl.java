@@ -73,7 +73,9 @@ public class RetrievalServiceImpl implements RetrievalService {
 
     @Override
     public RetrievalResult retrieve(ChatRequest request, int defaultTopK, double defaultScoreThreshold) {
-        EffectiveRetrievalConfig config = resolveConfig(request, defaultTopK, defaultScoreThreshold);
+        List<Long> kbIds = request.resolvedKbIds();
+        Long primaryKbId = kbIds.isEmpty() ? null : kbIds.get(0);
+        EffectiveRetrievalConfig config = resolveConfig(request, kbIds, defaultTopK, defaultScoreThreshold);
         int topK = config == null
                 ? resolveTopK(request.getTopK(), defaultTopK)
                 : config.topK();
@@ -82,7 +84,7 @@ public class RetrievalServiceImpl implements RetrievalService {
                 : config.scoreThreshold();
         String originalQuery = request.getQuestion().trim();
 
-        if (request.getKbId() == null) {
+        if (kbIds.isEmpty()) {
             return RetrievalResult.builder()
                     .originalQuery(originalQuery)
                     .effectiveQuery(originalQuery)
@@ -99,21 +101,27 @@ public class RetrievalServiceImpl implements RetrievalService {
         List<Float> embedding = embeddingClient.embed(effectiveQuery);
         String embeddingLiteral = toVectorLiteral(embedding);
 
-        SearchRequest searchRequest = SearchRequest.of(
-                request.getKbId(),
-                effectiveQuery,
-                embeddingLiteral,
-                topK,
-                request.getDocumentIds(),
-                request.getFileTypes(),
-                request.getDocumentNameKeyword(),
-                // 归属过滤（fail-closed）：只允许检索 owner 的知识库，null 在 SearchRequest.of 处
-                // fail-fast。取值走 UserIdHolder——检索可能运行在异步线程（agent 循环）里，
-                // 直接读 Sa-Token 的 ThreadLocal 会失败；chat 链路由 ChatController 按
-                // capture/set/clear 三步约定传播，评估/管理调试路径显式绑定库 owner。
-                UserIdHolder.get(),
-                config == null ? null : config.options()
-        );
+        SearchRequest searchRequest = kbIds.size() == 1
+                ? SearchRequest.of(
+                        primaryKbId,
+                        effectiveQuery,
+                        embeddingLiteral,
+                        topK,
+                        request.getDocumentIds(),
+                        request.getFileTypes(),
+                        request.getDocumentNameKeyword(),
+                        UserIdHolder.get(),
+                        config == null ? null : config.options())
+                : SearchRequest.ofMulti(
+                        kbIds,
+                        effectiveQuery,
+                        embeddingLiteral,
+                        topK,
+                        request.getDocumentIds(),
+                        request.getFileTypes(),
+                        request.getDocumentNameKeyword(),
+                        UserIdHolder.get(),
+                        config == null ? null : config.options());
 
         SearchContext searchContext = SearchContext.of(
                 originalQuery,
@@ -126,24 +134,19 @@ public class RetrievalServiceImpl implements RetrievalService {
         List<ChannelStatus> channelStatuses = new ArrayList<>();
         List<SearchResult> results = telemetry == null
                 ? multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses)
-                : telemetry.traceRetrieval(request.getKbId(), effectiveQuery,
+                : telemetry.traceRetrieval(primaryKbId, effectiveQuery,
                         () -> multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses));
         List<String> degradedChannels = channelStatuses.stream()
                 .filter(ChannelStatus::degraded)
                 .map(ChannelStatus::channel)
                 .toList();
 
-        // 阈值过滤由 ThresholdFilterPostProcessor（order 300，处理器链末位）完成，
-        // 并按证据量纲分开标定：有向量证据的命中走通用融合分阈值（cross-encoder 生效时
-        // 可配独立阈值），关键词独有命中走关键词通道自己的归一 ts_rank 门槛——
-        // 不再用同一个 cosine 量纲阈值一刀切（旧实现把关键词通道整体绞杀在阈值处，
-        // 且该逻辑内联在本类，评估链手动装配时会与生产悄悄分叉）。
         List<DocumentChunk> chunks = results.stream()
                 .map(SearchResult::chunk)
                 .toList();
 
         // small-to-big：阈值过滤只作用于命中切片本身，命中后再扩展相邻切片正文
-        chunks = neighborContextExpander.expand(request.getKbId(), chunks, config);
+        chunks = neighborContextExpander.expand(primaryKbId, chunks, config);
 
         boolean reranked = chunks.stream().anyMatch(chunk -> chunk.getRerankScore() != null);
 
@@ -191,12 +194,16 @@ public class RetrievalServiceImpl implements RetrievalService {
     }
 
     private EffectiveRetrievalConfig resolveConfig(ChatRequest request,
+                                                   List<Long> kbIds,
                                                    int defaultTopK,
                                                    double defaultScoreThreshold) {
-        return kbRetrievalConfigService == null
-                ? null
-                : kbRetrievalConfigService.resolve(request.getKbId(), request.getTopK(),
-                        request.getScoreThreshold(), defaultTopK, defaultScoreThreshold);
+        if (kbRetrievalConfigService == null) {
+            return null;
+        }
+        // 多知识库联合检索时采用全局基线 + 请求级覆盖，避免单个库的局部覆盖意外改变全部库行为
+        Long configKbId = kbIds != null && kbIds.size() == 1 ? kbIds.get(0) : null;
+        return kbRetrievalConfigService.resolve(configKbId, request.getTopK(),
+                request.getScoreThreshold(), defaultTopK, defaultScoreThreshold);
     }
 
     private String resolveEffectiveQuery(String originalQuery, EffectiveRetrievalConfig config) {

@@ -64,20 +64,18 @@ public class IntentClassifier {
             return IntentDecision.system();
         }
 
-        if (request.getKbId() == null
-                && (request.getSkillNames() == null || request.getSkillNames().isEmpty())
-                && !Boolean.TRUE.equals(request.getAgentEnabled())) {
+        boolean hasKb = !request.resolvedKbIds().isEmpty();
+        boolean hasSkills = request.getSkillNames() != null && !request.getSkillNames().isEmpty();
+
+        if (!hasKb && !hasSkills && !Boolean.TRUE.equals(request.getAgentEnabled())) {
             return IntentDecision.system();
         }
 
-        if (request.getKbId() != null
-                && (request.getSkillNames() == null || request.getSkillNames().isEmpty())
-                && !Boolean.TRUE.equals(request.getAgentEnabled())) {
+        if (hasKb && !hasSkills && !Boolean.TRUE.equals(request.getAgentEnabled())) {
             return IntentDecision.kb();
         }
 
-        if (request.getKbId() == null
-                && (request.getSkillNames() != null && !request.getSkillNames().isEmpty())) {
+        if (!hasKb && hasSkills) {
             return IntentDecision.mcp();
         }
 
@@ -87,7 +85,7 @@ public class IntentClassifier {
             return parseResponse(response, request);
         } catch (RuntimeException ex) {
             log.warn("intent classification failed, fallback to KB: {}", ex.getMessage());
-            return request.getKbId() != null ? IntentDecision.kb() : IntentDecision.system();
+            return hasKb ? IntentDecision.kb() : IntentDecision.system();
         }
     }
 
@@ -99,7 +97,7 @@ public class IntentClassifier {
                 .map(tool -> "- " + tool.exposedName() + ": " + (tool.description() == null ? "" : tool.description()))
                 .reduce("", (a, b) -> a + "\n" + b);
 
-        boolean hasKb = request.getKbId() != null;
+        boolean hasKb = !request.resolvedKbIds().isEmpty();
         boolean hasSkills = request.getSkillNames() != null && !request.getSkillNames().isEmpty();
 
         return """
@@ -139,8 +137,9 @@ public class IntentClassifier {
     }
 
     private IntentDecision parseResponse(String response, ChatRequest request) {
+        boolean hasKb = !request.resolvedKbIds().isEmpty();
         if (!StringUtils.hasText(response)) {
-            return request.getKbId() != null ? IntentDecision.kb() : IntentDecision.system();
+            return hasKb ? IntentDecision.kb() : IntentDecision.system();
         }
 
         try {
@@ -154,7 +153,7 @@ public class IntentClassifier {
                 case "MCP" -> Intent.MCP;
                 case "SYSTEM" -> Intent.SYSTEM;
                 case "CLARIFY" -> Intent.CLARIFY;
-                default -> request.getKbId() != null ? Intent.KB : Intent.SYSTEM;
+                default -> hasKb ? Intent.KB : Intent.SYSTEM;
             };
 
             if (intent == Intent.CLARIFY && !StringUtils.hasText(clarification)) {
@@ -164,7 +163,7 @@ public class IntentClassifier {
             return new IntentDecision(intent, clarification);
         } catch (Exception ex) {
             log.warn("failed to parse intent classification response: {}", ex.getMessage());
-            return request.getKbId() != null ? IntentDecision.kb() : IntentDecision.system();
+            return hasKb ? IntentDecision.kb() : IntentDecision.system();
         }
     }
 

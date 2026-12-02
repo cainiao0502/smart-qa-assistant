@@ -70,8 +70,8 @@ public class MultiChannelRetriever {
                 List<SearchResult> results = channel.search(request);
                 if (results != null && !results.isEmpty()) {
                     aggregated.addAll(results);
-                    log.debug("channel {} returned {} results for kbId={}",
-                            channelName, results.size(), request.kbId());
+                    log.debug("channel {} returned {} results for kbIds={}",
+                            channelName, results.size(), request.resolvedKbIds());
                 }
                 consecutiveFailures.remove(channelName);
                 reportStatus(statusSink, ChannelStatus.ok(channelName));
@@ -80,12 +80,12 @@ public class MultiChannelRetriever {
                 recordChannel(channelName, "degraded", channelStart);
                 int failures = consecutiveFailures.merge(channelName, 1, Integer::sum);
                 if (failures >= ERROR_ESCALATION_THRESHOLD) {
-                    log.error("channel {} failed {} consecutive times for kbId={} — "
+                    log.error("channel {} failed {} consecutive times for kbIds={} — "
                                     + "retrieval is silently degraded to the remaining channels: {}",
-                            channelName, failures, request.kbId(), ex.getMessage());
+                            channelName, failures, request.resolvedKbIds(), ex.getMessage());
                 } else {
-                    log.warn("channel {} failed for kbId={}: {}",
-                            channelName, request.kbId(), ex.getMessage());
+                    log.warn("channel {} failed for kbIds={}: {}",
+                            channelName, request.resolvedKbIds(), ex.getMessage());
                 }
                 reportStatus(statusSink, ChannelStatus.degraded(channelName, ex.getMessage()));
             }

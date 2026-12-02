@@ -57,7 +57,8 @@ public class KeywordSearchChannel implements SearchChannel {
     public List<SearchResult> search(SearchRequest request) {
         RetrievalOptions options = request.options();
         boolean effectiveEnabled = options == null ? enabled : options.keywordEnabledOr(enabled);
-        if (!effectiveEnabled || request.kbId() == null || !StringUtils.hasText(request.effectiveQuery())) {
+        List<Long> kbIds = request.resolvedKbIds();
+        if (!effectiveEnabled || kbIds.isEmpty() || !StringUtils.hasText(request.effectiveQuery())) {
             return List.of();
         }
 
@@ -76,15 +77,23 @@ public class KeywordSearchChannel implements SearchChannel {
             // 走 GIN 索引（tsv @@ tsquery）+ ts_rank 评分，替代旧的 24 × ILIKE 全表扫描。
             // 旧实现对 chunk_tokens 为 NULL 的历史行无法命中——启动回填（ChunkTokenBackfillRunner）
             // 负责在服务前补齐。
-            List<DocumentChunk> chunks = documentChunkMapper.selectTopKByKeyword(
-                    request.kbId(),
-                    tsQuery,
-                    request.documentIds(),
-                    normalizeFileTypes(request.fileTypes()),
-                    normalizeKeyword(request.documentNameKeyword()),
-                    candidateLimit,
-                    request.ownerUserId()
-            );
+            List<DocumentChunk> chunks = kbIds.size() == 1
+                    ? documentChunkMapper.selectTopKByKeyword(
+                            kbIds.get(0),
+                            tsQuery,
+                            request.documentIds(),
+                            normalizeFileTypes(request.fileTypes()),
+                            normalizeKeyword(request.documentNameKeyword()),
+                            candidateLimit,
+                            request.ownerUserId())
+                    : documentChunkMapper.selectTopKByKeywordInKbs(
+                            kbIds,
+                            tsQuery,
+                            request.documentIds(),
+                            normalizeFileTypes(request.fileTypes()),
+                            normalizeKeyword(request.documentNameKeyword()),
+                            candidateLimit,
+                            request.ownerUserId());
 
             double maxRank = normalizeByMax
                     ? chunks.stream()

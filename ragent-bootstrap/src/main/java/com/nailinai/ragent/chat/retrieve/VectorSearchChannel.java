@@ -42,7 +42,8 @@ public class VectorSearchChannel implements SearchChannel {
     public List<SearchResult> search(SearchRequest request) {
         RetrievalOptions options = request.options();
         boolean effectiveEnabled = options == null ? enabled : options.vectorEnabledOr(enabled);
-        if (!effectiveEnabled || request.kbId() == null || !StringUtils.hasText(request.embeddingLiteral())) {
+        List<Long> kbIds = request.resolvedKbIds();
+        if (!effectiveEnabled || kbIds.isEmpty() || !StringUtils.hasText(request.embeddingLiteral())) {
             return List.of();
         }
 
@@ -65,15 +66,23 @@ public class VectorSearchChannel implements SearchChannel {
         int candidateLimit = Math.max(request.topK(), request.topK() * effectiveMultiplier);
 
         try {
-            List<DocumentChunk> chunks = documentChunkMapper.selectTopKByKbId(
-                    request.kbId(),
-                    request.embeddingLiteral(),
-                    request.documentIds(),
-                    normalizeFileTypes(request.fileTypes()),
-                    normalizeKeyword(request.documentNameKeyword()),
-                    candidateLimit,
-                    request.ownerUserId()
-            );
+            List<DocumentChunk> chunks = kbIds.size() == 1
+                    ? documentChunkMapper.selectTopKByKbId(
+                            kbIds.get(0),
+                            request.embeddingLiteral(),
+                            request.documentIds(),
+                            normalizeFileTypes(request.fileTypes()),
+                            normalizeKeyword(request.documentNameKeyword()),
+                            candidateLimit,
+                            request.ownerUserId())
+                    : documentChunkMapper.selectTopKByKbIds(
+                            kbIds,
+                            request.embeddingLiteral(),
+                            request.documentIds(),
+                            normalizeFileTypes(request.fileTypes()),
+                            normalizeKeyword(request.documentNameKeyword()),
+                            candidateLimit,
+                            request.ownerUserId());
 
             List<SearchResult> results = new ArrayList<>(chunks.size());
             for (DocumentChunk chunk : chunks) {
