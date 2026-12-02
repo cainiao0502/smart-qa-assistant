@@ -42,6 +42,9 @@ class ApplicationContextSmokeTest {
         registry.add("management.tracing.enabled", () -> "false");
         registry.add("app.bootstrap-admin.username", () -> "");
         registry.add("app.bootstrap-admin.password", () -> "");
+        // CI 环境无 .env：InfraAiAutoConfiguration 要求 chat/embedding 至少各有一条非空 api-key 才能装配 Bean
+        registry.add("APP_LLM_API_KEY", () -> "smoke-test-chat-key");
+        registry.add("EMBEDDING_API_KEY", () -> "smoke-test-embedding-key");
     }
 
     @Autowired
