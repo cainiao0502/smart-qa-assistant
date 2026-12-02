@@ -75,6 +75,7 @@ public class AgentRunStore {
         entity.setStepIndex(step.getStepIndex());
         entity.setStepType(step.getStepType());
         entity.setToolName(step.getToolName());
+        entity.setToolCallId(truncateCallId(step.getToolCallId()));
         entity.setArgumentsJson(toJsonObject(step.getArguments()));
         entity.setReason(step.getReason());
         entity.setObservationSummary(step.getObservationSummary());
@@ -246,5 +247,13 @@ public class AgentRunStore {
 
     private String toJsonObject(Map<String, Object> arguments) {
         return arguments == null ? "{}" : JsonUtils.toJson(arguments);
+    }
+
+    private String truncateCallId(String toolCallId) {
+        if (!StringUtils.hasText(toolCallId)) {
+            return null;
+        }
+        String trimmed = toolCallId.trim();
+        return trimmed.length() <= 64 ? trimmed : trimmed.substring(0, 64);
     }
 }

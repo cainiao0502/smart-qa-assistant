@@ -13,6 +13,7 @@ public class AgentStep {
     private Integer stepIndex;
     private String stepType;
     private String toolName;
+    private String toolCallId;
     private Map<String, Object> arguments;
     private String reason;
     private String observationSummary;

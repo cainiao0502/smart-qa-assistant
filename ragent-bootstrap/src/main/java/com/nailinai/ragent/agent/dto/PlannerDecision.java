@@ -66,4 +66,8 @@ public class PlannerDecision {
     public String getTaskKey() {
         return currentAction == null ? null : currentAction.getTaskKey();
     }
+
+    public String getCallId() {
+        return currentAction == null ? null : currentAction.getCallId();
+    }
 }

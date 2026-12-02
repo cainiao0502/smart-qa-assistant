@@ -81,7 +81,8 @@ public class FinalAnswerComposer {
         List<String> toolContexts = runtimeResult.getSupplementalContexts() == null
                 ? List.of()
                 : runtimeResult.getSupplementalContexts().stream().filter(StringUtils::hasText).toList();
-        String documentCatalog = buildDocumentCatalog(request.getKbId());
+        List<Long> kbIds = request.resolvedKbIds();
+        String documentCatalog = buildDocumentCatalog(kbIds);
         // 渐进式披露：这里只带技能目录；模型调 load_skill 的正文已随 supplementalContexts 进入
         String skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
 
@@ -106,7 +107,7 @@ public class FinalAnswerComposer {
                 assembleSupplemental(budget, runtimeResult.getFinalInstruction()),
                 budget.groupText("catalog"),
                 budget.groupText("skill"),
-                request.getKbId() != null
+                !kbIds.isEmpty()
         );
     }
 
@@ -120,7 +121,7 @@ public class FinalAnswerComposer {
         if (!contextBudget.isEnabled()) {
             return PromptBudget.assemble(PromptBudget.Policy.unbounded(), sections);
         }
-        boolean knowledgeBaseEnabled = request.getKbId() != null;
+        boolean knowledgeBaseEnabled = !request.resolvedKbIds().isEmpty();
         String systemPrompt = knowledgeBaseEnabled
                 ? promptBuilder.knowledgeBaseSystemPrompt()
                 : promptBuilder.generalAssistantSystemPrompt();
@@ -162,23 +163,34 @@ public class FinalAnswerComposer {
                 () -> chatClient.streamChat(finalPrompt, onReasoning, onChunk));
     }
 
-    private String buildDocumentCatalog(Long kbId) {
-        if (kbId == null) {
+    private String buildDocumentCatalog(List<Long> kbIds) {
+        if (kbIds == null || kbIds.isEmpty()) {
             return "";
         }
-        List<DocumentResponse> documents = documentService.listByKbId(kbId);
-        if (documents.isEmpty()) {
-            return "当前知识库没有已上传的文档记录。";
-        }
-        return documents.stream()
-                .limit(50)
-                .map(document -> "- %s | type=%s | status=%s | chunks=%s".formatted(
-                        document.getName(),
+        List<String> entries = new ArrayList<>();
+        boolean multiKb = kbIds.size() > 1;
+        for (Long kbId : kbIds) {
+            List<DocumentResponse> documents = documentService.listByKbId(kbId);
+            for (DocumentResponse document : documents) {
+                if (entries.size() >= 50) {
+                    break;
+                }
+                entries.add((multiKb ? "- [kb#%d] %s" : "- %s").formatted(
+                        multiKb ? new Object[]{kbId, document.getName()} : new Object[]{document.getName()})
+                        + " | type=%s | status=%s | chunks=%s".formatted(
                         document.getFileType() == null ? "unknown" : document.getFileType(),
                         document.getStatus() == null ? "unknown" : document.getStatus().name(),
                         document.getChunkCount() == null ? "?" : document.getChunkCount()
-                ))
-                .collect(Collectors.joining("\n"));
+                ));
+            }
+            if (entries.size() >= 50) {
+                break;
+            }
+        }
+        if (entries.isEmpty()) {
+            return "当前知识库没有已上传的文档记录。";
+        }
+        return String.join("\n", entries);
     }
 
     private String renderStepObservations(List<AgentStep> steps) {

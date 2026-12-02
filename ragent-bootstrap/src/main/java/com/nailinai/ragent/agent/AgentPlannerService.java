@@ -8,6 +8,7 @@ import com.nailinai.ragent.config.ContextBudgetProperties;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.entity.DocumentChunk;
+import com.nailinai.ragent.framework.util.JsonUtils;
 import com.nailinai.ragent.framework.util.TextTruncator;
 import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import com.nailinai.ragent.infra.chat.ChatClient;
@@ -164,11 +165,8 @@ public class AgentPlannerService {
         String systemPrompt = buildSystemPrompt();
         // 工具声明也要占窗口：schema 多了以后能占几千 token，漏算会让「预算够用」的判断失真
         List<ToolSpec> toolSpecs = buildToolSpecs(request);
-        String userContent = buildContextBlock(request, history, retrievedChunks, priorSteps, systemPrompt, toolSpecs);
-        List<Map<String, Object>> messages = List.of(
-                Map.of("role", "system", "content", systemPrompt),
-                Map.of("role", "user", "content", userContent)
-        );
+        List<Map<String, Object>> messages = buildPlannerMessages(
+                request, history, retrievedChunks, priorSteps, systemPrompt, toolSpecs);
 
         // planner 输出只是一个工具调用决策，2048 足够容纳 submit_plan 的完整 JSON；
         // 上限同时是失控止损闸——并让 isTruncatedWithToolCalls 的截断防护真正可能触发
@@ -177,7 +175,7 @@ public class AgentPlannerService {
                 ? chatClient.chat(llmRequest)
                 : telemetry.traceChat(chatClient.name(), chatClient.model(), llmRequest,
                         () -> chatClient.chat(llmRequest));
-        logEstimateDeviation(systemPrompt, userContent, toolSpecs, response);
+        logEstimateDeviation(messages, toolSpecs, response);
         PlannerDecision decision = toDecision(response, priorSteps);
         if (decision != null) {
             // 用量随决策一起回传：主循环据此累计「本轮循环花了多少 token」
@@ -193,21 +191,21 @@ public class AgentPlannerService {
      * {@code app.context-budget.safety-ratio} 就是为估算误差留的余量——这个值到底该配多少
      * 不该靠猜。供应商的 usage 是 ground truth，把偏差打出来跑几轮即可按真实分布校准。
      *
-     * <p>估算口径与实际口径都包含 system prompt、工具 schema 与用户消息；供应商的
+     * <p>估算口径与实际口径都包含 system prompt、全量多轮 messages 与工具 schema；供应商的
      * inputTokens 含缓存命中部分（缓存同样占窗口），正是需要比较的对象。
      *
      * <p>只在与估算偏离较大时打 INFO：正常偏差不打日志，避免每次决策刷一行噪声。
      */
-    private void logEstimateDeviation(String systemPrompt,
-                                      String userContent,
+    private void logEstimateDeviation(List<Map<String, Object>> messages,
                                       List<ToolSpec> toolSpecs,
                                       ChatResponse response) {
         if (response == null || response.usage() == null || response.usage().inputTokens() <= 0) {
             return;
         }
-        int estimated = TokenEstimateUtils.estimate(systemPrompt)
-                + TokenEstimateUtils.estimate(userContent)
-                + toolSchemaTokens(toolSpecs);
+        int estimated = estimateMessagesTokens(messages) + toolSchemaTokens(toolSpecs);
+        if (estimated <= 0) {
+            return;
+        }
         int actual = response.usage().inputTokens();
         double ratio = (double) estimated / actual;
         if (ratio < 0.8 || ratio > 1.5) {
@@ -227,7 +225,7 @@ public class AgentPlannerService {
         specs.add(FINISH_SPEC);
 
         List<ToolSpec> businessTools = toolExecutorRegistry.listToolSpecs();
-        if (request.getKbId() == null) {
+        if (request.resolvedKbIds().isEmpty()) {
             // 通用助手模式：直接把知识库工具从声明中摘掉，
             // 比过去「在 prompt 里叮嘱模型不要用」要靠得住。
             businessTools = businessTools.stream()
@@ -241,7 +239,8 @@ public class AgentPlannerService {
     private boolean isKnowledgeTool(String toolName) {
         return "kb_lookup".equals(toolName)
                 || "kb_catalog".equals(toolName)
-                || "document_detail".equals(toolName);
+                || "document_detail".equals(toolName)
+                || "table_query".equals(toolName);
     }
 
     // ------------------------------------------------------------------
@@ -387,6 +386,7 @@ public class AgentPlannerService {
 
         PlannerCurrentAction action = new PlannerCurrentAction();
         action.setAction("tool_call");
+        action.setCallId(call.id());
         action.setTool(call.name());
         action.setArguments(new LinkedHashMap<>(call.arguments()));
         action.setTaskKey(resolveCurrentTaskKey(plan, completedTaskKeys));
@@ -465,7 +465,7 @@ public class AgentPlannerService {
                 Workflow:
                 - On the first decision, call %s to publish a plan with 2 to 5 tasks, AND call your first action tool in the SAME turn (parallel tool calls are supported and expected).
                 - Never call %s on its own: a turn that only submits a plan makes no progress.
-                - Then call action tools (a knowledge tool, an MCP tool, or %s). You may issue SEVERAL INDEPENDENT action tools in the SAME turn — they will all be executed in order and their observations returned together. When a call depends on the result of a previous one, issue it alone and wait for its observation.
+                - Then call action tools (a knowledge tool, an MCP tool, or %s). You may issue SEVERAL INDEPENDENT action tools in the SAME turn — they will all be executed in parallel and their observations returned together in order. When a call depends on the result of a previous one, issue it alone and wait for its observation.
                 - Call %s again only when the plan genuinely needs to change.
 
                 Planning rules:
@@ -478,6 +478,7 @@ public class AgentPlannerService {
                 - Prefer %s only when the retrieved knowledge and previous tool observations are enough for every required task.
                 - Use kb_catalog when the user asks what documents exist in the knowledge base, whether the knowledge base is empty, or when you need an inventory before choosing a document.
                 - Use document_detail after kb_catalog when you need to inspect one specific document more deeply.
+                - Use table_query when the knowledge base contains Excel (.xlsx/.xls) or CSV/TSV files and the user asks to inspect columns, filter rows, rank/sort records, or calculate sums/averages/counts.
                 - For questions like "这个知识库能帮我解决哪些典型问题", "这个库主要覆盖什么内容", or "这个知识库能做什么", do not answer from filenames alone. Inspect 1 to 3 representative documents with document_detail before finishing.
                 - Use kb_lookup when the current retrieved context is too broad or still insufficient.
                 - Use an MCP tool only when the user clearly needs external system data or that tool's capability.
@@ -500,21 +501,75 @@ public class AgentPlannerService {
                 : base + "\n\n<user_memory>\n" + memories + "\n</user_memory>";
     }
 
-    private String buildContextBlock(ChatRequest request,
-                                     List<ChatMessage> history,
-                                     List<DocumentChunk> chunks,
-                                     List<AgentStep> priorSteps,
-                                     String systemPrompt,
-                                     List<ToolSpec> toolSpecs) {
-        int historyLimit = maxHistoryMessages > 0 ? maxHistoryMessages : history.size();
-        String historyText = history.stream()
-                .skip(Math.max(0, history.size() - historyLimit))
+    private List<Map<String, Object>> buildPlannerMessages(ChatRequest request,
+                                                             List<ChatMessage> history,
+                                                             List<DocumentChunk> chunks,
+                                                             List<AgentStep> priorSteps,
+                                                             String systemPrompt,
+                                                             List<ToolSpec> toolSpecs) {
+        String initialUserContent = buildStableInitialContext(
+                request, history, chunks, systemPrompt, toolSpecs);
+
+        List<Map<String, Object>> messages = new ArrayList<>();
+        messages.add(Map.of("role", "system", "content", systemPrompt));
+        messages.add(Map.of("role", "user", "content", initialUserContent));
+
+        if (priorSteps == null || priorSteps.isEmpty()) {
+            return List.copyOf(messages);
+        }
+
+        List<List<Map<String, Object>>> replayTurns = buildReplayTurns(priorSteps);
+        String tailStateContent = buildTailStateMessage(priorSteps, replayTurns);
+
+        int fixedTokens = TokenEstimateUtils.estimate(systemPrompt)
+                + TokenEstimateUtils.estimate(initialUserContent)
+                + TokenEstimateUtils.estimate(tailStateContent)
+                + toolSchemaTokens(toolSpecs);
+        List<List<Map<String, Object>>> fittedTurns = trimReplayTurnsToBudget(replayTurns, fixedTokens);
+
+        for (List<Map<String, Object>> turn : fittedTurns) {
+            messages.addAll(turn);
+        }
+
+        // 若尾条恰好也是回放阶段的用户类消息（如最新一条 steering/compaction），合并到同一 user 消息，
+        // 同时保持 M1（初始稳定上下文）绝不被改写以最大化前缀缓存命中率。
+        if (messages.size() > 2) {
+            Map<String, Object> lastMsg = messages.get(messages.size() - 1);
+            if ("user".equals(lastMsg.get("role"))) {
+                Map<String, Object> merged = new LinkedHashMap<>(lastMsg);
+                merged.put("content", String.valueOf(lastMsg.get("content")) + "\n\n" + tailStateContent);
+                messages.set(messages.size() - 1, Map.copyOf(merged));
+                return List.copyOf(messages);
+            }
+        }
+
+        messages.add(Map.of("role", "user", "content", tailStateContent));
+        return List.copyOf(messages);
+    }
+
+    /**
+     * 构造跨轮次完全不变的初始用户上下文（Message 1）。
+     *
+     * <p>只包含本轮固定的背景信息（模式提示、日期、历史对话、问题、初检切片、技能目录）；
+     * 可变的计划状态与步骤观察全部移至其后的原生多轮 {@code assistant/tool} 消息与末尾状态消息，
+     * 从而确保 {@code [system, user(initial)] + tools} 在多轮迭代中字节级一致，最大化 provider 前缀缓存命中率。
+     */
+    private String buildStableInitialContext(ChatRequest request,
+                                             List<ChatMessage> history,
+                                             List<DocumentChunk> chunks,
+                                             String systemPrompt,
+                                             List<ToolSpec> toolSpecs) {
+        List<ChatMessage> safeHistory = history == null ? List.of() : history;
+        int historyLimit = maxHistoryMessages > 0 ? maxHistoryMessages : safeHistory.size();
+        String historyText = safeHistory.stream()
+                .skip(Math.max(0, safeHistory.size() - historyLimit))
                 .map(message -> message.getRole() + ": " + message.getContent())
                 .collect(Collectors.joining("\n"));
 
         // 一片一个段落：超限时丢的是整片引用，而不是把某个切片从中间切断
-        int chunkLimit = maxRetrievalChunks > 0 ? maxRetrievalChunks : chunks.size();
-        List<String> chunkBlocks = chunks.stream()
+        List<DocumentChunk> safeChunks = chunks == null ? List.of() : chunks;
+        int chunkLimit = maxRetrievalChunks > 0 ? maxRetrievalChunks : safeChunks.size();
+        List<String> chunkBlocks = safeChunks.stream()
                 .limit(chunkLimit)
                 .map(chunk -> {
                     String source = chunk.getDocumentName() == null ? "unknown" : chunk.getDocumentName();
@@ -522,17 +577,168 @@ public class AgentPlannerService {
                 })
                 .toList();
 
-        String stepText = priorSteps.stream()
-                .map(step -> "step %d | type=%s | tool=%s | status=%s | reason=%s | observation=%s".formatted(
-                        step.getStepIndex(),
-                        blankAs(step.getStepType(), "-"),
-                        blankAs(step.getToolName(), "-"),
-                        blankAs(step.getStatus(), "-"),
-                        blankAs(step.getReason(), "-"),
-                        blankAs(truncateForContext(step.getObservationSummary()), "-")
-                ))
-                .collect(Collectors.joining("\n"));
+        // 渐进式披露第一层：只注入技能目录（名称+描述），正文由模型按需调 load_skill 加载。
+        String skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
+        if (!StringUtils.hasText(skillContext)) {
+            skillContext = skillRegistry.renderFullSkillCatalog();
+        }
+        String modeHint = request.resolvedKbIds().isEmpty()
+                ? "- General assistant mode: no knowledge base is selected, so knowledge-base tools are not available. For direct coding/writing/planning requests, prefer calling " + TOOL_FINISH + " right away instead of inventing prerequisite tasks.\n"
+                : "";
+        String todayDate = LocalDate.now().toString();
 
+        // 只有「证据类」内容进预算集合；system prompt、提问与工具表计入 reservedInputTokens。
+        List<PromptBudget.Section> sections = new ArrayList<>();
+        if (StringUtils.hasText(historyText)) {
+            sections.add(PromptBudget.Section.of("history", PromptBudget.P_HISTORY, historyText));
+        }
+        for (String block : chunkBlocks) {
+            sections.add(PromptBudget.Section.of("retrieval", PromptBudget.P_RETRIEVAL, block));
+        }
+        if (StringUtils.hasText(skillContext)) {
+            sections.add(PromptBudget.Section.of("skill", PromptBudget.P_SKILL, skillContext));
+        }
+
+        PromptBudget.Result budget = applyContextBudget(
+                systemPrompt,
+                toolSpecs,
+                List.of(modeHint, todayDate, blankAs(request.getQuestion(), "")),
+                sections);
+        String budgetedHistory = budget.groupText("history");
+        String budgetedContext = budget.groupText("retrieval");
+        String budgetedSkills = budget.groupText("skill");
+
+        return """
+                %sToday is %s.
+
+                Conversation history:
+                %s
+
+                User question:
+                %s
+
+                Current retrieved context:
+                %s
+
+                Selected skills:
+                %s""".formatted(
+                modeHint,
+                todayDate,
+                budgetedHistory.isBlank() ? "(empty)" : budgetedHistory,
+                blankAs(request.getQuestion(), ""),
+                budgetedContext.isBlank() ? "(empty)" : budgetedContext,
+                budgetedSkills.isBlank() ? "(none)" : budgetedSkills
+        );
+    }
+
+    /**
+     * 把历史运行步骤映射为 OpenAI 原生多轮消息块（按 turn 为原子单元）：
+     * <ul>
+     *   <li>同 {@code stepIndex} 的 {@code tool_call/guard} 步骤合并为一条 {@code assistant(tool_calls)}
+     *       + 顺序匹配的 N 条 {@code tool(tool_call_id, content)} 消息；</li>
+     *   <li>{@code compaction/steering} 转为语义清晰的 {@code user} 消息；</li>
+     *   <li>{@code plan} 步骤不在中间回放，统一在末尾状态消息展示最新计划。</li>
+     * </ul>
+     */
+    private List<List<Map<String, Object>>> buildReplayTurns(List<AgentStep> priorSteps) {
+        List<List<Map<String, Object>>> turns = new ArrayList<>();
+        int groupSequence = 0;
+        int index = 0;
+        while (index < priorSteps.size()) {
+            AgentStep step = priorSteps.get(index);
+            if (step == null || "plan".equalsIgnoreCase(step.getStepType())) {
+                index++;
+                continue;
+            }
+            String stepType = step.getStepType();
+            if ("compaction".equalsIgnoreCase(stepType)) {
+                turns.add(List.of(Map.of(
+                        "role", "user",
+                        "content", "[Compacted summary of earlier steps]\n" + blankAs(step.getObservationSummary(), "-")
+                )));
+                index++;
+                continue;
+            }
+            if ("steering".equalsIgnoreCase(stepType)) {
+                turns.add(List.of(Map.of(
+                        "role", "user",
+                        "content", "[User steering]\n" + blankAs(step.getObservationSummary(), "-")
+                )));
+                index++;
+                continue;
+            }
+            if (("tool_call".equalsIgnoreCase(stepType) || "guard".equalsIgnoreCase(stepType))
+                    && StringUtils.hasText(step.getToolName())) {
+                List<AgentStep> group = new ArrayList<>();
+                group.add(step);
+                Integer groupStepIndex = step.getStepIndex();
+                index++;
+                while (index < priorSteps.size() && groupStepIndex != null) {
+                    AgentStep next = priorSteps.get(index);
+                    if (next == null
+                            || !groupStepIndex.equals(next.getStepIndex())
+                            || !("tool_call".equalsIgnoreCase(next.getStepType()) || "guard".equalsIgnoreCase(next.getStepType()))
+                            || !StringUtils.hasText(next.getToolName())) {
+                        break;
+                    }
+                    group.add(next);
+                    index++;
+                }
+
+                List<Map<String, Object>> assistantToolCalls = new ArrayList<>(group.size());
+                List<Map<String, Object>> toolMessages = new ArrayList<>(group.size());
+                for (int pos = 0; pos < group.size(); pos++) {
+                    AgentStep item = group.get(pos);
+                    String callId = StringUtils.hasText(item.getToolCallId())
+                            ? item.getToolCallId().trim()
+                            : "call_step_" + (groupStepIndex == null ? 0 : groupStepIndex)
+                                    + "_" + groupSequence + "_" + pos;
+
+                    Map<String, Object> functionNode = new LinkedHashMap<>();
+                    functionNode.put("name", item.getToolName());
+                    functionNode.put("arguments", serializeToolArguments(item.getArguments()));
+
+                    Map<String, Object> callEntry = new LinkedHashMap<>();
+                    callEntry.put("id", callId);
+                    callEntry.put("type", "function");
+                    callEntry.put("function", Map.copyOf(functionNode));
+                    assistantToolCalls.add(Map.copyOf(callEntry));
+
+                    Map<String, Object> toolMsg = new LinkedHashMap<>();
+                    toolMsg.put("role", "tool");
+                    toolMsg.put("tool_call_id", callId);
+                    toolMsg.put("content", formatToolObservation(item));
+                    toolMessages.add(toolMsg);
+                }
+
+                Map<String, Object> assistantMsg = new LinkedHashMap<>();
+                assistantMsg.put("role", "assistant");
+                assistantMsg.put("content", null);
+                assistantMsg.put("tool_calls", List.copyOf(assistantToolCalls));
+
+                List<Map<String, Object>> turnMessages = new ArrayList<>(1 + toolMessages.size());
+                turnMessages.add(assistantMsg);
+                turnMessages.addAll(toolMessages);
+                turns.add(turnMessages);
+                groupSequence++;
+                continue;
+            }
+
+            turns.add(List.of(Map.of(
+                    "role", "user",
+                    "content", "[Recorded step] type=%s | tool=%s | status=%s | observation=%s".formatted(
+                            blankAs(stepType, "-"),
+                            blankAs(step.getToolName(), "-"),
+                            blankAs(step.getStatus(), "-"),
+                            blankAs(truncateForContext(step.getObservationSummary()), "-"))
+            )));
+            index++;
+        }
+        return turns;
+    }
+
+    private String buildTailStateMessage(List<AgentStep> priorSteps,
+                                         List<List<Map<String, Object>>> replayTurns) {
         List<AgentPlanItem> latestPlan = extractLatestPlan(priorSteps);
         Set<String> completedTaskKeys = extractCompletedTaskKeys(priorSteps);
 
@@ -545,93 +751,122 @@ public class AgentPlannerService {
                         blankAs(task.getDescription(), "-")
                 ))
                 .collect(Collectors.joining("\n"));
-
         String completedTaskText = completedTaskKeys.isEmpty()
                 ? "(none)"
                 : String.join(", ", completedTaskKeys);
 
-        // 渐进式披露第一层：只注入技能目录（名称+描述），正文由模型按需调 load_skill 加载。
-        // 用户勾选了技能 → 精选目录；未勾选 → 注入全量目录（否则模型无从发现可执行技能，
-        // 评测 E08 三轮复现：仅靠工具描述引导，模型不会主动调用技能工具）
-        String skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
-        if (!StringUtils.hasText(skillContext)) {
-            skillContext = skillRegistry.renderFullSkillCatalog();
+        StringBuilder tail = new StringBuilder();
+        tail.append("Current runtime state:\n");
+        tail.append("Existing plan:\n").append(latestPlanText).append("\n\n");
+        tail.append("Completed task keys:\n").append(completedTaskText);
+        if (replayTurns.isEmpty() && !latestPlan.isEmpty()) {
+            tail.append("\n\nThe plan has been updated without executing an action tool yet; invoke the next action tool or finish as appropriate.");
         }
-        String modeHint = request.getKbId() == null
-                ? "- General assistant mode: no knowledge base is selected, so knowledge-base tools are not available. For direct coding/writing/planning requests, prefer calling " + TOOL_FINISH + " right away instead of inventing prerequisite tasks.\n"
-                : "";
+        return tail.toString();
+    }
 
-        // 只有「证据类」内容进预算集合。system prompt、提问、既有计划、已完成任务键与
-        // 工具表都不参与分配——planner 丢了自己的计划或工具表就无法继续决策，
-        // 裁它们比裁证据危险得多，故一律作为已占用窗口计入 reservedInputTokens。
-        List<PromptBudget.Section> sections = new ArrayList<>();
-        if (StringUtils.hasText(historyText)) {
-            sections.add(PromptBudget.Section.of("history", PromptBudget.P_HISTORY, historyText));
+    private List<List<Map<String, Object>>> trimReplayTurnsToBudget(List<List<Map<String, Object>>> replayTurns,
+                                                                      int fixedTokens) {
+        if (replayTurns.isEmpty() || contextBudget == null || !contextBudget.isEnabled()) {
+            return replayTurns;
         }
-        for (String block : chunkBlocks) {
-            sections.add(PromptBudget.Section.of("retrieval", PromptBudget.P_RETRIEVAL, block));
-        }
-        if (StringUtils.hasText(skillContext)) {
-            sections.add(PromptBudget.Section.of("skill", PromptBudget.P_SKILL, skillContext));
-        }
-        if (StringUtils.hasText(stepText)) {
-            sections.add(PromptBudget.Section.of("steps", PromptBudget.P_STEPS, stepText));
+        int totalBudget = contextBudget.policy(fixedTokens + TEMPLATE_OVERHEAD_TOKENS).budgetTokens();
+        if (totalBudget <= 0) {
+            return List.of(List.of(Map.of(
+                    "role", "user",
+                    "content", "[Omitted %d earlier turn(s) due to context budget]".formatted(replayTurns.size())
+            )));
         }
 
-        PromptBudget.Result budget = applyContextBudget(
-                systemPrompt,
-                toolSpecs,
-                List.of(modeHint, latestPlanText, completedTaskText, request.getQuestion()),
-                sections);
-        String budgetedHistory = budget.groupText("history");
-        String budgetedContext = budget.groupText("retrieval");
-        String budgetedSkills = budget.groupText("skill");
-        String budgetedSteps = budget.groupText("steps");
+        int usedTokens = 0;
+        int startIndex = replayTurns.size();
+        for (int idx = replayTurns.size() - 1; idx >= 0; idx--) {
+            int turnTokens = estimateTurnTokens(replayTurns.get(idx));
+            if (startIndex < replayTurns.size() && usedTokens + turnTokens > totalBudget) {
+                break;
+            }
+            usedTokens += turnTokens;
+            startIndex = idx;
+            if (usedTokens >= totalBudget) {
+                break;
+            }
+        }
 
-        return """
-                %s\
-                Today is %s.
+        List<List<Map<String, Object>>> kept = new ArrayList<>();
+        if (startIndex > 0) {
+            kept.add(List.of(Map.of(
+                    "role", "user",
+                    "content", "[Omitted %d earlier turn(s) due to context budget]".formatted(startIndex)
+            )));
+            log.warn("Planner replay turns trimmed by context budget: omittedTurns={}, keptTurns={}, budgetTokens={}",
+                    startIndex, replayTurns.size() - startIndex, totalBudget);
+        }
+        for (int idx = startIndex; idx < replayTurns.size(); idx++) {
+            kept.add(replayTurns.get(idx));
+        }
+        return kept;
+    }
 
-                Conversation history:
-                %s
+    private String serializeToolArguments(Map<String, Object> arguments) {
+        if (arguments == null || arguments.isEmpty()) {
+            return "{}";
+        }
+        Map<String, Object> filtered = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : arguments.entrySet()) {
+            if (!"taskKey".equals(entry.getKey())) {
+                filtered.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return JsonUtils.toJson(filtered);
+    }
 
-                User question:
-                %s
+    private String formatToolObservation(AgentStep step) {
+        String observation = blankAs(truncateForContext(step.getObservationSummary()), "-");
+        if ("guard".equalsIgnoreCase(step.getStepType())) {
+            return "[BLOCKED BY POLICY | status=" + blankAs(step.getStatus(), "SKIPPED") + "] " + observation;
+        }
+        return "[status=" + blankAs(step.getStatus(), "SUCCESS") + "] " + observation;
+    }
 
-                Current retrieved context:
-                %s
+    private int estimateTurnTokens(List<Map<String, Object>> turn) {
+        int tokens = 0;
+        for (Map<String, Object> msg : turn) {
+            tokens += estimateMessageTokens(msg);
+        }
+        return tokens;
+    }
 
-                Selected skills:
-                %s
+    private int estimateMessagesTokens(List<Map<String, Object>> messages) {
+        if (messages == null) {
+            return 0;
+        }
+        int tokens = 0;
+        for (Map<String, Object> msg : messages) {
+            tokens += estimateMessageTokens(msg);
+        }
+        return tokens;
+    }
 
-                Existing plan:
-                %s
-
-                Completed task keys:
-                %s
-
-                Previous agent steps:
-                %s
-                """.formatted(
-                modeHint,
-                LocalDate.now(),
-                budgetedHistory.isBlank() ? "(empty)" : budgetedHistory,
-                request.getQuestion(),
-                budgetedContext.isBlank() ? "(empty)" : budgetedContext,
-                budgetedSkills.isBlank() ? "(none)" : budgetedSkills,
-                latestPlanText,
-                completedTaskText,
-                budgetedSteps.isBlank() ? "(empty)" : budgetedSteps
-        );
+    private int estimateMessageTokens(Map<String, Object> msg) {
+        if (msg == null) {
+            return 0;
+        }
+        int tokens = 4;
+        Object content = msg.get("content");
+        if (content instanceof String text) {
+            tokens += TokenEstimateUtils.estimate(text);
+        }
+        Object toolCalls = msg.get("tool_calls");
+        if (toolCalls != null) {
+            tokens += TokenEstimateUtils.estimate(JsonUtils.toJson(toolCalls));
+        }
+        return tokens;
     }
 
     /**
-     * 按上下文预算装配 planner 上下文的可裁段落。
+     * 按上下文预算装配 planner 初始上下文的可裁段落。
      *
-     * <p>与回答链路共用 {@link PromptBudget}：两处若各留一套硬编码上限，调参时无法推理
-     * 「改了这个数会影响哪条链路」——这正是本轮改造要消除的问题。
-     *
-     * @param fixedParts 不参与分配但占窗口的固定文本（模式提示 / 既有计划 / 已完成任务键 / 提问）
+     * @param fixedParts 不参与分配但占窗口的固定文本（模式提示 / 日期 / 用户提问）
      */
     private PromptBudget.Result applyContextBudget(String systemPrompt,
                                                    List<ToolSpec> toolSpecs,

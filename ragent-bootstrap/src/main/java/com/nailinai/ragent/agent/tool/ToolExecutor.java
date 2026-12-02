@@ -43,6 +43,14 @@ public interface ToolExecutor {
         return objectSchema(Map.of(), List.of());
     }
 
+    /**
+     * 可选：声明该工具单次执行的最小超时毫秒数（返回 <= 0 表示沿用运行时默认 toolTimeoutMs）。
+     * 子代理等多轮嵌套工具可覆盖该方法，避免被外层默认工具超时提前掐断。
+     */
+    default long getExecutionTimeoutMs() {
+        return 0L;
+    }
+
     ToolExecutionResult execute(Map<String, Object> arguments, ToolContext context);
 
     // ------------------------------------------------------------------

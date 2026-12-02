@@ -17,4 +17,6 @@ public class ToolExecutionResult {
     private List<ReferenceChunkResponse> references;
     private Object rawResult;
     private String observation;
+    /** 子代理/嵌套调用消耗的 token 用量（由运行时累加进父 run，不重复计算墙钟耗时） */
+    private RunUsage childUsage;
 }

@@ -3,8 +3,10 @@ package com.nailinai.ragent.agent.tool;
 import com.nailinai.ragent.agent.AgentRunStore;
 import com.nailinai.ragent.agent.AgentRuntimeListener;
 import com.nailinai.ragent.agent.AgentRuntimeService;
+import com.nailinai.ragent.agent.ApprovalOutcome;
 import com.nailinai.ragent.agent.FinalAnswerComposer;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
+import com.nailinai.ragent.agent.dto.ApprovalRequest;
 import com.nailinai.ragent.agent.dto.ToolContext;
 import com.nailinai.ragent.agent.dto.ToolExecutionResult;
 import com.nailinai.ragent.dto.request.ChatRequest;
@@ -12,6 +14,7 @@ import com.nailinai.ragent.dto.response.RetrievalResult;
 import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -51,6 +54,8 @@ public class SubAgentToolExecutor implements ToolExecutor {
     private final AgentRunStore agentRunStore;
     private final int maxDepth;
     private final int maxSteps;
+    /** 子代理独立超时（默认 180s），避免被父工具默认 60s 超时提前截断 */
+    private long subagentTimeoutMs = 180_000L;
 
     public SubAgentToolExecutor(AgentRuntimeService agentRuntimeService,
                                 FinalAnswerComposer finalAnswerComposer,
@@ -62,6 +67,16 @@ public class SubAgentToolExecutor implements ToolExecutor {
         this.agentRunStore = agentRunStore;
         this.maxDepth = Math.max(1, maxDepth);
         this.maxSteps = Math.max(1, maxSteps);
+    }
+
+    @Autowired(required = false)
+    public void setSubagentTimeoutMs(@Value("${app.agent.subagent.timeout-ms:180000}") long subagentTimeoutMs) {
+        this.subagentTimeoutMs = Math.max(10_000L, subagentTimeoutMs);
+    }
+
+    @Override
+    public long getExecutionTimeoutMs() {
+        return subagentTimeoutMs;
     }
 
     @Override
@@ -124,11 +139,12 @@ public class SubAgentToolExecutor implements ToolExecutor {
                 .build();
 
         long startTime = System.currentTimeMillis();
+        AgentRuntimeListener childListener = createBridgedListener(context == null ? null : context.getRuntimeListener());
         AgentRuntimeResult runtimeResult = agentRuntimeService.run(
                 childRequest,
                 List.of(),
                 childRetrieval,
-                AgentRuntimeListener.NOOP,
+                childListener,
                 null,
                 new AgentRuntimeService.RunOptions(childMaxSteps, parentRunId, rootRunId, depth + 1));
 
@@ -154,7 +170,36 @@ public class SubAgentToolExecutor implements ToolExecutor {
                 .observation(observation)
                 .supplementalContext(answer)
                 .references(runtimeResult.getReferences())
+                .childUsage(runtimeResult.getUsage())
                 .build();
+    }
+
+    /**
+     * 桥接子代理监听器到父代理：
+     * 透传工具结果进度与高风险工具人工审批通道，同时屏蔽子 run 的计划变更/完成事件以免覆盖父级 UI 状态。
+     */
+    private AgentRuntimeListener createBridgedListener(AgentRuntimeListener parentListener) {
+        if (parentListener == null || parentListener == AgentRuntimeListener.NOOP) {
+            return AgentRuntimeListener.NOOP;
+        }
+        return new AgentRuntimeListener() {
+            @Override
+            public void onToolResult(ToolCallTraceResponse trace) {
+                if (trace != null) {
+                    parentListener.onToolResult(trace);
+                }
+            }
+
+            @Override
+            public boolean supportsApproval() {
+                return parentListener.supportsApproval();
+            }
+
+            @Override
+            public ApprovalOutcome requestApproval(ApprovalRequest request) {
+                return parentListener.requestApproval(request);
+            }
+        };
     }
 
     private ChatRequest buildChildRequest(String goal, String parentRunId, ChatRequest parentRequest) {

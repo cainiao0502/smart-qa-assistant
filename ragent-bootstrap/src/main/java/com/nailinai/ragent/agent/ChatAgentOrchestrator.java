@@ -1,38 +1,54 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.dto.AgentPlanItem;
+import com.nailinai.ragent.agent.dto.AgentRun;
 import com.nailinai.ragent.agent.dto.AgentRunState;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
 import com.nailinai.ragent.agent.dto.AgentStep;
+import com.nailinai.ragent.agent.dto.RunUsage;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.dto.response.ReferenceChunkResponse;
 import com.nailinai.ragent.dto.response.RetrievalResult;
 import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.chat.service.RetrievalService;
+import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.user.context.UserIdHolder;
+import com.nailinai.ragent.util.ReferenceUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 聊天链路上的 Agent 编排器。
  *
- * <p>职责：检索 → 交给 {@link AgentRuntimeService} 跑多步循环 → 用 {@link FinalAnswerComposer}
- * 组装最终回答提示词。
+ * <p>职责：检索 → 自适应快路径直答或交给 {@link AgentRuntimeService} 跑多步循环 → 用
+ * {@link FinalAnswerComposer} 组装最终回答提示词。</p>
  *
  * <p>历史说明：本类曾包含一条「单轮工具规划」链路（{@code decideToolPlan} 及其年份正则归一逻辑），
- * 那是 v2.1 之前的遗留实现，在引入多步 Agent Runtime 后已无调用方，于本次改造中删除。
+ * 那是 v2.1 之前的遗留实现，在引入多步 Agent Runtime 后已无调用方，于本次改造中删除。</p>
  */
 @Component
 public class ChatAgentOrchestrator {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatAgentOrchestrator.class);
 
     private final RetrievalService retrievalService;
     private final AgentRuntimeService agentRuntimeService;
     private final FinalAnswerComposer finalAnswerComposer;
     private final int defaultTopK;
     private final double defaultScoreThreshold;
+    private AdaptiveRagPolicy adaptiveRagPolicy;
+    private AgentRunStore agentRunStore;
+    private GenAiTelemetry telemetry;
 
     public ChatAgentOrchestrator(RetrievalService retrievalService,
                                  AgentRuntimeService agentRuntimeService,
@@ -46,12 +62,122 @@ public class ChatAgentOrchestrator {
         this.defaultScoreThreshold = Math.max(0.0, Math.min(1.0, 1 - referenceDistanceThreshold));
     }
 
+    @Autowired(required = false)
+    public void setAdaptiveRagPolicy(AdaptiveRagPolicy adaptiveRagPolicy) {
+        this.adaptiveRagPolicy = adaptiveRagPolicy;
+    }
+
+    @Autowired(required = false)
+    public void setAgentRunStore(AgentRunStore agentRunStore) {
+        this.agentRunStore = agentRunStore;
+    }
+
+    @Autowired(required = false)
+    public void setTelemetry(GenAiTelemetry telemetry) {
+        this.telemetry = telemetry;
+    }
+
     public RetrievalResult retrieve(ChatRequest request) {
         return retrievalService.retrieve(request, defaultTopK, defaultScoreThreshold);
     }
 
     public ToolOrchestrationResult prepare(ChatRequest request, List<ChatMessage> history, RetrievalResult retrievalResult) {
         return prepare(request, history, retrievalResult, AgentRuntimeListener.NOOP, null);
+    }
+
+    /**
+     * 自适应 KB 问答入口：高置信单跳检索命中直接跳过 Planner 循环直出回答；否则进入完整 AgentRuntime 循环。
+     */
+    public ToolOrchestrationResult prepareAdaptive(ChatRequest request,
+                                                   List<ChatMessage> history,
+                                                   RetrievalResult retrievalResult,
+                                                   AgentRuntimeListener listener,
+                                                   AtomicBoolean cancelSignal) {
+        if (adaptiveRagPolicy != null && adaptiveRagPolicy.shouldUseFastPath(request, retrievalResult)) {
+            return prepareFastPath(request, history, retrievalResult,
+                    listener == null ? AgentRuntimeListener.NOOP : listener);
+        }
+        return prepare(request, history, retrievalResult, listener, cancelSignal);
+    }
+
+    private ToolOrchestrationResult prepareFastPath(ChatRequest request,
+                                                    List<ChatMessage> history,
+                                                    RetrievalResult retrievalResult,
+                                                    AgentRuntimeListener listener) {
+        long startMs = System.currentTimeMillis();
+        String runId = "run_" + UUID.randomUUID().toString().replace("-", "");
+        LocalDateTime now = LocalDateTime.now();
+        Long primaryKbId = request.primaryKbId();
+        GenAiTelemetry.SpanHandle span = telemetry == null
+                ? null
+                : telemetry.startAgentRunSpan(request.getSessionId(), primaryKbId);
+        boolean runPersisted = false;
+        try {
+            AgentRun initialRun = AgentRun.builder()
+                    .runId(runId)
+                    .sessionId(request.getSessionId())
+                    .kbId(primaryKbId)
+                    .userGoal(request.getQuestion())
+                    .ownerUserId(UserIdHolder.get())
+                    .traceId(telemetry == null ? null : telemetry.currentTraceId())
+                    .status("RUNNING")
+                    .createdAt(now)
+                    .updatedAt(now)
+                    .build();
+            if (agentRunStore != null) {
+                agentRunStore.createRun(initialRun);
+                runPersisted = true;
+            }
+            listener.onRunCreated(initialRun);
+
+            List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(
+                    retrievalResult.getChunks(), List.of());
+            AgentRun finishedRun = AgentRun.builder()
+                    .runId(runId)
+                    .sessionId(initialRun.getSessionId())
+                    .kbId(initialRun.getKbId())
+                    .userGoal(initialRun.getUserGoal())
+                    .ownerUserId(initialRun.getOwnerUserId())
+                    .traceId(initialRun.getTraceId())
+                    .status("SUCCESS")
+                    .createdAt(now)
+                    .updatedAt(LocalDateTime.now())
+                    .build();
+
+            RunUsage usage = new RunUsage(0, 0, 0, 0, 0,
+                    Math.max(1L, System.currentTimeMillis() - startMs), BigDecimal.ZERO);
+
+            AgentRuntimeResult fastResult = AgentRuntimeResult.builder()
+                    .run(finishedRun)
+                    .plan(List.of())
+                    .completedTaskKeys(List.of())
+                    .steps(List.of())
+                    .toolCalls(List.of())
+                    .references(references)
+                    .retrievalResult(retrievalResult)
+                    .supplementalContexts(List.of())
+                    .answerMode("rag_fast")
+                    .usage(usage)
+                    .build();
+
+            ToolOrchestrationResult orchestrated = toOrchestrationResult(request, history, fastResult);
+            log.info("Adaptive RAG fast-path activated: runId={}, chunks={}, kbIds={}",
+                    runId, retrievalResult.getChunks().size(), request.resolvedKbIds());
+            return orchestrated;
+        } catch (RuntimeException ex) {
+            if (runPersisted) {
+                try {
+                    agentRunStore.completeRun(runId, "FAILED", null);
+                } catch (RuntimeException persistEx) {
+                    ex.addSuppressed(persistEx);
+                }
+            }
+            throw ex;
+        } finally {
+            if (span != null) {
+                span.close();
+            }
+        }
     }
 
     public ToolOrchestrationResult prepare(ChatRequest request,

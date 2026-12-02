@@ -1,5 +1,6 @@
 package com.nailinai.ragent.agent.dto;
 
+import com.nailinai.ragent.agent.AgentRuntimeListener;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.entity.DocumentChunk;
@@ -21,4 +22,6 @@ public class ToolContext {
     private String rootRunId;
     /** 0 = 顶层运行；子代理每深一层 +1，用于抑制无限递归 */
     private int depth;
+    /** 父级运行时监听器（可选）：供子代理透传进度轨迹与人工审批交互 */
+    private AgentRuntimeListener runtimeListener;
 }

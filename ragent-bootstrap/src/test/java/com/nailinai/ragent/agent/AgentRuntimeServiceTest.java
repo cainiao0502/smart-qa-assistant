@@ -28,6 +28,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -402,6 +403,129 @@ class AgentRuntimeServiceTest {
         assertThat(result.getRun().getStatus()).isEqualTo("SUCCESS");
         assertThat(result.getToolCalls()).isEmpty();
         assertThat(result.getSteps()).noneMatch(step -> "tool_call".equals(step.getStepType()));
+    }
+
+    @Test
+    @DisplayName("同响应多工具真正并发执行：总耗时显著低于串行之和，保持 UserIdHolder 与原序结果")
+    void parallelToolCalls_shouldExecuteConcurrentlyAndPreserveOrderAndUserId() {
+        PlannerDecision multiDecision = toolCallDecision("task_1", "slow_a", Map.of());
+        multiDecision.getCurrentAction().setCallId("call_slow_a");
+        multiDecision.setAdditionalToolCalls(List.of(
+                com.nailinai.ragent.infra.chat.ToolCall.of("call_slow_b", "slow_b", Map.of())));
+        PlannerDecision finishDecision = finishDecision("task_final", "完成", planOf("task_final"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList()))
+                .thenReturn(multiDecision, finishDecision);
+
+        List<Long> observedUsers = new CopyOnWriteArrayList<>();
+
+        ToolExecutor slowA = mock(ToolExecutor.class);
+        when(slowA.getToolName()).thenReturn("slow_a");
+        when(slowA.execute(anyMap(), any())).thenAnswer(invocation -> {
+            observedUsers.add(UserIdHolder.get());
+            Thread.sleep(300);
+            return ToolExecutionResult.builder()
+                    .trace(ToolCallTraceResponse.builder()
+                            .toolName("slow_a").displayName("Slow A").source("builtin")
+                            .status("SUCCESS").summary("a ok").durationMs(300L).build())
+                    .summary("a ok")
+                    .build();
+        });
+        when(toolExecutorRegistry.getRequired("slow_a")).thenReturn(slowA);
+
+        ToolExecutor slowB = mock(ToolExecutor.class);
+        when(slowB.getToolName()).thenReturn("slow_b");
+        when(slowB.execute(anyMap(), any())).thenAnswer(invocation -> {
+            observedUsers.add(UserIdHolder.get());
+            Thread.sleep(300);
+            return ToolExecutionResult.builder()
+                    .trace(ToolCallTraceResponse.builder()
+                            .toolName("slow_b").displayName("Slow B").source("builtin")
+                            .status("SUCCESS").summary("b ok").durationMs(300L).build())
+                    .summary("b ok")
+                    .build();
+        });
+        when(toolExecutorRegistry.getRequired("slow_b")).thenReturn(slowB);
+
+        UserIdHolder.set(99L);
+        long start = System.currentTimeMillis();
+        AgentRuntimeResult result;
+        try {
+            result = service.run(buildRequest(), List.of(), buildRetrievalResult());
+        } finally {
+            UserIdHolder.clear();
+        }
+        long elapsed = System.currentTimeMillis() - start;
+
+        assertThat(result.getRun().getStatus()).isEqualTo("SUCCESS");
+        assertThat(elapsed).isLessThan(550L);
+        assertThat(observedUsers).containsExactlyInAnyOrder(99L, 99L);
+        assertThat(result.getToolCalls()).extracting(ToolCallTraceResponse::getToolName)
+                .containsExactly("slow_a", "slow_b");
+        List<AgentStep> toolSteps = result.getSteps().stream()
+                .filter(step -> "tool_call".equals(step.getStepType()))
+                .toList();
+        assertThat(toolSteps).hasSize(2);
+        assertThat(toolSteps.get(0).getToolCallId()).isEqualTo("call_slow_a");
+        assertThat(toolSteps.get(1).getToolCallId()).isEqualTo("call_slow_b");
+    }
+
+    @Test
+    @DisplayName("同响应多工具遇到单任务预算上限：仅放行预算内的首个调用，后续超额调用被守卫拦截")
+    void parallelToolCalls_shouldRespectPerTaskBudgetHookSequentiallyInPreparePhase() {
+        service.setTurnHooks(List.of(new PerTaskToolBudgetHook(1)));
+
+        PlannerDecision multiDecision = toolCallDecision("task_1", "kb_lookup", Map.of("query", "q1"));
+        multiDecision.setAdditionalToolCalls(List.of(
+                com.nailinai.ragent.infra.chat.ToolCall.of("call_2", "kb_catalog", Map.of())));
+        PlannerDecision finishDecision = finishDecision("task_final", "综合回答", planOf("task_final"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList()))
+                .thenReturn(multiDecision, finishDecision);
+
+        ToolExecutor lookupExecutor = mock(ToolExecutor.class);
+        when(lookupExecutor.getToolName()).thenReturn("kb_lookup");
+        when(lookupExecutor.execute(anyMap(), any())).thenReturn(
+                ToolExecutionResult.builder().summary("lookup ok").build());
+        when(toolExecutorRegistry.getRequired("kb_lookup")).thenReturn(lookupExecutor);
+
+        AgentRuntimeResult result = service.run(buildRequest(), List.of(), buildRetrievalResult());
+
+        assertThat(result.getSteps())
+                .anyMatch(step -> "tool_call".equals(step.getStepType())
+                        && "kb_lookup".equals(step.getToolName())
+                        && "SUCCESS".equals(step.getStatus()));
+        assertThat(result.getSteps())
+                .anyMatch(step -> "guard".equals(step.getStepType())
+                        && "kb_catalog".equals(step.getToolName())
+                        && "SKIPPED".equals(step.getStatus()));
+    }
+
+    @Test
+    @DisplayName("子代理 token 用量汇总进父运行 RunUsage，且工具独立超时可覆盖默认值")
+    void childUsage_shouldRollUpIntoParentRunUsage() {
+        PlannerDecision subDecision = toolCallDecision("task_1", "spawn_subagent", Map.of("goal", "子任务"));
+        PlannerDecision finishDecision = finishDecision("task_final", "综合回答", planOf("task_final"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList()))
+                .thenReturn(subDecision, finishDecision);
+
+        ToolExecutor subExecutor = mock(ToolExecutor.class);
+        when(subExecutor.getToolName()).thenReturn("spawn_subagent");
+        when(subExecutor.getExecutionTimeoutMs()).thenReturn(180_000L);
+        when(subExecutor.execute(anyMap(), any())).thenReturn(
+                ToolExecutionResult.builder()
+                        .summary("子代理完成")
+                        .observation("子代理结论")
+                        .childUsage(new com.nailinai.ragent.agent.dto.RunUsage(3, 400, 120, 200, 10, 5000L))
+                        .build());
+        when(toolExecutorRegistry.getRequired("spawn_subagent")).thenReturn(subExecutor);
+
+        AgentRuntimeResult result = service.run(buildRequest(), List.of(), buildRetrievalResult());
+
+        assertThat(result.getRun().getStatus()).isEqualTo("SUCCESS");
+        assertThat(result.getUsage().llmCalls()).isEqualTo(5); // 2 parent planner + 3 child
+        assertThat(result.getUsage().inputTokens()).isEqualTo(400);
+        assertThat(result.getUsage().outputTokens()).isEqualTo(120);
+        assertThat(result.getUsage().cachedTokens()).isEqualTo(200);
+        assertThat(result.getUsage().reasoningTokens()).isEqualTo(10);
     }
 
     private ChatRequest buildRequest() {

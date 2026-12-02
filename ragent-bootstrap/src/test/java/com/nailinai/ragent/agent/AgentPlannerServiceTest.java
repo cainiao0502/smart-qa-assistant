@@ -25,6 +25,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -170,6 +171,7 @@ class AgentPlannerServiceTest {
     void generalAssistantMode_shouldNotExposeKnowledgeTools() {
         when(toolExecutorRegistry.listToolSpecs()).thenReturn(List.of(
                 ToolSpec.of("kb_lookup", "知识库检索", Map.of()),
+                ToolSpec.of("table_query", "表格查询", Map.of()),
                 ToolSpec.of("mcp_search", "外部检索", Map.of())
         ));
         when(chatClient.chat(any(LlmRequest.class))).thenReturn(new ChatResponse("ok", "test-provider"));
@@ -183,7 +185,7 @@ class AgentPlannerServiceTest {
         List<String> toolNames = captor.getValue().tools().stream().map(ToolSpec::name).toList();
         assertThat(toolNames)
                 .contains("mcp_search")
-                .doesNotContain("kb_lookup");
+                .doesNotContain("kb_lookup", "table_query");
     }
 
     @Test
@@ -254,9 +256,105 @@ class AgentPlannerServiceTest {
 
         assertThat(decision.shouldCallTool()).isTrue();
         assertThat(decision.getTool()).isEqualTo("kb_catalog");
+        assertThat(decision.getCallId()).isEqualTo("call_1");
         assertThat(decision.getReason()).contains("document_detail");
         assertThat(decision.getAdditionalToolCalls()).hasSize(1);
         assertThat(decision.getAdditionalToolCalls().get(0).name()).isEqualTo("document_detail");
+    }
+
+    @Test
+    @DisplayName("原生多轮协议：保持前两段消息字节一致以命中前缀缓存，并正确配对同轮并行 assistant/tool 消息")
+    @SuppressWarnings("unchecked")
+    void nativeMultiTurnMessages_shouldPreserveStablePrefixAndPairParallelTools() {
+        when(chatClient.chat(any(LlmRequest.class))).thenReturn(new ChatResponse(
+                null,
+                "test-provider",
+                List.of(ToolCall.of("call_fin", "finish", Map.of("taskKey", "task_final"))),
+                "tool_calls"
+        ));
+
+        ChatRequest request = buildRequest();
+        DocumentChunk chunk = new DocumentChunk();
+        chunk.setDocumentName("guide.md");
+        chunk.setChunkIndex(0);
+        chunk.setChunkText("安装步骤");
+
+        // Turn 1：无历史步骤
+        planner.decide(request, List.of(), List.of(chunk), List.of());
+
+        // Turn 2：含计划、同 stepIndex 并行两次工具调用、以及一次 steering
+        AgentStep planStep = AgentStep.builder()
+                .stepIndex(0)
+                .stepType("plan")
+                .arguments(Map.of("tasks", List.of(
+                        Map.of("key", "task_1", "title", "查文档"),
+                        Map.of("key", "task_final", "title", "总结"))))
+                .build();
+        AgentStep toolStep1 = AgentStep.builder()
+                .stepIndex(1)
+                .stepType("tool_call")
+                .toolName("kb_catalog")
+                .toolCallId("call_a")
+                .arguments(Map.of("taskKey", "task_1"))
+                .status("SUCCESS")
+                .observationSummary("目录内容")
+                .build();
+        AgentStep toolStep2 = AgentStep.builder()
+                .stepIndex(1)
+                .stepType("tool_call")
+                .toolName("kb_lookup")
+                .toolCallId("call_b")
+                .arguments(Map.of("query", "安装", "taskKey", "task_1"))
+                .status("SUCCESS")
+                .observationSummary("检索结果")
+                .build();
+        AgentStep steeringStep = AgentStep.builder()
+                .stepIndex(2)
+                .stepType("steering")
+                .observationSummary("请补充端口配置")
+                .status("INFO")
+                .build();
+
+        planner.decide(request, List.of(), List.of(chunk), List.of(planStep, toolStep1, toolStep2, steeringStep));
+
+        ArgumentCaptor<LlmRequest> captor = ArgumentCaptor.forClass(LlmRequest.class);
+        verify(chatClient, times(2)).chat(captor.capture());
+
+        List<Map<String, Object>> turn1Messages = captor.getAllValues().get(0).messages();
+        List<Map<String, Object>> turn2Messages = captor.getAllValues().get(1).messages();
+
+        // system + 初始 user 前缀完全一致，不因计划/步骤变化破坏 prompt cache
+        assertThat(turn1Messages).hasSize(2);
+        assertThat(turn2Messages.get(0)).isEqualTo(turn1Messages.get(0));
+        assertThat(turn2Messages.get(1)).isEqualTo(turn1Messages.get(1));
+        assertThat(String.valueOf(turn1Messages.get(1).get("content")))
+                .doesNotContain("Existing plan:")
+                .doesNotContain("Previous agent steps:");
+
+        // Turn 2 回放：assistant(2 calls) + 2 条 tool + 合并了 steering 的尾条 user 状态
+        assertThat(turn2Messages).hasSize(6);
+        Map<String, Object> assistantMsg = turn2Messages.get(2);
+        assertThat(assistantMsg.get("role")).isEqualTo("assistant");
+        List<Map<String, Object>> calls = (List<Map<String, Object>>) assistantMsg.get("tool_calls");
+        assertThat(calls).hasSize(2);
+        assertThat(calls.get(0).get("id")).isEqualTo("call_a");
+        assertThat(calls.get(1).get("id")).isEqualTo("call_b");
+        Map<String, Object> fn2 = (Map<String, Object>) calls.get(1).get("function");
+        assertThat(String.valueOf(fn2.get("arguments"))).contains("安装").doesNotContain("taskKey");
+
+        assertThat(turn2Messages.get(3).get("role")).isEqualTo("tool");
+        assertThat(turn2Messages.get(3).get("tool_call_id")).isEqualTo("call_a");
+        assertThat(String.valueOf(turn2Messages.get(3).get("content"))).contains("目录内容");
+
+        assertThat(turn2Messages.get(4).get("role")).isEqualTo("tool");
+        assertThat(turn2Messages.get(4).get("tool_call_id")).isEqualTo("call_b");
+        assertThat(String.valueOf(turn2Messages.get(4).get("content"))).contains("检索结果");
+
+        assertThat(turn2Messages.get(5).get("role")).isEqualTo("user");
+        assertThat(String.valueOf(turn2Messages.get(5).get("content")))
+                .contains("请补充端口配置")
+                .contains("Existing plan:")
+                .contains("task_1");
     }
 
     private ChatRequest buildRequest() {

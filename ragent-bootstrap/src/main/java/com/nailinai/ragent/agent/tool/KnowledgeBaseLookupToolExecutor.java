@@ -65,7 +65,8 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
                 : context.getRequest().getQuestion().trim();
 
         ChatRequest toolRequest = new ChatRequest();
-        toolRequest.setKbId(context.getRequest().getKbId());
+        toolRequest.setKbId(context.getRequest().primaryKbId());
+        toolRequest.setKbIds(context.getRequest().resolvedKbIds());
         toolRequest.setSessionId(context.getRequest().getSessionId());
         toolRequest.setQuestion(normalizedQuery);
         toolRequest.setTopK(resolveTopK(arguments.get("topK")));

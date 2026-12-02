@@ -55,6 +55,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.slf4j.MDC;
 
 @Service
 public class AgentRuntimeService {
@@ -194,7 +195,7 @@ public class AgentRuntimeService {
         // 这样 run 内所有 planner/tool/retrieval span 都挂在这条 trace 下。
         GenAiTelemetry.SpanHandle agentSpan = telemetry == null
                 ? null
-                : telemetry.startAgentRunSpan(request.getSessionId(), request.getKbId());
+                : telemetry.startAgentRunSpan(request.getSessionId(), request.primaryKbId());
         try {
             return runInternal(request, history, retrievalResult, listener, cancelSignal, options, null, null);
         } finally {
@@ -278,7 +279,7 @@ public class AgentRuntimeService {
         AgentRun.AgentRunBuilder runBuilder = AgentRun.builder()
                 .runId(runId)
                 .sessionId(request.getSessionId())
-                .kbId(request.getKbId())
+                .kbId(request.primaryKbId())
                 .userGoal(request.getQuestion())
                 // 归属用户：取值走 UserIdHolder——agent 循环可能运行在异步线程，
                 // 直接读 Sa-Token 的 ThreadLocal 会失败（与检索归属过滤同一先例）。
@@ -371,6 +372,7 @@ public class AgentRuntimeService {
                         .stepIndex(pending.getStepIndex())
                         .stepType("tool_call")
                         .toolName(pending.getToolName())
+                        .toolCallId(pending.getToolCallId())
                         .arguments(withTaskKey(
                                 pending.getArguments() == null ? Map.of() : pending.getArguments(),
                                 pending.getTaskKey()))
@@ -580,225 +582,42 @@ public class AgentRuntimeService {
                 break;
             }
 
-            // 同一响应中的全部业务工具调用按序执行（主调用在前，其余为 additionalToolCalls）。
-            // 每个调用独立走「闸门 → 执行 → 记录」：某个调用被拦或失败不影响后续调用，
-            // 全部记入同一个 step（一次 Planner 决策）的轨迹与任务预算。
+            // 同一响应中的全部业务工具调用：按序通过闸门与解析后，多调用在虚拟线程池并发执行，
+            // 并严格按原始 plannedCalls 顺序提交结果、步骤与计费预算。
             List<PlannedToolCall> plannedCalls = new ArrayList<>();
             plannedCalls.add(new PlannedToolCall(
+                    decision.getCallId(),
                     decision.getTool(),
                     decision.getArguments() == null ? Map.of() : new LinkedHashMap<>(decision.getArguments())));
             if (decision.getAdditionalToolCalls() != null) {
                 for (ToolCall extraCall : decision.getAdditionalToolCalls()) {
                     plannedCalls.add(new PlannedToolCall(
+                            extraCall.id(),
                             extraCall.name(),
                             extraCall.arguments() == null ? Map.of() : new LinkedHashMap<>(extraCall.arguments())));
                 }
             }
 
-            boolean abortRun = false;
-            for (PlannedToolCall planned : plannedCalls) {
-                Map<String, Object> normalizedArguments = planned.arguments();
-
-                // 工具闸门：把「该不该允许这次调用」的策略外置（pi 的 beforeToolCall 同构）。
-                // 命中拦截时不执行工具，只落一条守卫步骤，让模型在下一轮改走别的任务或直接收尾。
-                ToolGateDecision gateDecision = consultToolGates(
-                        initialRun.getRunId(), currentActionKey, planned.toolName(),
-                        normalizedArguments, toolCallsPerTask, guardBlockCount, listener);
-                if (gateDecision.blocked()) {
-                    // 不同策略拦下调用后运行时的处置不同：预算类意味着"这个任务用掉了它的机会"，
-                    // 要把它从可推进目标里摘掉；授权类只是"这一次没被批准"，任务本身没有用尽预算，
-                    // 把任务封顶会让用户误以为整个任务失败了。
-                    boolean budgetRelated = gateDecision.category() == ToolGateDecision.Category.BUDGET;
-                    if (budgetRelated) {
-                        guardBlockCount++;
-                        if (StringUtils.hasText(currentActionKey)) {
-                            // 封顶即生效：本轮任务从"可推进目标"里移除，下一轮切到别的任务
-                            budgetExhaustedTaskKeys.add(currentActionKey);
-                        }
-                    } else {
-                        approvalBlockCount++;
-                    }
-                    AgentStep guardStep = AgentStep.builder()
-                            .runId(initialRun.getRunId())
-                            .stepIndex(stepIndex)
-                            .stepType("guard")
-                            .toolName(planned.toolName())
-                            .arguments(withTaskKey(normalizedArguments, currentActionKey))
-                            .reason(budgetRelated
-                                    ? "Tool call blocked by gate policy: per-task budget exceeded."
-                                    : "Tool call blocked by gate policy: approval not granted.")
-                            .observationSummary(gateDecision.reason())
-                            .status("SKIPPED")
-                            .durationMs(0L)
-                            .build();
-                    steps.add(guardStep);
-                    agentRunStore.appendStep(guardStep);
-                    listener.onStepCompleted(guardStep);
-                    listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
-                            List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
-
-                    if (budgetRelated && guardBlockCount >= maxGuardBlocksPerRun) {
-                        // 硬兜底：模型不听劝就收尾，保住「答一部分 + 说明缺口」而不是把步数耗光
-                        terminalStatus = "PARTIAL";
-                        finalInstruction = "单任务工具调用已达上限，请基于已获得的信息给出尽可能完整的回答，"
-                                + "并明确指出哪些子问题尚未解决。";
-                        abortRun = true;
-                        break;
-                    }
-                    if (!budgetRelated && approvalBlockCount >= maxApprovalBlocksPerRun) {
-                        // 授权兜底：避免模型反复索要同一权限，把用户拖进反复确认
-                        terminalStatus = "PARTIAL";
-                        finalInstruction = "本次运行中有工具调用未获得授权，请基于已获得的信息给出尽可能完整的回答，"
-                                + "并明确说明哪些步骤因缺少授权而没有执行。";
-                        abortRun = true;
-                        break;
-                    }
-                    continue;
-                }
-
-                ToolExecutor executor;
-                try {
-                    executor = toolExecutorRegistry.getRequired(planned.toolName());
-                } catch (Exception exception) {
-                    // 模型可能请求不存在的工具。参照 pi 的 prepareToolCall：此处不能打断整轮循环，
-                    // 而要产出一条结构化的失败步骤，让模型在下一轮改用可用工具。
-                    ToolFailureType failureType = classifyFailure(exception);
-                    String observation = failureType.toObservation(
-                            planned.toolName(), rootMessage(exception), availableToolNames());
-                    appendFailedStep(initialRun, stepIndex, decision,
-                            withTaskKey(normalizedArguments, currentActionKey),
-                            planned.toolName(), planned.toolName(), "unknown",
-                            failureType, observation, 0L, listener, steps, toolCalls);
-                    // 未知工具虽未真实执行，也要计入当前任务的调用预算：
-                    // 否则模型反复请求不存在的工具会把 maxSteps 全部耗光，而不触发每任务预算守卫
-                    if (StringUtils.hasText(currentActionKey)) {
-                        toolCallsPerTask.merge(currentActionKey, 1, Integer::sum);
-                    }
-                    listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
-                            List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
-                    continue;
-                }
-
-                long startTime = System.currentTimeMillis();
-                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":"
-                        + UUID.randomUUID().toString().replace("-", "");
-                // 执行前落快照：进程若死在这个工具调用里，恢复器能知道「哪个调用在飞行中」，
-                // 从而把结果未知如实交给模型，而不是静默当它没发生过。
-                saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys,
-                        skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask, guardBlockCount,
-                        approvalBlockCount, budgetExhaustedTaskKeys, answerMode, finalInstruction,
-                        false, terminalStatus, stepIndex, llmCalls, inputTokens, outputTokens,
-                        cachedTokens, reasoningTokens, anyHardFailure, toolCalls, extraReferences,
-                        supplementalContexts,
-                        new PendingToolCall(executor.getToolName(), new LinkedHashMap<>(normalizedArguments),
-                                currentActionKey, stepIndex, idempotencyKey, System.currentTimeMillis()),
-                        accumulatedDurationMs, loopStartMs);
-                ToolExecutionResult toolResult;
-                String status = "SUCCESS";
-                String observationSummary;
-                ToolCallTraceResponse toolTrace = null;
-
-                AgentStep runningStep = AgentStep.builder()
-                        .runId(initialRun.getRunId())
-                        .stepIndex(stepIndex)
-                        .stepType("tool_call")
-                        .toolName(executor.getToolName())
-                        .arguments(withTaskKey(normalizedArguments, currentActionKey))
-                        .reason(decision.getReason())
-                        .status("RUNNING")
-                        .durationMs(0L)
-                        .build();
-                listener.onStepStarted(runningStep);
-
-                try {
-                    toolResult = callWithTimeout(toolTimeoutMs, "tool \"" + executor.getToolName() + "\" execution",
-                            () -> {
-                                Supplier<ToolExecutionResult> action = () -> executor.execute(
-                                        normalizedArguments,
-                                        ToolContext.builder()
-                                                .request(request)
-                                                .history(history)
-                                                .retrievedChunks(effectiveRetrieval.getChunks())
-                                                .parentRunId(runId)
-                                                .rootRunId(rootRunId)
-                                                .depth(effectiveOptions.depth())
-                                                .build()
-                                );
-                                return telemetry == null
-                                        ? action.get()
-                                        : telemetry.traceTool(executor.getToolName(), executor.getSource(), action);
-                            });
-                    observationSummary = summaryFrom(toolResult.getObservation(), toolResult.getSummary());
-                    if (toolResult.getTrace() != null) {
-                        toolTrace = toolResult.getTrace();
-                        toolCalls.add(toolTrace);
-                        status = StringUtils.hasText(toolTrace.getStatus())
-                                ? toolTrace.getStatus()
-                                : status;
-                    }
-                    if (toolResult.getReferences() != null && !toolResult.getReferences().isEmpty()) {
-                        extraReferences.addAll(toolResult.getReferences());
-                    }
-                    if (StringUtils.hasText(toolResult.getSupplementalContext())) {
-                        supplementalContexts.add(toolResult.getSupplementalContext().trim());
-                        answerMode = "rag+tool";
-                    }
-                } catch (Exception exception) {
-                    ToolFailureType failureType = classifyFailure(exception);
-                    status = "FAILED";
-                    observationSummary = failureType.toObservation(
-                            executor.getToolName(), rootMessage(exception), availableToolNames());
-                    // 只标记「发生过硬失败」，终态在循环结束后按收尾方式统一裁决
-                    anyHardFailure = true;
-                    toolTrace = ToolCallTraceResponse.builder()
-                            .toolName(executor.getToolName())
-                            .displayName(executor.getDisplayName())
-                            .source(executor.getSource())
-                            .status("FAILED")
-                            .arguments(normalizedArguments)
-                            .summary(observationSummary)
-                            .failureType(failureType.name())
-                            .durationMs(System.currentTimeMillis() - startTime)
-                            .build();
-                    toolCalls.add(toolTrace);
-                }
-
-                if (toolTrace != null) {
-                    listener.onToolResult(toolTrace);
-                }
-
-                AgentStep step = AgentStep.builder()
-                        .runId(initialRun.getRunId())
-                        .stepIndex(stepIndex)
-                        .stepType("tool_call")
-                        .toolName(executor.getToolName())
-                        .arguments(withTaskKey(normalizedArguments, currentActionKey))
-                        .reason(decision.getReason())
-                        .observationSummary(observationSummary)
-                        .status(status)
-                        .durationMs(System.currentTimeMillis() - startTime)
-                        .idempotencyKey(idempotencyKey)
-                        .build();
-                steps.add(step);
-                agentRunStore.appendStep(step);
-                listener.onStepCompleted(step);
-                listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
-                        List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
-                if (auditService != null) {
-                    Map<String, Object> detail = new LinkedHashMap<>();
-                    detail.put("taskKey", currentActionKey == null ? "" : currentActionKey);
-                    detail.put("durationMs", step.getDurationMs());
-                    if (toolTrace != null && toolTrace.getFailureType() != null) {
-                        detail.put("failureType", toolTrace.getFailureType());
-                    }
-                    auditService.record("tool.call", "tool", executor.getToolName(), status, detail);
-                }
-
-                // 计入本任务的调用预算：失败也算——否则失败重试会把守卫绕过去
-                if (StringUtils.hasText(currentActionKey)) {
-                    toolCallsPerTask.merge(currentActionKey, 1, Integer::sum);
-                }
-            }
+            BatchLoopState batchState = new BatchLoopState(
+                    guardBlockCount, approvalBlockCount, answerMode, terminalStatus, finalInstruction,
+                    anyHardFailure, llmCalls, inputTokens, outputTokens, cachedTokens, reasoningTokens);
+            boolean abortRun = executePlannedToolCalls(
+                    plannedCalls, initialRun, runId, rootRunId, effectiveOptions.depth(), stepIndex,
+                    decision, request, history, effectiveRetrieval, plan, currentActionKey,
+                    completedTaskKeys, skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask,
+                    budgetExhaustedTaskKeys, steps, toolCalls, extraReferences, supplementalContexts,
+                    listener, checkpointBase, accumulatedDurationMs, loopStartMs, batchState);
+            guardBlockCount = batchState.guardBlockCount;
+            approvalBlockCount = batchState.approvalBlockCount;
+            answerMode = batchState.answerMode;
+            terminalStatus = batchState.terminalStatus;
+            finalInstruction = batchState.finalInstruction;
+            anyHardFailure = batchState.anyHardFailure;
+            llmCalls = batchState.llmCalls;
+            inputTokens = batchState.inputTokens;
+            outputTokens = batchState.outputTokens;
+            cachedTokens = batchState.cachedTokens;
+            reasoningTokens = batchState.reasoningTokens;
             if (abortRun) {
                 break;
             }
@@ -1133,12 +952,17 @@ public class AgentRuntimeService {
         // 反向验证过：临时回滚此改动，AgentRuntimeServiceTest 的
         // callWithTimeout_shouldCarryUserIdIntoWorkerThread 立即以 "but was: null" 失败。
         Long ownerUserId = UserIdHolder.get();
+        Map<String, String> parentMdc = MDC.getCopyOfContextMap();
         Future<T> future = timeoutExecutor.submit(() -> {
             UserIdHolder.set(ownerUserId);
+            if (parentMdc != null) {
+                MDC.setContextMap(parentMdc);
+            }
             try {
                 return task.get();
             } finally {
                 UserIdHolder.clear();
+                MDC.clear();
             }
         });
         try {
@@ -1440,6 +1264,7 @@ public class AgentRuntimeService {
                                   PlannerDecision decision,
                                   Map<String, Object> arguments,
                                   String toolName,
+                                  String toolCallId,
                                   String displayName,
                                   String source,
                                   ToolFailureType failureType,
@@ -1466,6 +1291,7 @@ public class AgentRuntimeService {
                 .stepIndex(stepIndex)
                 .stepType("tool_call")
                 .toolName(toolName)
+                .toolCallId(toolCallId)
                 .arguments(arguments)
                 .reason(decision.getReason())
                 .observationSummary(observation)
@@ -1518,13 +1344,532 @@ public class AgentRuntimeService {
         return cancelSignal != null && cancelSignal.get();
     }
 
+    /**
+     * 执行同一 Planner 决策轮返回的全部业务工具调用：
+     * <ol>
+     *   <li>按原序完成策略闸门（避免并发弹多个审批请求或跨过单任务预算）与执行器解析；</li>
+     *   <li>单个可执行调用走既有单线程超时守卫，多个可执行调用在虚拟线程池中并发执行（显式透传 UserIdHolder 与 MDC）；</li>
+     *   <li>严格按原始 {@code plannedCalls} 顺序提交步骤、轨迹、补充上下文、审计与任务预算。</li>
+     * </ol>
+     */
+    private boolean executePlannedToolCalls(List<PlannedToolCall> plannedCalls,
+                                            AgentRun initialRun,
+                                            String runId,
+                                            String rootRunId,
+                                            int depth,
+                                            int stepIndex,
+                                            PlannerDecision decision,
+                                            ChatRequest request,
+                                            List<ChatMessage> history,
+                                            RetrievalResult effectiveRetrieval,
+                                            List<AgentPlanItem> plan,
+                                            String currentActionKey,
+                                            Set<String> completedTaskKeys,
+                                            List<Map<String, Object>> skippedTaskKeys,
+                                            List<String> unresolvedTaskKeys,
+                                            Map<String, Integer> toolCallsPerTask,
+                                            Set<String> budgetExhaustedTaskKeys,
+                                            List<AgentStep> steps,
+                                            List<ToolCallTraceResponse> toolCalls,
+                                            List<ReferenceChunkResponse> extraReferences,
+                                            List<String> supplementalContexts,
+                                            AgentRuntimeListener listener,
+                                            AgentRunState.AgentRunStateBuilder checkpointBase,
+                                            long accumulatedDurationMs,
+                                            long loopStartMs,
+                                            BatchLoopState state) {
+        List<PreparedToolCall> preparedCalls = new ArrayList<>(plannedCalls.size());
+        Map<String, Integer> reservedCallsPerTask = new LinkedHashMap<>(toolCallsPerTask);
+        int tentativeGuardBlocks = state.guardBlockCount;
+        int tentativeApprovalBlocks = state.approvalBlockCount;
+
+        // 1. 顺序准备阶段：逐一咨询闸门（审批交互与预算递增需要有序判定）并解析执行器
+        for (PlannedToolCall planned : plannedCalls) {
+            ToolGateDecision gateDecision = consultToolGates(
+                    initialRun.getRunId(), currentActionKey, planned.toolName(),
+                    planned.arguments(), reservedCallsPerTask, tentativeGuardBlocks, listener);
+            if (gateDecision.blocked()) {
+                boolean budgetRelated = gateDecision.category() == ToolGateDecision.Category.BUDGET;
+                preparedCalls.add(PreparedToolCall.blocked(planned, gateDecision, budgetRelated));
+                if (budgetRelated) {
+                    tentativeGuardBlocks++;
+                    if (tentativeGuardBlocks >= maxGuardBlocksPerRun) {
+                        break;
+                    }
+                } else {
+                    tentativeApprovalBlocks++;
+                    if (tentativeApprovalBlocks >= maxApprovalBlocksPerRun) {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            try {
+                ToolExecutor executor = toolExecutorRegistry.getRequired(planned.toolName());
+                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":"
+                        + UUID.randomUUID().toString().replace("-", "");
+                preparedCalls.add(PreparedToolCall.ready(planned, executor, idempotencyKey));
+            } catch (Exception exception) {
+                preparedCalls.add(PreparedToolCall.lookupFailed(planned, exception));
+            }
+            if (StringUtils.hasText(currentActionKey)) {
+                reservedCallsPerTask.merge(currentActionKey, 1, Integer::sum);
+            }
+        }
+
+        // 2. 运行阶段：为全部可执行调用发送 RUNNING 事件、落检查点，再并发执行
+        List<PreparedToolCall> runnable = preparedCalls.stream()
+                .filter(PreparedToolCall::isReady)
+                .toList();
+        if (!runnable.isEmpty()) {
+            PreparedToolCall first = runnable.get(0);
+            saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys,
+                    skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask, state.guardBlockCount,
+                    state.approvalBlockCount, budgetExhaustedTaskKeys, state.answerMode, state.finalInstruction,
+                    false, state.terminalStatus, stepIndex, state.llmCalls, state.inputTokens,
+                    state.outputTokens, state.cachedTokens, state.reasoningTokens,
+                    state.anyHardFailure, toolCalls, extraReferences,
+                    supplementalContexts,
+                    new PendingToolCall(first.executor().getToolName(), new LinkedHashMap<>(first.planned().arguments()),
+                            currentActionKey, stepIndex, first.idempotencyKey(), System.currentTimeMillis(),
+                            first.planned().callId()),
+                    accumulatedDurationMs, loopStartMs);
+
+            for (PreparedToolCall slot : runnable) {
+                AgentStep runningStep = AgentStep.builder()
+                        .runId(initialRun.getRunId())
+                        .stepIndex(stepIndex)
+                        .stepType("tool_call")
+                        .toolName(slot.executor().getToolName())
+                        .toolCallId(slot.planned().callId())
+                        .arguments(withTaskKey(slot.planned().arguments(), currentActionKey))
+                        .reason(decision.getReason())
+                        .status("RUNNING")
+                        .durationMs(0L)
+                        .build();
+                listener.onStepStarted(runningStep);
+            }
+
+            if (runnable.size() == 1) {
+                runSinglePreparedCall(runnable.get(0), request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+            } else {
+                runPreparedCallsInParallel(runnable, request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+            }
+        }
+
+        // 3. 提交阶段：严格按原序落库、推送事件、累计预算
+        for (PreparedToolCall slot : preparedCalls) {
+            Map<String, Object> normalizedArguments = slot.planned().arguments();
+            if (slot.kind() == PreparedKind.BLOCKED) {
+                boolean budgetRelated = slot.budgetRelated();
+                if (budgetRelated) {
+                    state.guardBlockCount++;
+                    if (StringUtils.hasText(currentActionKey)) {
+                        budgetExhaustedTaskKeys.add(currentActionKey);
+                    }
+                } else {
+                    state.approvalBlockCount++;
+                }
+                AgentStep guardStep = AgentStep.builder()
+                        .runId(initialRun.getRunId())
+                        .stepIndex(stepIndex)
+                        .stepType("guard")
+                        .toolName(slot.planned().toolName())
+                        .toolCallId(slot.planned().callId())
+                        .arguments(withTaskKey(normalizedArguments, currentActionKey))
+                        .reason(budgetRelated
+                                ? "Tool call blocked by gate policy: per-task budget exceeded."
+                                : "Tool call blocked by gate policy: approval not granted.")
+                        .observationSummary(slot.gateDecision().reason())
+                        .status("SKIPPED")
+                        .durationMs(0L)
+                        .build();
+                steps.add(guardStep);
+                agentRunStore.appendStep(guardStep);
+                listener.onStepCompleted(guardStep);
+                listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
+                        List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
+
+                if (budgetRelated && state.guardBlockCount >= maxGuardBlocksPerRun) {
+                    state.terminalStatus = "PARTIAL";
+                    state.finalInstruction = "单任务工具调用已达上限，请基于已获得的信息给出尽可能完整的回答，"
+                            + "并明确指出哪些子问题尚未解决。";
+                    return true;
+                }
+                if (!budgetRelated && state.approvalBlockCount >= maxApprovalBlocksPerRun) {
+                    state.terminalStatus = "PARTIAL";
+                    state.finalInstruction = "本次运行中有工具调用未获得授权，请基于已获得的信息给出尽可能完整的回答，"
+                            + "并明确说明哪些步骤因缺少授权而没有执行。";
+                    return true;
+                }
+                continue;
+            }
+
+            if (slot.kind() == PreparedKind.LOOKUP_FAILED) {
+                ToolFailureType failureType = classifyFailure(slot.lookupException());
+                String observation = failureType.toObservation(
+                        slot.planned().toolName(), rootMessage(slot.lookupException()), availableToolNames());
+                appendFailedStep(initialRun, stepIndex, decision,
+                        withTaskKey(normalizedArguments, currentActionKey),
+                        slot.planned().toolName(), slot.planned().callId(),
+                        slot.planned().toolName(), "unknown",
+                        failureType, observation, 0L, listener, steps, toolCalls);
+                if (StringUtils.hasText(currentActionKey)) {
+                    toolCallsPerTask.merge(currentActionKey, 1, Integer::sum);
+                }
+                listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
+                        List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
+                continue;
+            }
+
+            ToolExecutor executor = slot.executor();
+            ExecutedToolOutcome outcome = slot.outcome();
+            String status = "SUCCESS";
+            String observationSummary;
+            ToolCallTraceResponse toolTrace = null;
+            long durationMs = outcome == null ? 0L : outcome.durationMs();
+
+            if (outcome != null && outcome.error() == null) {
+                ToolExecutionResult toolResult = outcome.result();
+                observationSummary = summaryFrom(toolResult.getObservation(), toolResult.getSummary());
+                if (toolResult.getTrace() != null) {
+                    toolTrace = toolResult.getTrace();
+                    toolCalls.add(toolTrace);
+                    status = StringUtils.hasText(toolTrace.getStatus()) ? toolTrace.getStatus() : status;
+                }
+                if (toolResult.getReferences() != null && !toolResult.getReferences().isEmpty()) {
+                    extraReferences.addAll(toolResult.getReferences());
+                }
+                if (StringUtils.hasText(toolResult.getSupplementalContext())) {
+                    supplementalContexts.add(toolResult.getSupplementalContext().trim());
+                    state.answerMode = "rag+tool";
+                }
+                if (toolResult.getChildUsage() != null) {
+                    RunUsage childUsage = toolResult.getChildUsage();
+                    state.llmCalls += childUsage.llmCalls();
+                    state.inputTokens += childUsage.inputTokens();
+                    state.outputTokens += childUsage.outputTokens();
+                    state.cachedTokens += childUsage.cachedTokens();
+                    state.reasoningTokens += childUsage.reasoningTokens();
+                }
+            } else {
+                Exception exception = outcome != null ? outcome.error() : new IllegalStateException("Tool execution produced no result");
+                ToolFailureType failureType = classifyFailure(exception);
+                status = "FAILED";
+                observationSummary = failureType.toObservation(
+                        executor.getToolName(), rootMessage(exception), availableToolNames());
+                state.anyHardFailure = true;
+                toolTrace = ToolCallTraceResponse.builder()
+                        .toolName(executor.getToolName())
+                        .displayName(executor.getDisplayName())
+                        .source(executor.getSource())
+                        .status("FAILED")
+                        .arguments(normalizedArguments)
+                        .summary(observationSummary)
+                        .failureType(failureType.name())
+                        .durationMs(durationMs)
+                        .build();
+                toolCalls.add(toolTrace);
+            }
+
+            if (toolTrace != null) {
+                listener.onToolResult(toolTrace);
+            }
+
+            AgentStep step = AgentStep.builder()
+                    .runId(initialRun.getRunId())
+                    .stepIndex(stepIndex)
+                    .stepType("tool_call")
+                    .toolName(executor.getToolName())
+                    .toolCallId(slot.planned().callId())
+                    .arguments(withTaskKey(normalizedArguments, currentActionKey))
+                    .reason(decision.getReason())
+                    .observationSummary(observationSummary)
+                    .status(status)
+                    .durationMs(durationMs)
+                    .idempotencyKey(slot.idempotencyKey())
+                    .build();
+            steps.add(step);
+            agentRunStore.appendStep(step);
+            listener.onStepCompleted(step);
+            listener.onPlanUpdated(initialRun.getRunId(), plan, currentActionKey,
+                    List.copyOf(completedTaskKeys), List.copyOf(skippedTaskKeys), List.copyOf(unresolvedTaskKeys));
+            if (auditService != null) {
+                Map<String, Object> detail = new LinkedHashMap<>();
+                detail.put("taskKey", currentActionKey == null ? "" : currentActionKey);
+                detail.put("durationMs", step.getDurationMs());
+                if (toolTrace != null && toolTrace.getFailureType() != null) {
+                    detail.put("failureType", toolTrace.getFailureType());
+                }
+                auditService.record("tool.call", "tool", executor.getToolName(), status, detail);
+            }
+            if (StringUtils.hasText(currentActionKey)) {
+                toolCallsPerTask.merge(currentActionKey, 1, Integer::sum);
+            }
+        }
+        return false;
+    }
+
+    private void runSinglePreparedCall(PreparedToolCall slot,
+                                       ChatRequest request,
+                                       List<ChatMessage> history,
+                                       RetrievalResult effectiveRetrieval,
+                                       String runId,
+                                       String rootRunId,
+                                       int depth,
+                                       AgentRuntimeListener listener) {
+        long startTime = System.currentTimeMillis();
+        ToolExecutor executor = slot.executor();
+        long timeoutMs = effectiveToolTimeoutMs(executor);
+        try {
+            ToolExecutionResult result = callWithTimeout(timeoutMs, "tool \"" + executor.getToolName() + "\" execution",
+                    () -> executeWithTelemetry(executor, slot.planned().arguments(),
+                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener));
+            slot.setOutcome(ExecutedToolOutcome.success(result, System.currentTimeMillis() - startTime));
+        } catch (Exception exception) {
+            slot.setOutcome(ExecutedToolOutcome.failure(exception, System.currentTimeMillis() - startTime));
+        }
+    }
+
+    private void runPreparedCallsInParallel(List<PreparedToolCall> runnable,
+                                            ChatRequest request,
+                                            List<ChatMessage> history,
+                                            RetrievalResult effectiveRetrieval,
+                                            String runId,
+                                            String rootRunId,
+                                            int depth,
+                                            AgentRuntimeListener listener) {
+        Long ownerUserId = UserIdHolder.get();
+        Map<String, String> parentMdc = MDC.getCopyOfContextMap();
+        List<InFlightToolCall> inFlight = new ArrayList<>(runnable.size());
+
+        for (PreparedToolCall slot : runnable) {
+            ToolExecutor executor = slot.executor();
+            long timeoutMs = effectiveToolTimeoutMs(executor);
+            long startTime = System.currentTimeMillis();
+            long deadlineEpochMs = startTime + timeoutMs;
+            Future<ExecutedToolOutcome> future = timeoutExecutor.submit(() -> {
+                UserIdHolder.set(ownerUserId);
+                if (parentMdc != null) {
+                    MDC.setContextMap(parentMdc);
+                }
+                try {
+                    ToolExecutionResult result = executeWithTelemetry(executor, slot.planned().arguments(),
+                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+                    return ExecutedToolOutcome.success(result, System.currentTimeMillis() - startTime);
+                } catch (Exception exception) {
+                    return ExecutedToolOutcome.failure(exception, System.currentTimeMillis() - startTime);
+                } finally {
+                    UserIdHolder.clear();
+                    MDC.clear();
+                }
+            });
+            inFlight.add(new InFlightToolCall(slot, future, startTime, timeoutMs, deadlineEpochMs));
+        }
+
+        for (InFlightToolCall item : inFlight) {
+            long remainingMs = Math.max(1L, item.deadlineEpochMs() - System.currentTimeMillis());
+            try {
+                item.slot().setOutcome(item.future().get(remainingMs, TimeUnit.MILLISECONDS));
+            } catch (TimeoutException ex) {
+                item.future().cancel(true);
+                Exception timeoutEx = new IllegalStateException(
+                        "tool \"" + item.slot().executor().getToolName() + "\" execution timeout after " + item.timeoutMs() + "ms", ex);
+                item.slot().setOutcome(ExecutedToolOutcome.failure(timeoutEx, System.currentTimeMillis() - item.startTime()));
+            } catch (ExecutionException ex) {
+                Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                Exception error = cause instanceof Exception exception ? exception : new IllegalStateException(cause);
+                item.slot().setOutcome(ExecutedToolOutcome.failure(error, System.currentTimeMillis() - item.startTime()));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                for (InFlightToolCall remaining : inFlight) {
+                    remaining.future().cancel(true);
+                }
+                item.slot().setOutcome(ExecutedToolOutcome.failure(
+                        new IllegalStateException("tool \"" + item.slot().executor().getToolName() + "\" interrupted while waiting", ex),
+                        System.currentTimeMillis() - item.startTime()));
+            }
+        }
+    }
+
+    private ToolExecutionResult executeWithTelemetry(ToolExecutor executor,
+                                                     Map<String, Object> arguments,
+                                                     ChatRequest request,
+                                                     List<ChatMessage> history,
+                                                     RetrievalResult effectiveRetrieval,
+                                                     String runId,
+                                                     String rootRunId,
+                                                     int depth,
+                                                     AgentRuntimeListener listener) {
+        Supplier<ToolExecutionResult> action = () -> executor.execute(
+                arguments,
+                ToolContext.builder()
+                        .request(request)
+                        .history(history)
+                        .retrievedChunks(effectiveRetrieval.getChunks())
+                        .parentRunId(runId)
+                        .rootRunId(rootRunId)
+                        .depth(depth)
+                        .runtimeListener(listener)
+                        .build()
+        );
+        return telemetry == null
+                ? action.get()
+                : telemetry.traceTool(executor.getToolName(), executor.getSource(), action);
+    }
+
+    private long effectiveToolTimeoutMs(ToolExecutor executor) {
+        return Math.max(toolTimeoutMs, executor == null ? 0L : executor.getExecutionTimeoutMs());
+    }
+
     /** 判断是否为「本轮仅更新计划、无实际动作」的继续信号 */
     private boolean isContinueDecision(PlannerDecision decision) {
         return decision != null && "continue".equalsIgnoreCase(decision.getAction());
     }
 
     /** 一次 Planner 决策内待执行的工具调用（主调用与同响应的附加调用统一表示） */
-    private record PlannedToolCall(String toolName, Map<String, Object> arguments) {
+    private record PlannedToolCall(String callId, String toolName, Map<String, Object> arguments) {
+    }
+
+    private enum PreparedKind {
+        BLOCKED,
+        LOOKUP_FAILED,
+        READY
+    }
+
+    private static final class PreparedToolCall {
+        private final PreparedKind kind;
+        private final PlannedToolCall planned;
+        private final ToolGateDecision gateDecision;
+        private final boolean budgetRelated;
+        private final Exception lookupException;
+        private final ToolExecutor executor;
+        private final String idempotencyKey;
+        private ExecutedToolOutcome outcome;
+
+        private PreparedToolCall(PreparedKind kind,
+                                 PlannedToolCall planned,
+                                 ToolGateDecision gateDecision,
+                                 boolean budgetRelated,
+                                 Exception lookupException,
+                                 ToolExecutor executor,
+                                 String idempotencyKey) {
+            this.kind = kind;
+            this.planned = planned;
+            this.gateDecision = gateDecision;
+            this.budgetRelated = budgetRelated;
+            this.lookupException = lookupException;
+            this.executor = executor;
+            this.idempotencyKey = idempotencyKey;
+        }
+
+        static PreparedToolCall blocked(PlannedToolCall planned, ToolGateDecision decision, boolean budgetRelated) {
+            return new PreparedToolCall(PreparedKind.BLOCKED, planned, decision, budgetRelated, null, null, null);
+        }
+
+        static PreparedToolCall lookupFailed(PlannedToolCall planned, Exception ex) {
+            return new PreparedToolCall(PreparedKind.LOOKUP_FAILED, planned, null, false, ex, null, null);
+        }
+
+        static PreparedToolCall ready(PlannedToolCall planned, ToolExecutor executor, String idempotencyKey) {
+            return new PreparedToolCall(PreparedKind.READY, planned, null, false, null, executor, idempotencyKey);
+        }
+
+        PreparedKind kind() {
+            return kind;
+        }
+
+        PlannedToolCall planned() {
+            return planned;
+        }
+
+        ToolGateDecision gateDecision() {
+            return gateDecision;
+        }
+
+        boolean budgetRelated() {
+            return budgetRelated;
+        }
+
+        Exception lookupException() {
+            return lookupException;
+        }
+
+        ToolExecutor executor() {
+            return executor;
+        }
+
+        String idempotencyKey() {
+            return idempotencyKey;
+        }
+
+        boolean isReady() {
+            return kind == PreparedKind.READY;
+        }
+
+        ExecutedToolOutcome outcome() {
+            return outcome;
+        }
+
+        void setOutcome(ExecutedToolOutcome outcome) {
+            this.outcome = outcome;
+        }
+    }
+
+    private record ExecutedToolOutcome(ToolExecutionResult result, Exception error, long durationMs) {
+        static ExecutedToolOutcome success(ToolExecutionResult result, long durationMs) {
+            return new ExecutedToolOutcome(result, null, durationMs);
+        }
+
+        static ExecutedToolOutcome failure(Exception error, long durationMs) {
+            return new ExecutedToolOutcome(null, error, durationMs);
+        }
+    }
+
+    private record InFlightToolCall(PreparedToolCall slot,
+                                    Future<ExecutedToolOutcome> future,
+                                    long startTime,
+                                    long timeoutMs,
+                                    long deadlineEpochMs) {
+    }
+
+    private static final class BatchLoopState {
+        int guardBlockCount;
+        int approvalBlockCount;
+        String answerMode;
+        String terminalStatus;
+        String finalInstruction;
+        boolean anyHardFailure;
+        int llmCalls;
+        int inputTokens;
+        int outputTokens;
+        int cachedTokens;
+        int reasoningTokens;
+
+        BatchLoopState(int guardBlockCount,
+                       int approvalBlockCount,
+                       String answerMode,
+                       String terminalStatus,
+                       String finalInstruction,
+                       boolean anyHardFailure,
+                       int llmCalls,
+                       int inputTokens,
+                       int outputTokens,
+                       int cachedTokens,
+                       int reasoningTokens) {
+            this.guardBlockCount = guardBlockCount;
+            this.approvalBlockCount = approvalBlockCount;
+            this.answerMode = answerMode;
+            this.terminalStatus = terminalStatus;
+            this.finalInstruction = finalInstruction;
+            this.anyHardFailure = anyHardFailure;
+            this.llmCalls = llmCalls;
+            this.inputTokens = inputTokens;
+            this.outputTokens = outputTokens;
+            this.cachedTokens = cachedTokens;
+            this.reasoningTokens = reasoningTokens;
+        }
     }
 
     /**

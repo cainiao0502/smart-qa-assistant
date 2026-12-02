@@ -28,4 +28,15 @@ public class PendingToolCall {
     /** runId:stepIndex:uuid，同时写入 agent_step.idempotency_key 用于恢复期识别 */
     private String idempotencyKey;
     private Long startedAtEpochMs;
+    /** 原生 function calling 协议中的调用标识，用于恢复后回灌 role=tool 轨迹 */
+    private String toolCallId;
+
+    public PendingToolCall(String toolName,
+                           Map<String, Object> arguments,
+                           String taskKey,
+                           Integer stepIndex,
+                           String idempotencyKey,
+                           Long startedAtEpochMs) {
+        this(toolName, arguments, taskKey, stepIndex, idempotencyKey, startedAtEpochMs, null);
+    }
 }

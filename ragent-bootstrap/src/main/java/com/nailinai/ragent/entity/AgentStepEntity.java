@@ -12,6 +12,7 @@ public class AgentStepEntity extends BaseEntity {
     private Integer stepIndex;
     private String stepType;
     private String toolName;
+    private String toolCallId;
     private String argumentsJson;
     private String reason;
     private String observationSummary;

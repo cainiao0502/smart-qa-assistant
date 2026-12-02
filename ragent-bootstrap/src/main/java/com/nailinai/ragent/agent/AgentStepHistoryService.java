@@ -141,6 +141,7 @@ public class AgentStepHistoryService {
                 .stepIndex(entity.getStepIndex())
                 .stepType(entity.getStepType())
                 .toolName(entity.getToolName())
+                .toolCallId(entity.getToolCallId())
                 .arguments(parseArguments(entity.getArgumentsJson()))
                 .reason(entity.getReason())
                 .observationSummary(entity.getObservationSummary())

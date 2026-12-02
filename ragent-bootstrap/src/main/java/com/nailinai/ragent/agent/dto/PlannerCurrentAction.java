@@ -8,6 +8,7 @@ import java.util.Map;
 public class PlannerCurrentAction {
 
     private String taskKey;
+    private String callId;
     private String action;
     private String tool;
     private Map<String, Object> arguments;

@@ -13,8 +13,8 @@ import java.util.List;
 public interface AgentStepMapper {
 
     @Insert("""
-            INSERT INTO agent_step (run_id, step_index, step_type, tool_name, arguments_json, reason, observation_summary, status, duration_ms, idempotency_key)
-            VALUES (#{runId}, #{stepIndex}, #{stepType}, #{toolName}, CAST(#{argumentsJson} AS jsonb), #{reason}, #{observationSummary}, #{status}, #{durationMs}, #{idempotencyKey})
+            INSERT INTO agent_step (run_id, step_index, step_type, tool_name, tool_call_id, arguments_json, reason, observation_summary, status, duration_ms, idempotency_key)
+            VALUES (#{runId}, #{stepIndex}, #{stepType}, #{toolName}, #{toolCallId}, CAST(#{argumentsJson} AS jsonb), #{reason}, #{observationSummary}, #{status}, #{durationMs}, #{idempotencyKey})
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(AgentStepEntity agentStep);
@@ -25,6 +25,7 @@ public interface AgentStepMapper {
                    step_index AS stepIndex,
                    step_type AS stepType,
                    tool_name AS toolName,
+                   tool_call_id AS toolCallId,
                    arguments_json::text AS argumentsJson,
                    reason,
                    observation_summary AS observationSummary,
@@ -50,6 +51,7 @@ public interface AgentStepMapper {
                    step_index AS stepIndex,
                    step_type AS stepType,
                    tool_name AS toolName,
+                   tool_call_id AS toolCallId,
                    arguments_json::text AS argumentsJson,
                    reason,
                    observation_summary AS observationSummary,

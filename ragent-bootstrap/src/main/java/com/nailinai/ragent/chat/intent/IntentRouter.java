@@ -41,12 +41,7 @@ public class IntentRouter {
     }
 
     public RoutingOutcome route(IntentDecision decision, ChatRequest request, List<ChatMessage> history) {
-        return switch (decision.intent()) {
-            case KB, MCP -> RoutingOutcome.agent(chatAgentOrchestrator.prepare(
-                    request, history, chatAgentOrchestrator.retrieve(request)));
-            case SYSTEM -> RoutingOutcome.direct(buildDirectPrompt(request, history));
-            case CLARIFY -> RoutingOutcome.clarify(decision.clarification());
-        };
+        return route(decision, request, history, AgentRuntimeListener.NOOP, null);
     }
 
     public RoutingOutcome route(IntentDecision decision,
@@ -62,7 +57,9 @@ public class IntentRouter {
                                 AgentRuntimeListener listener,
                                 AtomicBoolean cancelSignal) {
         return switch (decision.intent()) {
-            case KB, MCP -> RoutingOutcome.agent(chatAgentOrchestrator.prepare(
+            case KB -> RoutingOutcome.agent(chatAgentOrchestrator.prepareAdaptive(
+                    request, history, chatAgentOrchestrator.retrieve(request), listener, cancelSignal));
+            case MCP -> RoutingOutcome.agent(chatAgentOrchestrator.prepare(
                     request, history, chatAgentOrchestrator.retrieve(request), listener, cancelSignal));
             case SYSTEM -> RoutingOutcome.direct(buildDirectPrompt(request, history));
             case CLARIFY -> RoutingOutcome.clarify(decision.clarification());

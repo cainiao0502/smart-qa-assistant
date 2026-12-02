@@ -3,13 +3,16 @@ package com.nailinai.ragent.agent.tool;
 import com.nailinai.ragent.agent.AgentRunStore;
 import com.nailinai.ragent.agent.AgentRuntimeListener;
 import com.nailinai.ragent.agent.AgentRuntimeService;
+import com.nailinai.ragent.agent.ApprovalOutcome;
 import com.nailinai.ragent.agent.FinalAnswerComposer;
 import com.nailinai.ragent.agent.dto.AgentRun;
 import com.nailinai.ragent.agent.dto.AgentRuntimeResult;
+import com.nailinai.ragent.agent.dto.ApprovalRequest;
 import com.nailinai.ragent.agent.dto.RunUsage;
 import com.nailinai.ragent.agent.dto.ToolContext;
 import com.nailinai.ragent.agent.dto.ToolExecutionResult;
 import com.nailinai.ragent.dto.request.ChatRequest;
+import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,6 +86,64 @@ class SubAgentToolExecutorTest {
         assertThat(options.maxSteps()).isEqualTo(3);
 
         verify(agentRunStore).completeRun(eq("run_child"), eq("SUCCESS"), eq("子代理结论"), any(RunUsage.class));
+        assertThat(result.getChildUsage()).isEqualTo(childResult.getUsage());
+        assertThat(executor.getExecutionTimeoutMs()).isEqualTo(180_000L);
+    }
+
+    @Test
+    @DisplayName("透传子代理工具进度与人工审批，且子代理计划变更不污染父代理")
+    void childListener_shouldBridgeToolProgressAndApprovalWithoutLeakingPlan() {
+        executor.setSubagentTimeoutMs(240_000L);
+        assertThat(executor.getExecutionTimeoutMs()).isEqualTo(240_000L);
+
+        ToolCallTraceResponse childTrace = ToolCallTraceResponse.builder()
+                .toolName("kb_lookup").status("SUCCESS").summary("child lookup").build();
+        List<ToolCallTraceResponse> parentReceivedTraces = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean parentPlanTouched = new java.util.concurrent.atomic.AtomicBoolean(false);
+        AgentRuntimeListener parentListener = new AgentRuntimeListener() {
+            @Override
+            public void onToolResult(ToolCallTraceResponse trace) {
+                parentReceivedTraces.add(trace);
+            }
+
+            @Override
+            public void onPlanUpdated(String runId, List<com.nailinai.ragent.agent.dto.AgentPlanItem> plan,
+                                      String currentActionKey, List<String> completedTaskKeys,
+                                      List<Map<String, Object>> skippedTaskKeys, List<String> unresolvedTaskKeys) {
+                parentPlanTouched.set(true);
+            }
+
+            @Override
+            public boolean supportsApproval() {
+                return true;
+            }
+
+            @Override
+            public ApprovalOutcome requestApproval(ApprovalRequest request) {
+                return ApprovalOutcome.APPROVED;
+            }
+        };
+
+        when(agentRuntimeService.run(any(), anyList(), any(), any(AgentRuntimeListener.class), any(),
+                any(AgentRuntimeService.RunOptions.class))).thenAnswer(invocation -> {
+            AgentRuntimeListener bridged = invocation.getArgument(3);
+            bridged.onPlanUpdated("run_child", List.of(), "task_1", List.of(), List.of(), List.of());
+            bridged.onToolResult(childTrace);
+            assertThat(bridged.supportsApproval()).isTrue();
+            assertThat(bridged.requestApproval(new ApprovalRequest(
+                    "run_child", "mcp_write", "MCP Write", "mcp:srv", Map.of(), "write operation")))
+                    .isEqualTo(ApprovalOutcome.APPROVED);
+            return childResult();
+        });
+        when(finalAnswerComposer.buildPrompt(any(), anyList(), any())).thenReturn("child-prompt");
+        when(finalAnswerComposer.composeAnswer("child-prompt")).thenReturn("子代理结论");
+
+        ToolContext ctx = context(0);
+        ctx.setRuntimeListener(parentListener);
+        executor.execute(Map.of("goal", "核对报表"), ctx);
+
+        assertThat(parentReceivedTraces).containsExactly(childTrace);
+        assertThat(parentPlanTouched.get()).isFalse();
     }
 
     @Test

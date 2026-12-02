@@ -48,7 +48,8 @@ public class KnowledgeBaseCatalogToolExecutor implements ToolExecutor {
     @Override
     public ToolExecutionResult execute(Map<String, Object> arguments, ToolContext context) {
         long startTime = System.currentTimeMillis();
-        if (context.getRequest().getKbId() == null) {
+        List<Long> kbIds = context.getRequest().resolvedKbIds();
+        if (kbIds.isEmpty()) {
             String summary = "No knowledge base selected";
             String observation = "No knowledge base is selected for this conversation, so kb_catalog cannot list any documents.";
             return ToolExecutionResult.builder()
@@ -69,7 +70,10 @@ public class KnowledgeBaseCatalogToolExecutor implements ToolExecutor {
                     .observation(observation)
                     .build();
         }
-        List<DocumentResponse> documents = documentService.listByKbId(context.getRequest().getKbId());
+        List<DocumentResponse> documents = new java.util.ArrayList<>();
+        for (Long kbId : kbIds) {
+            documents.addAll(documentService.listByKbId(kbId));
+        }
         String observation = observationBuilder.buildCatalogObservation(documents);
         String resultPreview = documents.isEmpty()
                 ? "No documents found in the current knowledge base."
