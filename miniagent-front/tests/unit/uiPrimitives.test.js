@@ -2,8 +2,10 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { afterEach, describe, expect, it } from 'vitest'
 import Button from '@/ui/Button.vue'
+import Icon from '@/ui/Icon.vue'
 import Composer from '@/components/chat/Composer.vue'
 import { useTheme } from '@/composables/useTheme'
+import { useMarkdownRenderer } from '@/composables/useMarkdownRenderer'
 
 describe('Button', () => {
   it('按 variant/size 输出类名，loading 时禁用并显示 spinner', async () => {
@@ -76,5 +78,23 @@ describe('useTheme', () => {
     setTheme('auto')
     await nextTick()
     expect(document.documentElement.dataset.theme).toBe('light')
+  })
+})
+
+describe('Icon & Markdown table wrapper', () => {
+  it('warning 与 info 图标包含完整感叹号与圆点路径', () => {
+    const warning = mount(Icon, { props: { name: 'warning' } })
+    expect(warning.findAll('path')).toHaveLength(3)
+
+    const info = mount(Icon, { props: { name: 'info' } })
+    expect(info.findAll('path')).toHaveLength(3)
+  })
+
+  it('Markdown 渲染表格外层包裹 md-table-wrap 以支持宽表横向滚动', async () => {
+    const { initializeMarkdownRenderer, renderMarkdown } = useMarkdownRenderer()
+    await initializeMarkdownRenderer()
+    const html = renderMarkdown('| col1 | col2 |\n| --- | --- |\n| v1 | v2 |')
+    expect(html).toContain('<div class="md-table-wrap"><table>')
+    expect(html).toContain('</table></div>')
   })
 })

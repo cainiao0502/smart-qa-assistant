@@ -6,6 +6,46 @@ const feedback = new Map()
 
 let nextKbId = 10
 let nextDocId = 100
+let nextApiKeyId = 1
+
+const apiKeys = [
+  {
+    id: 1,
+    name: '默认测试密钥',
+    keyPrefix: 'rg_live_e2e1',
+    scopes: 'chat,retrieval',
+    lastUsedAt: '2026-10-20T09:00:00',
+    expiresAt: '2027-10-20T09:00:00',
+    revokedAt: null,
+    createdAt: '2026-10-01T08:00:00'
+  }
+]
+
+const userMemories = [
+  {
+    id: 1,
+    memoryType: 'preference',
+    content: '回答请尽量给出具体参数与文件位置。',
+    confidence: 0.92,
+    createdAt: '2026-10-15T10:00:00',
+    updatedAt: '2026-10-18T11:30:00',
+    lastUsedAt: '2026-10-20T09:00:00'
+  }
+]
+
+const auditLogs = [
+  {
+    id: 101,
+    actorUserId: 1,
+    action: 'prompt.publish',
+    resourceType: 'prompt_template',
+    resourceId: 'rag.answer',
+    resultStatus: 'SUCCESS',
+    traceId: 'trace-e2e-001',
+    detailJson: '{"version":2}',
+    createdAt: '2026-10-20T08:00:00'
+  }
+]
 
 const knowledgeBases = [
   {
@@ -288,6 +328,7 @@ function removeDocument(docId) {
 async function streamChat(req, res) {
   const body = await readBody(req)
   const sessionId = body.sessionId || 'sess_e2e'
+  const primaryKbId = body.kbId ?? (Array.isArray(body.kbIds) && body.kbIds.length ? body.kbIds[0] : null)
   const question = body.question || ''
   const answer = '这是 E2E 模拟答案。'
   const references = [{
@@ -300,11 +341,11 @@ async function streamChat(req, res) {
   }]
 
   sessions.set(sessionId, [
-    { role: 'user', content: question, kbId: body.kbId ?? null, createdAt: new Date().toISOString() },
+    { role: 'user', content: question, kbId: primaryKbId, createdAt: new Date().toISOString() },
     {
       role: 'assistant',
       content: answer,
-      kbId: body.kbId ?? null,
+      kbId: primaryKbId,
       runId: 'run-e2e',
       runStatus: 'SUCCESS',
       references,
@@ -321,7 +362,7 @@ async function streamChat(req, res) {
     Connection: 'keep-alive'
   })
 
-  sseEvent(res, 'start', { sessionId, kbId: body.kbId ?? null })
+  sseEvent(res, 'start', { sessionId, kbId: primaryKbId, kbIds: body.kbIds || [] })
   await sleep(30)
   sseEvent(res, 'thinking', { delta: '分析问题中…' })
   await sleep(30)
@@ -844,6 +885,96 @@ const server = http.createServer(async (req, res) => {
       p95DurationMs: 2100,
       from: url.searchParams.get('from') || '',
       to: url.searchParams.get('to') || ''
+    })
+    return
+  }
+  if (path === '/api/admin/metrics/negative-feedback' && req.method === 'GET') {
+    ok(res, [
+      {
+        runId: 'run-neg-1',
+        rating: -1,
+        reasonCodesJson: '["incomplete"]',
+        comment: '缺少页码信息',
+        question: '生产部署要开放哪些端口？',
+        answer: '请检查配置文件。',
+        kbId: 1,
+        createdAt: '2026-10-20T10:00:00'
+      }
+    ])
+    return
+  }
+  if (path === '/api/api-keys' && req.method === 'GET') {
+    ok(res, apiKeys)
+    return
+  }
+  if (path === '/api/api-keys' && req.method === 'POST') {
+    const body = await readBody(req)
+    nextApiKeyId += 1
+    const rawKey = `rg_live_mock_${nextApiKeyId}_secret`
+    const created = {
+      id: nextApiKeyId,
+      name: body.name || '未命名密钥',
+      keyPrefix: rawKey.slice(0, 12),
+      scopes: 'chat,retrieval',
+      expiresAt: body.expiresAt || null,
+      revokedAt: null,
+      createdAt: new Date().toISOString(),
+      apiKey: rawKey
+    }
+    apiKeys.unshift({ ...created, lastUsedAt: null })
+    ok(res, created)
+    return
+  }
+  const apiKeyMatch = path.match(/^\/api\/api-keys\/([^/]+)$/)
+  if (apiKeyMatch && req.method === 'DELETE') {
+    const id = Number(apiKeyMatch[1])
+    const item = apiKeys.find((entry) => entry.id === id)
+    if (!item || item.revokedAt) {
+      json(res, 404, { code: 'NOT_FOUND', message: 'api key not found' })
+      return
+    }
+    item.revokedAt = new Date().toISOString()
+    ok(res, null)
+    return
+  }
+  if (path === '/api/memory' && req.method === 'GET') {
+    ok(res, userMemories)
+    return
+  }
+  const memoryMatch = path.match(/^\/api\/memory\/([^/]+)$/)
+  if (memoryMatch && req.method === 'DELETE') {
+    const id = Number(memoryMatch[1])
+    const idx = userMemories.findIndex((entry) => entry.id === id)
+    if (idx < 0) {
+      json(res, 404, { code: 'NOT_FOUND', message: 'memory not found' })
+      return
+    }
+    userMemories.splice(idx, 1)
+    ok(res, null)
+    return
+  }
+  if (path === '/api/admin/audit' && req.method === 'GET') {
+    ok(res, auditLogs)
+    return
+  }
+  if (path === '/api/retrieval/debug/search' && req.method === 'POST') {
+    const body = await readBody(req)
+    ok(res, {
+      originalQuery: body.question || '',
+      effectiveQuery: body.question || '',
+      queryRewritten: false,
+      reranked: true,
+      chunks: [
+        {
+          docId: 11,
+          documentName: '部署手册.pdf',
+          chunkIndex: 2,
+          score: 0.912,
+          rerankScore: 0.945,
+          hitReason: '向量高相似 + 关键词命中',
+          preview: '生产环境需要开放 8080 与 5432 端口，并配置健康检查。'
+        }
+      ]
     })
     return
   }

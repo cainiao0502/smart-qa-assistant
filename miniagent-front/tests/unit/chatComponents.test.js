@@ -10,8 +10,8 @@ describe('ChatEmptyState', () => {
       props: { prompts: [{ title: 't', text: '帮我总结文档' }] }
     })
 
-    expect(wrapper.text()).toContain('今天我能帮你完成什么？')
-    await wrapper.find('.prompt-chip').trigger('click')
+    expect(wrapper.text()).toContain('今天想查点什么？')
+    await wrapper.find('.prompt-card').trigger('click')
     expect(wrapper.emitted('select')?.[0]).toEqual(['帮我总结文档'])
   })
 })

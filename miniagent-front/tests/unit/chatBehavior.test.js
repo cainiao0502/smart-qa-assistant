@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ApprovalCard from '@/components/chat/ApprovalCard.vue'
+import ContextDrawer from '@/components/chat/ContextDrawer.vue'
 import { useChatFeedback } from '@/composables/useChatFeedback'
 import { useChatSession } from '@/composables/useChatSession'
 import { useChatStream } from '@/composables/useChatStream'
@@ -253,5 +254,88 @@ describe('useChatStream 发送防重', () => {
     rejectStream(new DOMException('user-stop', 'AbortError'))
     await first
     expect(isLoading.value).toBe(false)
+  })
+})
+
+describe('useChatSession & ContextDrawer 多知识库支持', () => {
+  it('选择多个知识库时合并加载文档并生成包含 kbIds 的请求体', async () => {
+    apiMocks.kbApi.list.mockResolvedValue({
+      data: [
+        { id: 1, name: '技术手册' },
+        { id: 2, name: '运维规范' }
+      ]
+    })
+    apiMocks.docApi.list.mockImplementation(async (kbId) => ({
+      data: [{ id: kbId * 100, name: `doc-${kbId}.md`, fileType: 'md' }]
+    }))
+
+    let sessionApi = null
+    const wrapper = mount(defineComponent({
+      setup() {
+        sessionApi = useChatSession({
+          route: { query: {} },
+          router: {},
+          scrollToBottom: async () => {},
+          feedback: {
+            resetFeedback: vi.fn(),
+            loadFeedbackForMessages: vi.fn()
+          }
+        })
+        return () => h('div')
+      }
+    }))
+
+    await sessionApi.fetchKnowledgeBases()
+    sessionApi.selectedKbIds.value = [1, 2]
+    await vi.waitFor(() => {
+      expect(apiMocks.docApi.list).toHaveBeenCalledWith(1)
+      expect(apiMocks.docApi.list).toHaveBeenCalledWith(2)
+      expect(sessionApi.availableDocuments.value).toHaveLength(2)
+    })
+
+    expect(sessionApi.currentKnowledgeBaseName.value).toBe('技术手册 等 2 个库')
+    const payload = sessionApi.buildChatPayload('怎么配置？')
+    expect(payload.kbId).toBe(1)
+    expect(payload.kbIds).toEqual([1, 2])
+    wrapper.unmount()
+  })
+
+  it('ContextDrawer 选择多库时同步 emit update:selectedKbIds 与 update:selectedKbId', async () => {
+    const wrapper = mount(ContextDrawer, {
+      props: {
+        modelValue: true,
+        knowledgeBases: [
+          { id: 1, name: '库A', role: 'OWNER' },
+          { id: 2, name: '库B', role: 'VIEWER' }
+        ],
+        selectedKbIds: [1],
+        retrievalOptions: {
+          topK: 4,
+          scoreThreshold: 0.6,
+          documentIds: [],
+          fileTypes: [],
+          documentNameKeyword: ''
+        },
+        availableDocuments: [],
+        availableSkills: [],
+        selectedSkillNames: [],
+        isKnowledgeBaseMode: true
+      },
+      global: {
+        stubs: {
+          Drawer: { template: '<div><slot /></div>' },
+          SelectMenu: {
+            props: ['modelValue', 'label'],
+            emits: ['update:modelValue'],
+            template: '<button class="mock-select" :data-label="label" @click="$emit(\'update:modelValue\', [1, 2])" />'
+          }
+        }
+      }
+    })
+
+    await wrapper.find('.mock-select[data-label="知识库范围"]').trigger('click')
+    expect(wrapper.emitted('update:selectedKbIds')?.[0]).toEqual([[1, 2]])
+    expect(wrapper.emitted('update:selectedKbId')?.[0]).toEqual([1])
+    wrapper.unmount()
   })
 })
