@@ -62,12 +62,12 @@ function onKeydown(event, index) {
   padding: 2px;
   border: 1px solid var(--stroke-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface-1);
+  background: var(--surface-2);
 }
 
 .ui-segmented__item {
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;

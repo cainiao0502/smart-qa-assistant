@@ -23,25 +23,27 @@ defineProps({
 .ui-metric-card {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  min-height: 104px;
-  padding: 16px 18px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+  gap: 4px;
+  min-height: 96px;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--stroke-default);
+  background: transparent;
 }
 
 .ui-metric-card__label {
   color: var(--content-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
 }
 
 .ui-metric-card__value {
   color: var(--content-primary);
+  font-family: var(--font-mono);
   font-size: var(--text-display);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+  line-height: 1.1;
 }
 
 .ui-metric-card.is-accent .ui-metric-card__value {

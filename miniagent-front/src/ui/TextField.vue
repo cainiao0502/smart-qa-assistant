@@ -22,9 +22,7 @@
         aria-label="清空"
         @click="$emit('update:modelValue', '')"
       >
-        <svg width="12" height="12" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-          <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-        </svg>
+        <Icon name="close" :size="12" />
       </button>
       <span v-if="$slots.suffix" class="ui-field__suffix"><slot name="suffix" /></span>
     </span>
@@ -33,6 +31,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { ref, useId } from 'vue'
 
 defineOptions({ inheritAttrs: false })

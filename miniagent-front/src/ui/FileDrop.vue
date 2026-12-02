@@ -11,9 +11,7 @@
 
     <div v-if="dragging" class="ui-file-drop__overlay" aria-hidden="true">
       <div class="ui-file-drop__card">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 16.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <Icon name="upload" :size="22" />
         <span>{{ overlayText }}</span>
       </div>
     </div>
@@ -31,6 +29,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { ref } from 'vue'
 
 const props = defineProps({

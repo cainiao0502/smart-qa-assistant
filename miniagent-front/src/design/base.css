@@ -26,23 +26,12 @@ body {
   overflow: hidden;
   font-family: var(--font-sans);
   font-size: var(--text-base);
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--content-primary);
   background: var(--surface-0);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-}
-
-/* 纸纹颗粒：静态层，禁止挂动画 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: var(--paper-opacity);
-  background-image: var(--paper-texture);
 }
 
 button,
@@ -56,6 +45,7 @@ select {
 button,
 [role="button"] {
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 a {
@@ -73,6 +63,12 @@ p {
   margin: 0;
 }
 
+/* 中文标题收紧字距，避免大字松散 */
+h1,
+h2 {
+  letter-spacing: -0.012em;
+}
+
 img,
 svg {
   display: block;
@@ -80,20 +76,23 @@ svg {
 
 ::selection {
   background: var(--accent-soft-hover);
+  color: var(--content-primary);
 }
 
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 10px;
+  height: 10px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--content-muted) 35%, transparent);
+  border: 3px solid transparent;
   border-radius: var(--radius-pill);
+  background-clip: padding-box;
+  background-color: color-mix(in srgb, var(--content-muted) 34%, transparent);
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--content-muted) 52%, transparent);
+  background-color: color-mix(in srgb, var(--content-muted) 55%, transparent);
 }
 
 ::-webkit-scrollbar-track {
@@ -111,14 +110,25 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
+/* 小节标签：细字距的等宽小标题，用于分组而非装饰 */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--content-muted);
+}
+
 .ui-error-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--status-danger) 28%, transparent);
-  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--status-danger) 26%, transparent);
+  border-left-width: 3px;
+  border-radius: var(--radius-xs);
   background: var(--status-danger-soft);
   color: var(--status-danger);
   font-size: var(--text-sm);
@@ -210,8 +220,8 @@ svg {
 /* ---------- 断点 ---------- */
 @media (max-width: 900px) {
   :root {
-    --content-padding: 14px;
-    --shell-gap: 10px;
+    --content-padding: 16px;
+    --shell-gap: 0px;
   }
 }
 

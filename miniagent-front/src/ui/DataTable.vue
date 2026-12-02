@@ -122,6 +122,7 @@ function onRowActivate(row, event) {
 .ui-table-wrap {
   flex: 1;
   min-height: 0;
+  padding: 0 12px;
   overflow: auto;
 }
 
@@ -136,20 +137,21 @@ function onRowActivate(row, event) {
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 36px;
-  padding: 0 12px;
+  height: 34px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--stroke-default);
-  background: var(--surface-2);
+  background: var(--surface-1);
   color: var(--content-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
   text-align: left;
   white-space: nowrap;
 }
 
 .ui-table__td {
-  height: 46px;
-  padding: 6px 12px;
+  height: 44px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--stroke-subtle);
   color: var(--content-primary);
   font-size: var(--text-base);
@@ -169,7 +171,7 @@ function onRowActivate(row, event) {
 }
 
 .ui-table.is-clickable .ui-table__row:hover .ui-table__td {
-  background: var(--surface-1);
+  background: var(--surface-2);
 }
 
 .ui-table.is-clickable .ui-table__row:focus-visible {
@@ -215,18 +217,22 @@ function onRowActivate(row, event) {
 }
 
 @media (max-width: 860px) {
+  .ui-table-wrap {
+    padding: 0;
+  }
+
   .ui-table .is-secondary,
   .ui-table col.is-secondary {
     display: none;
   }
 
   .ui-table__td {
-    height: 52px;
-    padding: 6px 8px;
+    height: 50px;
+    padding: 6px 12px;
   }
 
   .ui-table__th {
-    padding: 0 8px;
+    padding: 0 12px;
   }
 }
 

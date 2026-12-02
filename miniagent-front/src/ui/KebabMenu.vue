@@ -9,11 +9,7 @@
       :aria-controls="open ? panelId : undefined"
       @click.stop="toggle"
     >
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-        <circle cx="3.2" cy="8" r="1.25" fill="currentColor" />
-        <circle cx="8" cy="8" r="1.25" fill="currentColor" />
-        <circle cx="12.8" cy="8" r="1.25" fill="currentColor" />
-      </svg>
+      <Icon name="kebab" :size="16" />
     </IconButton>
   </div>
 
@@ -51,6 +47,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import IconButton from './IconButton.vue'
 

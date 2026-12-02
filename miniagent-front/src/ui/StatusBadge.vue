@@ -34,8 +34,8 @@ defineProps({
   align-items: center;
   gap: 5px;
   height: 22px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
   background: var(--surface-sunken);
   color: var(--content-secondary);
   font-size: var(--text-xs);
@@ -45,7 +45,7 @@ defineProps({
 
 .ui-status-badge.is-md {
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   font-size: var(--text-sm);
 }
 

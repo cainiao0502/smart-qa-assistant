@@ -32,9 +32,7 @@
           <span v-else class="ui-select__placeholder">{{ placeholder }}</span>
         </template>
       </span>
-      <svg class="ui-select__chevron" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+      <Icon class="ui-select__chevron" name="chevron-down" :size="12" />
     </button>
 
     <Teleport to="body">
@@ -89,9 +87,7 @@
                 <span class="ui-select__option-label">{{ option.label }}</span>
                 <span v-if="option.hint" class="ui-select__option-hint">{{ option.hint }}</span>
               </span>
-              <svg v-if="isSelected(option.value)" class="ui-select__check" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-                <path d="M2 6.2 4.8 9 10 3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
+              <Icon v-if="isSelected(option.value)" class="ui-select__check" name="check" :size="12" />
             </button>
             <p v-if="!filteredOptions.length" class="ui-select__empty">没有匹配项</p>
           </div>
@@ -102,6 +98,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Chip from './Chip.vue'
 
@@ -419,16 +417,9 @@ onBeforeUnmount(() => {
   max-height: 320px;
   border: 1px solid var(--stroke-default);
   border-radius: var(--radius-md);
-  background: var(--glass-bg-strong);
+  background: var(--surface-4);
   box-shadow: var(--elevation-3);
   overflow: hidden;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .ui-select__panel {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
 }
 
 .ui-select__search {

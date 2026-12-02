@@ -43,18 +43,11 @@ const { toasts, dismiss } = useToast()
   align-items: center;
   gap: 9px;
   padding: 10px 12px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-md);
-  background: var(--glass-bg-strong);
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
   box-shadow: var(--elevation-3);
   pointer-events: auto;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .ui-toast {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
 }
 
 .ui-toast__dot {

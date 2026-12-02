@@ -23,9 +23,7 @@
           <div class="ui-drawer__header-actions">
             <slot name="header-actions" />
             <IconButton label="关闭" @click="close">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-                <path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              </svg>
+              <Icon name="close" :size="15" />
             </IconButton>
           </div>
         </header>
@@ -41,6 +39,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import IconButton from './IconButton.vue'
 import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay } from './overlayStack'
@@ -172,17 +172,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   width: min(var(--drawer-width), calc(100vw - 24px));
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
+  background: var(--surface-4);
+  border: 1px solid var(--stroke-default);
   box-shadow: var(--elevation-3);
   outline: none;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .ui-drawer {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
 }
 
 .ui-drawer--right {

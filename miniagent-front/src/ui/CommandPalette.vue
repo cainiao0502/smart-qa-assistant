@@ -4,10 +4,7 @@
       <div v-if="modelValue" class="ui-palette" @click.self="close">
         <div ref="dialogRef" class="ui-palette__dialog" role="dialog" aria-modal="true" aria-label="命令面板">
           <div class="ui-palette__search">
-            <svg class="ui-palette__search-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.5" />
-              <path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-            </svg>
+            <Icon class="ui-palette__search-icon" name="search" :size="16" />
             <input
               ref="inputRef"
               v-model="query"
@@ -59,6 +56,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Kbd from './Kbd.vue'
 
@@ -195,18 +194,11 @@ onBeforeUnmount(() => {
 
 .ui-palette__dialog {
   width: min(560px, calc(100vw - 32px));
-  border: 1px solid var(--glass-border);
+  border: 1px solid var(--stroke-default);
   border-radius: var(--radius-lg);
-  background: var(--glass-bg-strong);
+  background: var(--surface-4);
   box-shadow: var(--elevation-3);
   overflow: hidden;
-}
-
-@supports (backdrop-filter: blur(1px)) {
-  .ui-palette__dialog {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
 }
 
 .ui-palette__search {

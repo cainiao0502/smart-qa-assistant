@@ -15,17 +15,12 @@
         </span>
         <span class="ui-accordion__meta">
           <slot :name="`badge-${item.key}`" />
-          <svg
-            width="12"
-            height="12"
-            viewBox="0 0 12 12"
-            fill="none"
-            aria-hidden="true"
+          <Icon
             class="ui-accordion__chevron"
             :class="{ 'is-open': isOpen(item.key) }"
-          >
-            <path d="M2.5 4.5 6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+            name="chevron-down"
+            :size="12"
+          />
         </span>
       </button>
 
@@ -43,6 +38,8 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 import { useId } from 'vue'
 
 const props = defineProps({

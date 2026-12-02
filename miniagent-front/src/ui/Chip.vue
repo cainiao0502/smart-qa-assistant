@@ -8,14 +8,14 @@
       :aria-label="removeLabel"
       @click.stop="$emit('remove')"
     >
-      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-        <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-      </svg>
+      <Icon name="close" :size="12" />
     </button>
   </span>
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+
 defineProps({
   tone: {
     type: String,
@@ -35,10 +35,10 @@ defineEmits(['remove'])
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  padding: 3px 9px;
+  padding: 2px 7px;
   border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--surface-sunken);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
   color: var(--content-secondary);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);

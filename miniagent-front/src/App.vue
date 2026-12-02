@@ -1,6 +1,7 @@
 <template>
   <div class="app-shell" :class="{ 'is-auth': isAuthLayout }">
     <template v-if="!isAuthLayout">
+      <a class="skip-link" href="#main-content">跳到主要内容</a>
       <AppRail
         :is-admin="isAdmin"
         :can-history="isChatRoute"
@@ -9,7 +10,7 @@
         @open-palette="paletteOpen = true"
       />
       <SessionFlyout :open="historyOpen && isChatRoute" @close="historyOpen = false" />
-      <main class="app-main">
+      <main id="main-content" class="app-main" tabindex="-1">
         <router-view />
       </main>
     </template>
@@ -147,6 +148,22 @@ const commands = computed(() => {
   return list
 })
 
+function focusMain() {
+  const main = document.getElementById('main-content')
+  if (!main) return
+  main.focus({ preventScroll: true })
+  main.scrollTop = 0
+}
+
+watch(
+  () => route.name,
+  () => {
+    if (!isAuthLayout.value) {
+      window.requestAnimationFrame(focusMain)
+    }
+  }
+)
+
 function onKeydown(event) {
   const mod = event.metaKey || event.ctrlKey
   const alt = event.altKey
@@ -187,10 +204,8 @@ onBeforeUnmount(() => {
   display: flex;
   height: 100dvh;
   min-height: 100dvh;
-  padding: var(--shell-gap);
-  gap: var(--shell-gap);
   overflow: hidden;
-  background: var(--bg-app-gradient), var(--surface-0);
+  background: var(--surface-0);
 }
 
 .app-main {
@@ -200,26 +215,42 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  border-radius: var(--radius-xl);
+  background: var(--surface-1);
+  outline: none;
 }
 
 .app-shell.is-auth {
-  padding: 0;
   display: block;
   overflow: auto;
+  background: none;
+}
+
+.skip-link {
+  position: absolute;
+  top: -48px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--content-primary);
+  color: var(--surface-1);
+  font-size: var(--text-sm);
+  transition: top var(--dur-hover) var(--ease-standard);
+}
+
+.skip-link:focus-visible {
+  top: 12px;
 }
 
 @media (max-width: 860px) {
   .app-shell {
     flex-direction: column;
-    padding: 8px;
-    gap: 8px;
   }
 
   .app-main {
     height: auto;
     min-height: 0;
-    border-radius: var(--radius-lg);
+    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

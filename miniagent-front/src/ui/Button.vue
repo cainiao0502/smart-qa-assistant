@@ -69,7 +69,7 @@ defineProps({
 }
 
 .ui-btn--sm {
-  --btn-height: 28px;
+  --btn-height: 30px;
   --btn-pad: 10px;
   --btn-font: var(--text-sm);
   border-radius: var(--radius-xs);
@@ -104,7 +104,7 @@ defineProps({
 
 .ui-btn--secondary:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  background: var(--surface-4);
+  background: var(--surface-2);
 }
 
 .ui-btn--ghost {

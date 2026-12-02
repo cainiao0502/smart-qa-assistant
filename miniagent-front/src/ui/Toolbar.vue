@@ -23,8 +23,8 @@ defineProps({
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 8px 20px;
+  min-height: 46px;
+  padding: 8px 28px;
   border-bottom: 1px solid var(--stroke-subtle);
   flex-wrap: wrap;
 }
@@ -53,7 +53,7 @@ defineProps({
 
 @media (max-width: 900px) {
   .ui-toolbar {
-    padding: 8px 12px;
+    padding: 8px 16px;
   }
 
   .ui-toolbar__main {
