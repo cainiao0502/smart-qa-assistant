@@ -75,7 +75,8 @@ public class McpSandboxRunner {
         }
         command.add(image);
         command.addAll(launchCommand);
-        log.info("MCP stdio will run in sandbox: {}", command);
+        // 启动命令可能携带 --api-key/--header 等凭据，日志必须先脱敏
+        log.info("MCP stdio will run in sandbox: {}", McpSecretRedactor.redactLaunchCommand(command));
         return command;
     }
 

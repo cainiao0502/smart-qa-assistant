@@ -40,6 +40,19 @@ public class McpProcessManagerImpl implements McpProcessManager {
 
     private static final int MAX_LOG_LINES = 60;
 
+    /**
+     * 允许传给 MCP 子进程的父进程环境变量白名单。
+     *
+     * <p>子进程只需要操作系统与运行时定位能力（PATH、临时目录、语言环境等），
+     * 绝不能继承后端的全部环境：第三方 npx/uvx 包一旦被投毒或存在漏洞，
+     * 就能一次性读走 LLM/embedding key、数据库与 Redis 密码、配置主密钥。
+     * 其余变量（含应用自身配置）一律丢弃，只保留 server 配置里显式声明的值。</p>
+     */
+    private static final java.util.Set<String> INHERITED_ENV_ALLOWLIST = java.util.Set.of(
+            "PATH", "PATHEXT", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+            "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
+            "LANG", "LC_ALL", "LC_CTYPE", "TZ", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME");
+
     /** stdout 读取线程结束的标记行：用独立常量做等值判断，不会与真实输出撞车。 */
     static final String EOF_MARKER = "__MCP_STDIO_EOF__";
 
@@ -223,6 +236,14 @@ public class McpProcessManagerImpl implements McpProcessManager {
                 if (StringUtils.hasText(server.getWorkingDirectory())) {
                     builder.directory(new File(server.getWorkingDirectory()));
                 }
+                // 只继承最小环境集合，再叠加 server 显式声明的变量（见白名单注释）
+                Map<String, String> inherited = new java.util.HashMap<>(builder.environment());
+                builder.environment().clear();
+                inherited.forEach((key, value) -> {
+                    if (key != null && INHERITED_ENV_ALLOWLIST.contains(key.toUpperCase(Locale.ROOT))) {
+                        builder.environment().put(key, value);
+                    }
+                });
                 if (server.getEnvironment() != null && !server.getEnvironment().isEmpty()) {
                     builder.environment().putAll(server.getEnvironment());
                 }

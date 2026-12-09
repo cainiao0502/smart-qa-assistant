@@ -2,11 +2,15 @@ package com.nailinai.ragent.mcp;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nailinai.ragent.config.ConfigSecretCipher;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.config.McpProperties;
 import com.nailinai.ragent.dto.request.McpServerUpsertRequest;
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -24,21 +28,35 @@ import java.util.regex.Pattern;
 @Component
 public class McpServerRegistry {
 
+    private static final Logger log = LoggerFactory.getLogger(McpServerRegistry.class);
+
     private static final TypeReference<LinkedHashMap<String, McpProperties.ServerProperties>> STORE_TYPE = new TypeReference<>() {
     };
     private static final Pattern SERVER_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+$");
+    private static final String CIPHER_PREFIX = "v1:";
 
     private final McpProperties properties;
     private final ObjectMapper objectMapper;
     private final Path customConfigPath;
+    private final ConfigSecretCipher secretCipher;
     private final Map<String, McpProperties.ServerProperties> customServers = new ConcurrentHashMap<>();
 
+    @Autowired
     public McpServerRegistry(McpProperties properties,
                              ObjectMapper objectMapper,
-                             @Value("${app.mcp.custom-config-path:data/mcp/custom-servers.json}") String customConfigPath) {
+                             @Value("${app.mcp.custom-config-path:data/mcp/custom-servers.json}") String customConfigPath,
+                             ConfigSecretCipher secretCipher) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.customConfigPath = Path.of(customConfigPath).toAbsolutePath().normalize();
+        this.secretCipher = secretCipher;
+    }
+
+    /** 非 Spring 场景（单测）：不做落盘加密。 */
+    McpServerRegistry(McpProperties properties,
+                      ObjectMapper objectMapper,
+                      String customConfigPath) {
+        this(properties, objectMapper, customConfigPath, null);
     }
 
     @PostConstruct
@@ -170,7 +188,10 @@ public class McpServerRegistry {
             return new LinkedHashMap<>();
         }
         try {
-            return objectMapper.readValue(customConfigPath.toFile(), STORE_TYPE);
+            LinkedHashMap<String, McpProperties.ServerProperties> store =
+                    objectMapper.readValue(customConfigPath.toFile(), STORE_TYPE);
+            store.replaceAll(this::decryptFromStorage);
+            return store;
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to read custom MCP config: " + ex.getMessage());
         }
@@ -182,10 +203,96 @@ public class McpServerRegistry {
             LinkedHashMap<String, McpProperties.ServerProperties> ordered = new LinkedHashMap<>();
             customServers.entrySet().stream()
                     .sorted(Map.Entry.comparingByKey())
-                    .forEach(entry -> ordered.put(entry.getKey(), entry.getValue()));
+                    .forEach(entry -> ordered.put(entry.getKey(), encryptForStorage(entry.getKey(), entry.getValue())));
             objectMapper.writerWithDefaultPrettyPrinter().writeValue(customConfigPath.toFile(), ordered);
+            restrictPermissions();
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to persist custom MCP config: " + ex.getMessage());
+        }
+    }
+
+    /**
+     * 落盘前把敏感字段加密：内存中始终保留明文（启动 MCP 进程需要），
+     * 只有写文件的那份副本被加密。未配置主密钥时保持明文并告警（同时收紧文件权限）。
+     */
+    private McpProperties.ServerProperties encryptForStorage(String serverId, McpProperties.ServerProperties server) {
+        McpProperties.ServerProperties copy =
+                objectMapper.convertValue(server, McpProperties.ServerProperties.class);
+        if (secretCipher == null || !secretCipher.isConfigured()) {
+            log.warn("APP_CONFIG_SECRET is not configured: MCP credentials for server {} are stored in plaintext",
+                    serverId);
+            return copy;
+        }
+        copy.setApiKey(encryptValue(serverId, "apiKey", copy.getApiKey()));
+        copy.setHeaders(encryptMap(serverId, "header", copy.getHeaders()));
+        copy.setEnvironment(encryptMap(serverId, "env", copy.getEnvironment()));
+        return copy;
+    }
+
+    private McpProperties.ServerProperties decryptFromStorage(String serverId, McpProperties.ServerProperties server) {
+        if (secretCipher == null || !secretCipher.isConfigured()) {
+            return server;
+        }
+        server.setApiKey(decryptValue(serverId, "apiKey", server.getApiKey()));
+        server.setHeaders(decryptMap(serverId, "header", server.getHeaders()));
+        server.setEnvironment(decryptMap(serverId, "env", server.getEnvironment()));
+        return server;
+    }
+
+    private Map<String, String> encryptMap(String serverId, String field, Map<String, String> values) {
+        if (values == null || values.isEmpty()) {
+            return values;
+        }
+        LinkedHashMap<String, String> encrypted = new LinkedHashMap<>();
+        values.forEach((key, value) -> encrypted.put(key, encryptValue(serverId, field + ":" + key, value)));
+        return encrypted;
+    }
+
+    private Map<String, String> decryptMap(String serverId, String field, Map<String, String> values) {
+        if (values == null || values.isEmpty()) {
+            return values;
+        }
+        LinkedHashMap<String, String> decrypted = new LinkedHashMap<>();
+        values.forEach((key, value) -> decrypted.put(key, decryptValue(serverId, field + ":" + key, value)));
+        return decrypted;
+    }
+
+    private String encryptValue(String serverId, String field, String value) {
+        if (!StringUtils.hasText(value) || value.startsWith(CIPHER_PREFIX)) {
+            return value;
+        }
+        return secretCipher.encrypt(value, aad(serverId, field));
+    }
+
+    private String decryptValue(String serverId, String field, String value) {
+        if (!StringUtils.hasText(value) || !value.startsWith(CIPHER_PREFIX)) {
+            // 兼容升级前的明文配置：下次 persist 时会被加密
+            return value;
+        }
+        try {
+            return secretCipher.decrypt(value, aad(serverId, field));
+        } catch (RuntimeException ex) {
+            // 密钥缺失/变更时不静默丢弃凭据：保留密文并明确报错，由管理员修复配置
+            log.error("Failed to decrypt MCP secret for server={}, field={}: {}",
+                    serverId, field, ex.getMessage());
+            return value;
+        }
+    }
+
+    private String aad(String serverId, String field) {
+        return "mcp:" + serverId + ":" + field;
+    }
+
+    /** 尽力收紧配置文件权限（POSIX/Windows 均为 best-effort）。 */
+    private void restrictPermissions() {
+        try {
+            java.io.File file = customConfigPath.toFile();
+            file.setReadable(false, false);
+            file.setReadable(true, true);
+            file.setWritable(false, false);
+            file.setWritable(true, true);
+        } catch (RuntimeException ex) {
+            log.debug("Failed to restrict MCP config permissions: {}", ex.getMessage());
         }
     }
 

@@ -40,4 +40,33 @@ class McpSecretRedactorTest {
         assertThat(redacted.get(0)).doesNotContain("sk-123").contains(McpSecretRedactor.MASK);
         assertThat(redacted.get(1)).isEqualTo("listening on 3000");
     }
+
+    @Test
+    @DisplayName("日志：Bearer/Basic 之后的真实凭据也整体掩码")
+    void redactLogs_shouldMaskBearerAndBasicCredentials() {
+        List<String> redacted = McpSecretRedactor.redactLogs(List.of(
+                "Authorization: Bearer sk-live-123",
+                "proxy-authorization=Basic dXNlcjpwYXNz"));
+
+        assertThat(redacted.get(0)).doesNotContain("sk-live-123")
+                .contains("Bearer").contains(McpSecretRedactor.MASK);
+        assertThat(redacted.get(1)).doesNotContain("dXNlcjpwYXNz")
+                .contains(McpSecretRedactor.MASK);
+    }
+
+    @Test
+    @DisplayName("命令行：-H/--header 的下一个参数与 --header=... 整体掩码")
+    void redactLaunchCommand_shouldMaskHeaderArguments() {
+        List<String> redacted = McpSecretRedactor.redactLaunchCommand(List.of(
+                "npx", "server",
+                "--header", "Authorization: Bearer sk-1",
+                "-H", "X-Api-Key: k-2",
+                "--header=X-Token: t-3"));
+
+        assertThat(redacted).containsExactly(
+                "npx", "server",
+                "--header", McpSecretRedactor.MASK,
+                "-H", McpSecretRedactor.MASK,
+                "--header=" + McpSecretRedactor.MASK);
+    }
 }

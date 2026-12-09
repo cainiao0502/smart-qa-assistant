@@ -24,8 +24,21 @@ public final class McpSecretRedactor {
     private static final Pattern INLINE_SECRET = Pattern.compile(
             "(?i)^([^=]*(?:api[-_]?key|token|secret|password|passwd|authorization|cookie|credential)[^=]*)=(.+)$");
 
+    /** 形如 {@code --header Authorization: Bearer xxx} 的下一参数整体掩码 */
+    private static final Pattern HEADER_FLAG = Pattern.compile("(?i)^(-{1,2}h(?:eader)?)$");
+
+    /** 形如 {@code --header=Authorization: Bearer xxx} 的行内写法 */
+    private static final Pattern INLINE_HEADER = Pattern.compile("(?i)^(-{1,2}h(?:eader)?)=(.+)$");
+
+    /**
+     * 日志里的 {@code key: value} / {@code key=value}。
+     *
+     * <p>值部分先识别 {@code Bearer}/{@code Basic} 前缀并整体掩码：旧的 {@code \S+}
+     * 只吃掉 "Bearer"，真正的 token 原样留在日志里。</p>
+     */
     private static final Pattern LOG_SECRET = Pattern.compile(
-            "(?i)((?:api[-_]?key|token|secret|password|passwd|authorization|cookie)\\s*[:=]\\s*)\\S+");
+            "(?i)((?:api[-_]?key|token|secret|password|passwd|authorization|cookie)\\s*[:=]\\s*"
+                    + "(?:(?:bearer|basic)\\s+)?)\\S+");
 
     private McpSecretRedactor() {
     }
@@ -62,10 +75,20 @@ public final class McpSecretRedactor {
                 maskNext = false;
                 continue;
             }
-            // 先处理 --token=abc 这种自带值的写法，否则会被误判为「敏感开关 + 下一个参数」
+            // 先处理 --token=abc / --header=Authorization: Bearer abc 这种自带值的写法
+            var headerMatcher = INLINE_HEADER.matcher(arg);
+            if (headerMatcher.matches()) {
+                result[i] = headerMatcher.group(1) + "=" + MASK;
+                continue;
+            }
             var matcher = INLINE_SECRET.matcher(arg);
             if (matcher.matches()) {
                 result[i] = matcher.group(1) + "=" + MASK;
+                continue;
+            }
+            if (HEADER_FLAG.matcher(arg).matches()) {
+                // -H/--header 的下一个参数通常是 "Authorization: Bearer ..."
+                maskNext = true;
                 continue;
             }
             if (arg.startsWith("-") && isSensitiveKey(arg)) {
