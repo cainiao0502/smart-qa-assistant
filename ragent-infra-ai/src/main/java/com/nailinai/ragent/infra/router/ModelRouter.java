@@ -63,7 +63,9 @@ public class ModelRouter implements ChatClient {
         IllegalStateException lastException = null;
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
+            // 熔断键包含能力与模型：embedding 故障、或不同模型之间不得互相熔断
+            String healthKey = healthKey(candidate);
+            if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip chat provider {} due to open circuit breaker", provider);
                 continue;
@@ -72,16 +74,18 @@ public class ModelRouter implements ChatClient {
                 ChatResponse response = telemetry == null
                         ? candidate.chat(request)
                         : telemetry.traceChat(provider, candidate.model(), request, () -> candidate.chat(request));
-                healthStore.markSuccess(provider);
+                healthStore.markSuccess(healthKey);
                 return response;
             } catch (LlmRequestTooLongException ex) {
                 // 请求超长不是供应商故障：换候选同样失败，重试也不会成功，
                 // 更不能记入熔断统计（否则一次超长会把健康供应商误熔断 30 秒）。
+                // 中性归还探测许可，不改状态。
+                healthStore.markNeutral(healthKey);
                 log.warn("Chat provider {} rejected request as too long, not failing over: {}",
                         provider, ex.toString());
                 throw ex;
             } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
+                healthStore.markFailure(healthKey);
                 recordFailover(provider);
                 lastException = new IllegalStateException(
                         "chat provider " + provider + " failed: " + ex.getMessage(), ex);
@@ -99,12 +103,14 @@ public class ModelRouter implements ChatClient {
         ErrorHolder lastError = new ErrorHolder();
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
+            String healthKey = healthKey(candidate);
+            if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip stream chat provider {} due to open circuit breaker", provider);
                 continue;
             }
             final String currentProvider = provider;
+            final String currentHealthKey = healthKey;
             try {
                 // 每个候选独立判定失败：上一候选的错误不能污染本轮。
                 // 否则候选 A 失败、候选 B 成功时，lastError 仍非空会让循环继续到候选 C
@@ -135,7 +141,7 @@ public class ModelRouter implements ChatClient {
                     @Override
                     public void onComplete() {
                         completed[0] = true;
-                        healthStore.markSuccess(currentProvider);
+                        healthStore.markSuccess(currentHealthKey);
                         forwardToConsumer(callback::onComplete);
                     }
 
@@ -143,7 +149,8 @@ public class ModelRouter implements ChatClient {
                     public void onError(Throwable ex) {
                         completed[0] = true;
                         if (ex instanceof LlmRequestTooLongException tooLong) {
-                            // 超长是请求问题，不是供应商故障：不记熔断、不切候选、直接上抛
+                            // 超长是请求问题，不是供应商故障：中性归还探测许可、不切候选、直接上抛
+                            healthStore.markNeutral(currentHealthKey);
                             lastError.fatal = true;
                             lastError.error = tooLong;
                             log.warn("Stream chat provider {} rejected request as too long, not failing over: {}",
@@ -151,7 +158,7 @@ public class ModelRouter implements ChatClient {
                             forwardToConsumer(() -> callback.onError(tooLong));
                             return;
                         }
-                        healthStore.markFailure(currentProvider);
+                        healthStore.markFailure(currentHealthKey);
                         if (forwardedContent[0]) {
                             // 已向用户推送过部分内容：不切换候选，直接把错误交给底层，
                             // 避免下一个候选从头重流造成「半截 A + 完整 B」的重复输出。
@@ -179,20 +186,29 @@ public class ModelRouter implements ChatClient {
                 if (completed[0] && lastError.error != null) {
                     continue; // onError was called, try next candidate
                 }
-                return; // stream completed, in progress, or fail-fast after partial output
+                if (!completed[0]) {
+                    // 底层客户端静默返回：既没有 onComplete 也没有 onError。
+                    // 归还探测许可并把错误显式交给消费者，不能让调用方永远等下去。
+                    healthStore.markNeutral(currentHealthKey);
+                    callback.onError(new IllegalStateException(
+                            "stream chat provider " + currentProvider + " ended without a terminal event"));
+                }
+                return; // stream completed, or fail-fast after partial output
             } catch (ConsumerFailureException ex) {
                 // 消费端回调失败（典型：SSE 客户端断连导致上层 sendEvent 抛异常）不是
                 // 供应商故障：不计熔断统计（否则两次用户断连会把健康供应商误熔断 30 秒）、
                 // 不切换候选、也无需再通知 onError（消费端已无法接收），直接终止本次流。
+                healthStore.markNeutral(currentHealthKey);
                 log.warn("Stream chat consumer failed (client disconnected?), aborting without provider penalty", ex);
                 return;
             } catch (LlmRequestTooLongException ex) {
+                healthStore.markNeutral(currentHealthKey);
                 log.warn("Stream chat provider {} threw request-too-long before streaming, not failing over: {}",
                         provider, ex.toString());
                 callback.onError(ex);
                 return;
             } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
+                healthStore.markFailure(currentHealthKey);
                 recordFailover(provider);
                 lastError.error = new IllegalStateException(
                         "stream chat provider " + provider + " threw before streaming: " + ex.getMessage(), ex);
@@ -218,6 +234,16 @@ public class ModelRouter implements ChatClient {
         if (telemetry != null) {
             telemetry.recordModelFailover(provider);
         }
+    }
+
+    /**
+     * 熔断键：能力 + 供应商 + 模型。
+     *
+     * <p>只按供应商名熔断会跨能力污染（后台 embedding 失败把聊天熔断），
+     * 也会让同一供应商下的不同模型互相牵连。</p>
+     */
+    private String healthKey(ChatClient candidate) {
+        return "chat:" + candidate.name() + ":" + candidate.model();
     }
 
     private void recordCircuitSkip(String provider) {

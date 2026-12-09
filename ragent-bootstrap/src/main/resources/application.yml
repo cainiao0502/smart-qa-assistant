@@ -166,6 +166,9 @@ ai:
         api-key: ${EMBEDDING_API_KEY:}
         model: ${EMBEDDING_MODEL:qwen3-embedding-0.6b}
       - provider: minimax
+        # 注意：embo-01 为 1536 维，与首选 qwen3（1024 维）既不同模型也不同向量空间。
+        # EmbeddingRouter 只允许同模型候选互为备份，所以此候选不会接管首选的故障；
+        # 仅当首选被移除、且 document_chunk.embedding 已迁移到对应维度时才有意义。
         base-url: ${APP_LLM_BASE_URL:https://api.minimaxi.com/v1}
         api-key: ${APP_LLM_API_KEY:}
         model: ${APP_LLM_EMBEDDING_MODEL:embo-01}

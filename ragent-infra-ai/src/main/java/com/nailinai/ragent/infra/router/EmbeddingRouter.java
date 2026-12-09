@@ -50,9 +50,14 @@ public class EmbeddingRouter implements EmbeddingClient {
     @Override
     public List<Float> embed(String text) {
         IllegalStateException lastException = null;
+        String vectorSpace = expectedVectorSpace();
         for (EmbeddingClient candidate : candidates) {
             String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
+            String healthKey = healthKey(candidate);
+            if (!sameVectorSpace(candidate, vectorSpace)) {
+                continue;
+            }
+            if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip embedding provider {} due to open circuit breaker", provider);
                 continue;
@@ -61,10 +66,10 @@ public class EmbeddingRouter implements EmbeddingClient {
                 List<Float> result = telemetry == null
                         ? candidate.embed(text)
                         : telemetry.traceEmbedding(provider, candidate.model(), 1, () -> candidate.embed(text));
-                healthStore.markSuccess(provider);
+                healthStore.markSuccess(healthKey);
                 return result;
             } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
+                healthStore.markFailure(healthKey);
                 recordFailover(provider);
                 lastException = new IllegalStateException(
                         "embedding provider " + provider + " failed: " + ex.getMessage(), ex);
@@ -79,9 +84,14 @@ public class EmbeddingRouter implements EmbeddingClient {
     @Override
     public List<List<Float>> embedBatch(List<String> texts) {
         IllegalStateException lastException = null;
+        String vectorSpace = expectedVectorSpace();
         for (EmbeddingClient candidate : candidates) {
             String provider = candidate.name();
-            if (!healthStore.allowCall(provider)) {
+            String healthKey = healthKey(candidate);
+            if (!sameVectorSpace(candidate, vectorSpace)) {
+                continue;
+            }
+            if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip embedding batch provider {} due to open circuit breaker", provider);
                 continue;
@@ -91,10 +101,10 @@ public class EmbeddingRouter implements EmbeddingClient {
                         ? candidate.embedBatch(texts)
                         : telemetry.traceEmbedding(provider, candidate.model(), texts.size(),
                                 () -> candidate.embedBatch(texts));
-                healthStore.markSuccess(provider);
+                healthStore.markSuccess(healthKey);
                 return result;
             } catch (RuntimeException ex) {
-                healthStore.markFailure(provider);
+                healthStore.markFailure(healthKey);
                 recordFailover(provider);
                 lastException = new IllegalStateException(
                         "embedding batch provider " + provider + " failed: " + ex.getMessage(), ex);
@@ -110,6 +120,31 @@ public class EmbeddingRouter implements EmbeddingClient {
         if (telemetry != null) {
             telemetry.recordModelFailover(provider);
         }
+    }
+
+    /**
+     * 本次调用期望的向量空间（以首个候选的模型标识为代表）。
+     *
+     * <p>不同 embedding 模型即使维度碰巧相同，向量空间也不可比：故障转移到另一个模型会让
+     * 检索相似度变成无意义的跨模型数值，且同一知识库会被写入两种向量。宁可失败也不切换。</p>
+     */
+    private String expectedVectorSpace() {
+        return candidates.isEmpty() ? null : candidates.get(0).model();
+    }
+
+    private boolean sameVectorSpace(EmbeddingClient candidate, String expected) {
+        if (expected == null || java.util.Objects.equals(expected, candidate.model())) {
+            return true;
+        }
+        log.error("Skip embedding provider {}: model {} does not share the vector space of {} "
+                        + "(cross-model failover would corrupt similarity); configure a same-model fallback or re-index",
+                candidate.name(), candidate.model(), expected);
+        return false;
+    }
+
+    /** 熔断键：能力 + 供应商 + 模型，避免与 chat 或其他模型共享熔断状态。 */
+    private String healthKey(EmbeddingClient candidate) {
+        return "embedding:" + candidate.name() + ":" + candidate.model();
     }
 
     private void recordCircuitSkip(String provider) {

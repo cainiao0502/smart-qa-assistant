@@ -14,9 +14,19 @@ public class ModelHealthStore {
     private static final Logger log = LoggerFactory.getLogger(ModelHealthStore.class);
 
     private static final int FAILURE_THRESHOLD = 2;
-    private static final Duration OPEN_DURATION = Duration.ofSeconds(30);
+    private static final Duration DEFAULT_OPEN_DURATION = Duration.ofSeconds(30);
 
     private final Map<String, HealthState> states = new ConcurrentHashMap<>();
+    private final Duration openDuration;
+
+    public ModelHealthStore() {
+        this(DEFAULT_OPEN_DURATION);
+    }
+
+    /** 测试用：可缩短熔断打开时长。 */
+    ModelHealthStore(Duration openDuration) {
+        this.openDuration = openDuration == null ? DEFAULT_OPEN_DURATION : openDuration;
+    }
 
     public boolean allowCall(String provider) {
         HealthState state = states.computeIfAbsent(provider, k -> new HealthState());
@@ -26,21 +36,35 @@ public class ModelHealthStore {
                 return true;
             }
             if (current == CircuitState.OPEN) {
-                if (Instant.now().isAfter(state.openedAt.plus(OPEN_DURATION))) {
+                if (Instant.now().isAfter(state.openedAt.plus(openDuration))) {
                     state.state = CircuitState.HALF_OPEN;
-                    // 上一次探测失败可能把许可留在 1，进入 HALF_OPEN 前重置，
-                    // 确保本轮探测许可可用
-                    state.probePermit.set(0);
+                    // 本次调用就是唯一探测：直接把许可发给自己，其他并发请求 CAS 失败。
+                    // 探测方必须保证在 finally 里 settle（success/failure/neutral），
+                    // 否则许可会永久停留在 1。
+                    state.probePermit.set(1);
                     log.info("Circuit breaker for provider {} moved to HALF_OPEN", provider);
                     return true;
                 }
                 return false;
             }
-            // HALF_OPEN: allow single probe —— 用探测许可保证并发下只有一个请求
-            // 放行做探测，其余请求一律按 OPEN 拒绝，避免探测期并发洪峰全部打到
-            // 尚未确认恢复的 provider 上。探测成功转 CLOSED 时恢复许可，
-            // 探测失败重新 OPEN（见 markFailure），下次 OPEN->HALF_OPEN 转换时重置许可。
+            // HALF_OPEN: allow single probe
             return state.probePermit.compareAndSet(0, 1);
+        }
+    }
+
+    /**
+     * 中性结果：调用既没证明供应商健康、也没证明故障（请求超长、消费端断连、
+     * 上游无终态回调等）。只归还探测许可，不改变熔断状态。
+     */
+    public void markNeutral(String provider) {
+        HealthState state = states.get(provider);
+        if (state == null) {
+            return;
+        }
+        synchronized (state) {
+            if (state.state == CircuitState.HALF_OPEN) {
+                state.probePermit.set(0);
+            }
         }
     }
 
