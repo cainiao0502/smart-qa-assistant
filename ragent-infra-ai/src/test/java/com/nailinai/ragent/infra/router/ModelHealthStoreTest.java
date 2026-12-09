@@ -41,10 +41,12 @@ class ModelHealthStoreTest {
     @Test
     @DisplayName("熔断按 key 隔离：一个模型故障不影响另一个")
     void circuits_shouldBeIsolatedByKey() {
-        store.markFailure("embedding:p:emb");
-        store.markFailure("embedding:p:emb");
+        // 用默认 30s 打开时长：短路状态在断言期间不会自动转半开
+        ModelHealthStore isolated = new ModelHealthStore();
+        isolated.markFailure("embedding:p:emb");
+        isolated.markFailure("embedding:p:emb");
 
-        assertThat(store.allowCall("embedding:p:emb")).isFalse();
-        assertThat(store.allowCall("chat:p:chat")).isTrue();
+        assertThat(isolated.allowCall("embedding:p:emb")).isFalse();
+        assertThat(isolated.allowCall("chat:p:chat")).isTrue();
     }
 }
