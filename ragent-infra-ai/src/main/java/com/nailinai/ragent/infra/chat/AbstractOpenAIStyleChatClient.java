@@ -118,11 +118,17 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                 if (!shouldRetry(ex) || attempt >= maxAttempts) {
                     throw lastException;
                 }
-                sleepBeforeRetry(attempt);
+                sleepBeforeRetry(attempt, retryAfterOf(ex));
             } catch (RestClientException ex) {
                 lastException = new IllegalStateException("failed to call chat completion API: " + ex.getMessage(), ex);
                 log.warn("LLM transport error on attempt {}/{}, provider={}, model={}, message={}",
                         attempt, maxAttempts, name(), model, ex.getMessage());
+                if (isAmbiguousTimeout(ex)) {
+                    // 读超时后供应商可能已经完成并计费：非幂等 POST 不再重试
+                    throw new IllegalStateException(
+                            "chat completion request timed out; it may already have been processed by the provider, "
+                                    + "not retrying to avoid duplicate billing: " + ex.getMessage(), ex);
+                }
                 if (attempt >= maxAttempts) {
                     throw lastException;
                 }
@@ -199,7 +205,7 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                         callback.onError(lastException);
                         return;
                     }
-                    sleepBeforeRetry(attempt);
+                    sleepBeforeRetry(attempt, response.headers().firstValue("Retry-After").orElse(null));
                     continue;
                 }
                 try (InputStream body = response.body()) {
@@ -213,6 +219,12 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
                 lastException = new IllegalStateException("chat stream response content is blank");
                 log.warn("LLM stream returned blank content on attempt {}/{}, provider={}, model={}",
                         attempt, maxAttempts, name(), model);
+                if (anyEmitted.get()) {
+                    // 已经推送过 reasoning/正文：重试会把同样的内容再推一遍
+                    callback.onError(new IllegalStateException(
+                            "chat stream ended without content after emitting partial output", lastException));
+                    return;
+                }
                 if (attempt >= maxAttempts) {
                     callback.onError(lastException);
                     return;
@@ -564,6 +576,11 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         return shouldRetryStatus(ex.getStatusCode().value());
     }
 
+    /** 服务端 Retry-After（可能为空）。 */
+    protected String retryAfterOf(RestClientResponseException ex) {
+        return ex.getResponseHeaders() == null ? null : ex.getResponseHeaders().getFirst("Retry-After");
+    }
+
     protected boolean shouldRetryStatus(int status) {
         return status == 408 || status == 429 || status >= 500;
     }
@@ -588,7 +605,15 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
     }
 
     protected void sleepBeforeRetry(int attempt) {
-        if (retryBackoffMs <= 0) {
+        sleepBeforeRetry(attempt, null);
+    }
+
+    /**
+     * 指数退避 + 抖动；服务端给了 {@code Retry-After} 时至少等待它（上限 30s），
+     * 避免 429/503 时比服务端要求的更早重试、加剧重试风暴。
+     */
+    protected void sleepBeforeRetry(int attempt, String retryAfterHeader) {
+        if (retryBackoffMs <= 0 && !StringUtils.hasText(retryAfterHeader)) {
             return;
         }
 
@@ -596,6 +621,10 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         double jitter = 0.8 + Math.random() * 0.4;
         delay = (long) (delay * jitter);
         long maxDelay = 30_000L;
+        Long retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        if (retryAfterMs != null) {
+            delay = Math.max(delay, Math.min(retryAfterMs, maxDelay));
+        }
         delay = Math.min(delay, maxDelay);
         try {
             Thread.sleep(delay);
@@ -603,6 +632,47 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("llm retry interrupted", ex);
         }
+    }
+
+    /** 解析 Retry-After：秒数或 HTTP 日期；无法解析返回 null。 */
+    private Long parseRetryAfterMs(String value) {
+        if (!StringUtils.hasText(value)) {
+            return null;
+        }
+        String trimmed = value.trim();
+        try {
+            return Math.max(0L, Long.parseLong(trimmed) * 1000L);
+        } catch (NumberFormatException ignored) {
+            // 可能是 HTTP 日期
+        }
+        try {
+            java.time.ZonedDateTime when = java.time.ZonedDateTime.parse(
+                    trimmed, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME);
+            return Math.max(0L, when.toInstant().toEpochMilli() - System.currentTimeMillis());
+        } catch (java.time.format.DateTimeParseException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 是否为「请求可能已被供应商处理」的超时。
+     *
+     * <p>读超时只代表没收到响应，供应商侧可能已完成生成并计费；chat POST 不是幂等的，
+     * 盲目重试会重复生成、重复计费。连接超时（请求未送达）仍可安全重试。</p>
+     */
+    protected boolean isAmbiguousTimeout(RestClientException ex) {
+        Throwable cause = ex.getCause();
+        while (cause != null) {
+            if (cause instanceof java.net.http.HttpConnectTimeoutException) {
+                return false; // 连接都没建立，请求肯定没送达
+            }
+            if (cause instanceof java.net.http.HttpTimeoutException
+                    || cause instanceof java.net.SocketTimeoutException) {
+                return true;
+            }
+            cause = cause.getCause();
+        }
+        return false;
     }
 
     private static void configureProxy(HttpClient.Builder builder, String targetUrl) {

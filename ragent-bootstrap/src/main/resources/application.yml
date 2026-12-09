@@ -145,6 +145,9 @@ sa-token:
   token-prefix: Bearer
 
 ai:
+  # 一次逻辑请求在候选间故障转移的总预算（毫秒）。候选内部仍有各自的读超时与重试，
+  # 这里防止「候选数 × 重试次数 × 超时」无限放大。
+  request-budget-ms: ${APP_AI_REQUEST_BUDGET_MS:60000}
   chat:
     candidates:
       # 默认只有一个候选；需要多候选择优/容灾时，按同样的结构自行追加

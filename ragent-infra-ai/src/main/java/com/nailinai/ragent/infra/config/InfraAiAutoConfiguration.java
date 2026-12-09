@@ -20,6 +20,7 @@ import com.nailinai.ragent.infra.vision.VisionClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -48,7 +49,8 @@ public class InfraAiAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ChatClient chatClient(AiProperties properties, ObjectMapper objectMapper) {
+    public ChatClient chatClient(AiProperties properties, ObjectMapper objectMapper,
+                                 @Value("${app.ai.request-budget-ms:60000}") long requestBudgetMs) {
         List<ChatClient> candidates = new ArrayList<>();
         for (AiProperties.Candidate candidate : properties.getChat().getCandidates()) {
             if (isBlank(candidate.getBaseUrl()) || isBlank(candidate.getApiKey())) {
@@ -61,7 +63,7 @@ public class InfraAiAutoConfiguration {
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid chat candidate configured under ai.chat.candidates");
         }
-        return new ModelRouter(candidates, modelHealthStore(), telemetry);
+        return new ModelRouter(candidates, modelHealthStore(), telemetry, requestBudgetMs);
     }
 
     /**
@@ -75,7 +77,8 @@ public class InfraAiAutoConfiguration {
     @ConditionalOnMissingBean
     public RoleChatClients roleChatClients(AiProperties properties,
                                            ObjectMapper objectMapper,
-                                           ChatClient chatClient) {
+                                           ChatClient chatClient,
+                                           @Value("${app.ai.request-budget-ms:60000}") long requestBudgetMs) {
         Map<String, ChatClient> roleClients = new LinkedHashMap<>();
         for (Map.Entry<String, List<AiProperties.Candidate>> entry
                 : properties.getChat().getRoles().entrySet()) {
@@ -95,7 +98,7 @@ public class InfraAiAutoConfiguration {
                         role, candidate.getProvider(), candidate.getModel());
             }
             if (!candidates.isEmpty()) {
-                roleClients.put(role, new ModelRouter(candidates, modelHealthStore(), telemetry));
+                roleClients.put(role, new ModelRouter(candidates, modelHealthStore(), telemetry, requestBudgetMs));
             }
         }
         return new RoleChatClients(chatClient, roleClients);

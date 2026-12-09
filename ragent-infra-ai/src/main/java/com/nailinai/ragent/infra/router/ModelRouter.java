@@ -21,19 +21,29 @@ public class ModelRouter implements ChatClient {
     private final ModelHealthStore healthStore;
     /** 可观测性门面；单测/无 Micrometer 环境为 null，调用链退化为直通 */
     private final GenAiTelemetry telemetry;
+    /** 整次逻辑请求的总预算：候选间故障转移不得超过它（单候选内部仍受各自超时约束）。 */
+    private final long requestBudgetMs;
 
     public ModelRouter(List<ChatClient> chatCandidates, ModelHealthStore healthStore) {
-        this(chatCandidates, healthStore, null);
+        this(chatCandidates, healthStore, null, 60_000L);
     }
 
     public ModelRouter(List<ChatClient> chatCandidates,
                        ModelHealthStore healthStore,
                        GenAiTelemetry telemetry) {
+        this(chatCandidates, healthStore, telemetry, 60_000L);
+    }
+
+    public ModelRouter(List<ChatClient> chatCandidates,
+                       ModelHealthStore healthStore,
+                       GenAiTelemetry telemetry,
+                       long requestBudgetMs) {
         Assert.notNull(chatCandidates, "chat candidates must not be null");
         Assert.notEmpty(chatCandidates, "chat candidates must not be empty");
         this.chatCandidates = List.copyOf(chatCandidates);
         this.healthStore = healthStore;
         this.telemetry = telemetry;
+        this.requestBudgetMs = Math.max(1_000L, requestBudgetMs);
     }
 
     /**
@@ -61,15 +71,23 @@ public class ModelRouter implements ChatClient {
     public ChatResponse chat(LlmRequest request) {
         ensureChatCandidates();
         IllegalStateException lastException = null;
+        long startedAt = System.currentTimeMillis();
+        int tried = 0;
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
             // 熔断键包含能力与模型：embedding 故障、或不同模型之间不得互相熔断
             String healthKey = healthKey(candidate);
+            if (tried > 0 && System.currentTimeMillis() - startedAt > requestBudgetMs) {
+                log.warn("Chat request budget {}ms exhausted after {} attempt(s); stop failover",
+                        requestBudgetMs, tried);
+                break;
+            }
             if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip chat provider {} due to open circuit breaker", provider);
                 continue;
             }
+            tried++;
             try {
                 ChatResponse response = telemetry == null
                         ? candidate.chat(request)
@@ -101,14 +119,25 @@ public class ModelRouter implements ChatClient {
     public void streamChat(LlmRequest request, StreamCallback callback) {
         ensureChatCandidates();
         ErrorHolder lastError = new ErrorHolder();
+        long startedAt = System.currentTimeMillis();
+        int tried = 0;
         for (ChatClient candidate : chatCandidates) {
             String provider = candidate.name();
             String healthKey = healthKey(candidate);
+            if (tried > 0 && System.currentTimeMillis() - startedAt > requestBudgetMs) {
+                log.warn("Chat stream request budget {}ms exhausted after {} attempt(s); stop failover",
+                        requestBudgetMs, tried);
+                callback.onError(lastError.error != null
+                        ? lastError.error
+                        : new IllegalStateException("chat stream request budget exhausted"));
+                return;
+            }
             if (!healthStore.allowCall(healthKey)) {
                 recordCircuitSkip(provider);
                 log.info("Skip stream chat provider {} due to open circuit breaker", provider);
                 continue;
             }
+            tried++;
             final String currentProvider = provider;
             final String currentHealthKey = healthKey;
             try {

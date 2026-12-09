@@ -30,7 +30,7 @@ class RoleChatClientsFactoryTest {
         properties.getChat().getRoles().put("utility", List.of(valid, missingKey));
 
         ChatClient primary = stubPrimary();
-        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary);
+        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary, 60_000L);
 
         assertThat(router.forRole("utility")).isNotSameAs(primary);
         assertThat(router.forRole("judge")).isSameAs(primary);
@@ -44,7 +44,7 @@ class RoleChatClientsFactoryTest {
                 List.of(candidate("broken-provider", "")));
 
         ChatClient primary = stubPrimary();
-        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary);
+        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary, 60_000L);
 
         assertThat(router.forRole("utility")).isSameAs(primary);
     }
@@ -55,7 +55,7 @@ class RoleChatClientsFactoryTest {
         AiProperties properties = new AiProperties();
 
         ChatClient primary = stubPrimary();
-        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary);
+        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary, 60_000L);
 
         assertThat(router.forRole("utility")).isSameAs(primary);
         assertThat(router.forRole("judge")).isSameAs(primary);
@@ -69,7 +69,7 @@ class RoleChatClientsFactoryTest {
         properties.getChat().getRoles().put("judge", List.of(candidate("j", "sk-2")));
 
         ChatClient primary = stubPrimary();
-        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary);
+        RoleChatClients router = factory.roleChatClients(properties, objectMapper(), primary, 60_000L);
 
         ChatClient utility = router.forRole("utility");
         ChatClient judge = router.forRole("judge");
