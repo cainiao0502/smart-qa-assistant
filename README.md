@@ -30,7 +30,7 @@
 
 ### 🤖 1. Agent Runtime
 
-- 🔁 多步执行循环，按步骤进行规划、调用工具、观察结果和重新规划（最大步数可配置，默认 6）
+- 🔁 多步执行循环，按步骤进行规划、调用工具、观察结果和重新规划（最大步数可配置，默认 8）
 - 🛡️ planner_guard 保护：Planner 试图在非最终任务未完成时提前结束会被拦截，强制继续或转为信息缺口响应
 - 💾 支持运行记录与步骤记录持久化（agent_run / agent_step 表）
 - 📝 将"执行过程"和"最终回答"解耦，降低中间推理对输出的污染
@@ -39,7 +39,7 @@
 ### 📚 2. RAG 主链路
 
 - 📤 支持 `txt`、`md`、`pdf` 等文档上传（Apache Tika 提取）
-- ✂️ 固定大小 + 语义切分两种策略，写入 PostgreSQL + pgvector（HNSW 索引）
+- ✂️ 语义切分（标题/段落/句子边界，围栏代码块与 Markdown 表格保持完整），写入 PostgreSQL + pgvector（HNSW 索引）
 - 🔍 混合检索：关键词通道 + 向量通道 → 去重 → Rerank（语义 + 词汇加权）
 - ✏️ 查询改写（query rewrite），提升检索召回
 - ⏳ 异步索引入库（PARSING → CHUNKING → EMBEDDING → INDEXING 分阶段进度追踪）
@@ -110,9 +110,9 @@
 
 ### 🖼️ 前端
 
-- 🖼️ Vue 3 + Vite + Element Plus
-- 📝 marked + highlight.js + mermaid
-- ✨ GSAP 动效
+- 🖼️ Vue 3 + Vite + 自研 UI 组件
+- 📝 marked + highlight.js + DOMPurify + pdfjs-dist
+- ✨ 纯 CSS 动效
 
 ### 🤖 AI 与工具链
 
@@ -152,9 +152,9 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
-- ⚙️ `ManageView` 的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
+- ⚙️ `AdminLayout`（`/manage` 重定向到 `/admin`）的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
   每 KB 检索参数覆盖、模型候选与热重载（管理员）
-- 👤 `LoginView` / `UserCenterView`：登录注册与个人中心
+- 👤 `LoginView` / `SettingsView`（`/profile` 重定向到 `/settings`）：登录注册与个人中心
 
 ## 🚀 快速启动
 
@@ -166,7 +166,7 @@ ragent-parent/
 # 1. 准备配置：复制模板并填入 API key（LLM/Embedding 至少配一组，否则后端起不来）
 cp .env.example .env
 
-# 2. 构建并启动（首次会自动建表：8 张表 + pgvector 扩展 + 默认知识库）
+# 2. 构建并启动（首次会自动建表：16 张表 + pgvector 扩展 + 默认知识库）
 docker compose up -d --build
 ```
 
@@ -227,14 +227,14 @@ for chunk in client.chat.completions.create(
 #### 1️⃣ 环境准备
 
 - ☕ JDK 21
-- 📦 Node.js 18+
+- 📦 Node.js 22.22+ 或 24.15+（CI/Docker 使用 Node 24）
 - 🐘 PostgreSQL + pgvector 扩展
 - 🍃 Redis
 
 #### 2️⃣ 初始化数据库
 
 空库无需手工建表：应用启动时 Flyway 自动执行 `db/migration/` 下的版本化迁移
-（V1 基线 + V2 Phase 1-5 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
+（V1 基线 + V2-V8 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
 
 ```bash
 # 创建数据库（若已存在会报错，忽略即可）
@@ -360,7 +360,7 @@ E2E 使用 `tests/e2e/mock-server.mjs` 模拟登录、流式聊天与反馈接�
 
 ### RAG 评估（可选）
 
-评估集 v2：12 份语料 / 73 条查询（单跳、表格、多跳、改写、英文、干扰、长尾、边界），
+评估集 v2：12 份语料 / 79 条查询（单跳、表格、多跳、改写、英文、干扰、长尾、边界），
 切片与分词复用生产实现，seed 含真实 1024 维 embedding。
 
 ```bash

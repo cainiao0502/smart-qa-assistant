@@ -5,12 +5,16 @@
 #   Secrets: EMBEDDING_API_KEY（必填，缺省时任务告警跳过而非失败——PR 流程不被阻塞）
 #            APP_LLM_API_KEY（可选，跑含改写的全量消融列时需要；默认 skip-rewrite=true 不需要）
 #   Variables: APP_EVAL_MIN_RECALL（门禁阈值。2026-11-04 v2 评估集基线 = 0.978（88/90，kbId=2，
-#              12 文档 / 73 查询）；建议 0.95。⚠️ 设 0.5 等于「召回掉一半也算过」
+#              12 文档 / 79 查询）；建议 0.95。⚠️ 设 0.5 等于「召回掉一半也算过」
 #              APP_EVAL_MIN_MRR / APP_EVAL_MIN_NDCG 建议 0.8 / 0.85）
 #
 # 手动触发：Actions → Eval gate → Run workflow。日常由 schedule 每晚跑一次。
 
 name: Eval gate
+
+# 只读仓库内容；评估只产出日志与 artifact
+permissions:
+  contents: read
 
 on:
   workflow_dispatch:

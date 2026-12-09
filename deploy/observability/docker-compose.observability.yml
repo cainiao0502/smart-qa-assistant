@@ -1,11 +1,13 @@
 # 可观测性叠加文件：与根目录 docker-compose.yml 一起使用
 #   docker compose -f docker-compose.yml -f deploy/observability/docker-compose.observability.yml up -d
 #
-# 打开后：
-#   Grafana       http://localhost:3000  (admin/admin)
+# 打开后（端口只绑回环，默认不对局域网/公网暴露）：
+#   Grafana       http://localhost:3000  (admin / 需设置 GF_SECURITY_ADMIN_PASSWORD)
 #   Prometheus    http://localhost:9090
 #   Tempo         OTLP 4318 -> Grafana 数据源
-#   Langfuse      http://localhost:3001（profile=langfuse，可选）
+#   Langfuse      http://localhost:3001（profile=langfuse，可选，需设置 NEXTAUTH_SECRET/SALT）
+#
+# 镜像使用 latest 仅为本地默认；生产请固定版本或 digest。
 #
 # 后端通过 APP_OTLP_TRACING_ENABLED=true 把 trace 发到 otel-collector；
 # metric 仍走 /actuator/prometheus 由 Prometheus 直接抓取。
@@ -18,8 +20,8 @@ services:
     volumes:
       - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
     ports:
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
 
   prometheus:
     image: prom/prometheus:latest
@@ -27,7 +29,7 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
 
   tempo:
     image: grafana/tempo:latest
@@ -36,20 +38,20 @@ services:
     volumes:
       - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
     ports:
-      - "3200:3200"
+      - "127.0.0.1:3200:3200"
 
   grafana:
     image: grafana/grafana:latest
     container_name: ragent-grafana
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GF_SECURITY_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?set GF_SECURITY_ADMIN_PASSWORD}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       - prometheus
       - tempo
@@ -62,12 +64,12 @@ services:
     container_name: ragent-langfuse
     profiles: ["langfuse"]
     environment:
-      DATABASE_URL: postgresql://postgres:postgres@langfuse-db:5432/langfuse
-      NEXTAUTH_SECRET: change-me
-      SALT: change-me
+      DATABASE_URL: postgresql://postgres:${LANGFUSE_DB_PASSWORD}@langfuse-db:5432/langfuse
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set NEXTAUTH_SECRET}
+      SALT: ${SALT:?set SALT}
       NEXTAUTH_URL: http://localhost:3001
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     depends_on:
       - langfuse-db
 
@@ -77,7 +79,7 @@ services:
     profiles: ["langfuse"]
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD}
       POSTGRES_DB: langfuse
 
   backend:
