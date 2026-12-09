@@ -355,7 +355,12 @@ public class ChatServiceImpl implements ChatService {
                             cancelSignal.set(true);
                             return;
                         }
-                        send(sink, "ping", Map.of("ts", System.currentTimeMillis()));
+                        if (!send(sink, "ping", Map.of("ts", System.currentTimeMillis()))) {
+                            // 心跳写失败说明连接已断：标记断开并取消运行，
+                            // 不必等 SSE 10 分钟超时才发现
+                            streamState.markDisconnected();
+                            cancelSignal.set(true);
+                        }
                     } catch (Exception ex) {
                         // scheduleAtFixedRate 的任务抛未捕获异常会静默终止后续所有调度；
                         // 心跳失败必须记录并吞掉，保证心跳循环不被一次瞬时故障杀死
@@ -486,7 +491,13 @@ public class ChatServiceImpl implements ChatService {
                     payload.put("riskSummary", request.riskSummary());
                     payload.put("timeoutSeconds", toolApprovalTimeoutMs / 1000);
                     try {
-                        send(sink, "approval_required", payload);
+                        if (!send(sink, "approval_required", payload)) {
+                            // 连接已断时 send 返回 false（不抛异常）：没人能看到审批弹窗，
+                            // 立刻撤销并返回不可用，不再阻塞等待超时
+                            approvalRegistry.remove(approval.approvalId());
+                            streamState.markDisconnected();
+                            return ApprovalOutcome.UNAVAILABLE;
+                        }
                     } catch (RuntimeException ex) {
                         approvalRegistry.remove(approval.approvalId());
                         return ApprovalOutcome.UNAVAILABLE;
@@ -1201,14 +1212,26 @@ public class ChatServiceImpl implements ChatService {
         try {
             boolean hasPartialAnswer = StringUtils.hasText(partialAnswer);
             String fallbackStatus = hasPartialAnswer ? "PARTIAL" : "FAILED";
-            agentRunStore.completeRun(runId, fallbackStatus, hasPartialAnswer ? partialAnswer : null);
+            // 已有终态优先：断线时运行本身可能已经成功/部分成功/取消，
+            // 不能用 FAILED 把真实结果覆盖掉（否则已完成的 run 既不可 resume 也丢了答案语义）。
+            com.nailinai.ragent.entity.AgentRunEntity current = agentRunStore.getRun(runId);
+            boolean alreadyTerminal = current != null && current.getStatus() != null
+                    && !"RUNNING".equalsIgnoreCase(current.getStatus());
+            if (!alreadyTerminal) {
+                agentRunStore.completeRun(runId, fallbackStatus, hasPartialAnswer ? partialAnswer : null);
+            } else {
+                log.info("run {} already terminal ({}); keep status and only persist partial answer",
+                        runId, current.getStatus());
+            }
 
             if (orchestration == null) {
                 // 没有引用/工具轨迹可安全落库，但终态已经写入
                 return;
             }
 
-            if (hasPartialAnswer && !isClientDisconnect(exception)) {
+            if (hasPartialAnswer) {
+                // 断线时也要落库：用户刷新/换设备后仍能看到已生成的部分答案，
+                // 而不是连接一断就丢失（与「部分输出兜底」的目标一致）。
                 memoryService.saveAssistantMessage(
                         request.getSessionId(),
                         request.primaryKbId(),
