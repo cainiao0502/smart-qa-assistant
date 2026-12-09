@@ -17,6 +17,7 @@ public interface UserMapper {
 
     @Select("""
             SELECT id, username, password_hash AS passwordHash, role,
+                   failed_login_attempts AS failedLoginAttempts, locked_until AS lockedUntil,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM t_user
             WHERE username = #{username}
@@ -25,11 +26,36 @@ public interface UserMapper {
 
     @Select("""
             SELECT id, username, password_hash AS passwordHash, role,
+                   failed_login_attempts AS failedLoginAttempts, locked_until AS lockedUntil,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM t_user
             WHERE id = #{id}
             """)
     User selectById(Long id);
+
+    /**
+     * 记录一次失败登录；达到阈值时在同一条 UPDATE 里写入锁定截止时间。
+     * 原子更新避免并发爆破时计数丢失。
+     */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE t_user
+            SET failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1,
+                locked_until = CASE WHEN COALESCE(failed_login_attempts, 0) + 1 >= #{maxAttempts}
+                                    THEN #{lockedUntil} ELSE locked_until END,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int recordLoginFailure(@org.apache.ibatis.annotations.Param("id") Long id,
+                           @org.apache.ibatis.annotations.Param("maxAttempts") int maxAttempts,
+                           @org.apache.ibatis.annotations.Param("lockedUntil") java.time.LocalDateTime lockedUntil);
+
+    /** 登录成功后清零失败计数与锁定。 */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE t_user
+            SET failed_login_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int resetLoginFailures(@org.apache.ibatis.annotations.Param("id") Long id);
 
     @Select("""
             SELECT COUNT(*) FROM t_user

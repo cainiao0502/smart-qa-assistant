@@ -66,7 +66,7 @@ services:
       # CORS：浏览器经前端 nginx 同源访问 /api，无需额外来源
       APP_CORS_ALLOWED_ORIGINS: ${APP_CORS_ALLOWED_ORIGINS:-http://localhost:8081}
       # 自助注册与初始管理员：本地默认仍可注册；生产在 .env 中设 false 并配置凭据
-      APP_REGISTRATION_ENABLED: ${APP_REGISTRATION_ENABLED:-true}
+      APP_REGISTRATION_ENABLED: ${APP_REGISTRATION_ENABLED:-false}
       APP_BOOTSTRAP_ADMIN_USERNAME: ${APP_BOOTSTRAP_ADMIN_USERNAME:-}
       APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
     volumes:

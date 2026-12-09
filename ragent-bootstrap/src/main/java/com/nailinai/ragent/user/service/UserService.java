@@ -18,6 +18,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.Set;
+
 @Service
 public class UserService {
 
@@ -25,18 +30,42 @@ public class UserService {
     private static final String DEFAULT_ROLE = "user";
     private static final String ADMIN_ROLE = "admin";
 
+    /** 口令最小长度；BCrypt 只处理前 72 字节，超出部分静默失效，因此上限按字节校验。 */
+    static final int MIN_PASSWORD_LENGTH = 12;
+    static final int BCRYPT_MAX_BYTES = 72;
+
+    /** 常见弱口令（小写比较）。只拦最典型的几个，重点是长度与字符多样性。 */
+    private static final Set<String> COMMON_WEAK_PASSWORDS = Set.of(
+            "password1234", "password12345", "123456789012", "qwertyuiop12",
+            "admin1234567", "letmein123456", "iloveyou1234", "changeme1234");
+
+    /** 用户不存在时也做一次 BCrypt 校验，避免按响应时间枚举用户名。 */
+    private static final String DUMMY_HASH = BCrypt.hashpw("dummy-password-for-timing");
+
     private final UserMapper userMapper;
 
-    /** 自助注册开关：生产可关闭，初始管理员走环境变量预置。 */
-    private boolean registrationEnabled = true;
+    /** 自助注册开关：默认关闭，初始管理员走环境变量预置。 */
+    private boolean registrationEnabled = false;
+    private int lockoutMaxAttempts = 5;
+    private long lockoutMinutes = 15;
 
     public UserService(UserMapper userMapper) {
         this.userMapper = userMapper;
     }
 
-    @Value("${app.registration.enabled:true}")
+    @Value("${app.registration.enabled:false}")
     public void setRegistrationEnabled(boolean registrationEnabled) {
         this.registrationEnabled = registrationEnabled;
+    }
+
+    @Value("${app.auth.lockout.max-attempts:5}")
+    public void setLockoutMaxAttempts(int lockoutMaxAttempts) {
+        this.lockoutMaxAttempts = Math.max(1, lockoutMaxAttempts);
+    }
+
+    @Value("${app.auth.lockout.minutes:15}")
+    public void setLockoutMinutes(long lockoutMinutes) {
+        this.lockoutMinutes = Math.max(1, lockoutMinutes);
     }
 
     /**
@@ -50,6 +79,7 @@ public class UserService {
         if (!registrationEnabled) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "注册已关闭");
         }
+        validatePasswordPolicy(request.getPassword());
         User existing = userMapper.selectByUsername(request.getUsername());
         if (existing != null) {
             throw new BusinessException(ErrorCode.CONFLICT, "用户名已存在");
@@ -84,6 +114,12 @@ public class UserService {
                     + "Create an admin out-of-band or set them for the first boot.");
             return false;
         }
+        try {
+            validatePasswordPolicy(password);
+        } catch (BusinessException ex) {
+            // 不阻断启动（可能是升级既有部署），但必须让部署方看到弱口令风险
+            log.warn("Bootstrap admin password does not meet the password policy: {}", ex.getMessage());
+        }
         userMapper.acquireBootstrapLock();
         if (userMapper.count() > 0) {
             return false;
@@ -108,15 +144,51 @@ public class UserService {
 
     public LoginResponse login(LoginRequest request) {
         User user = userMapper.selectByUsername(request.getUsername());
-        if (user == null || !BCrypt.checkpw(request.getPassword(), user.getPasswordHash())) {
+        if (user == null) {
+            // 固定成本：无论用户是否存在都做一次 BCrypt，避免按耗时枚举用户名
+            BCrypt.checkpw(request.getPassword(), DUMMY_HASH);
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
+        if (user.getLockedUntil() != null) {
+            if (user.getLockedUntil().isAfter(LocalDateTime.now())) {
+                throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录失败次数过多，账号已临时锁定，请稍后再试");
+            }
+            // 锁定已过期：先清零旧计数，否则下一次输错会立刻再次锁定
+            userMapper.resetLoginFailures(user.getId());
+        }
+        if (!BCrypt.checkpw(request.getPassword(), user.getPasswordHash())) {
+            // 失败计数与锁定时间在同一条 UPDATE 中原子写入，多实例并发爆破也不会丢计数
+            userMapper.recordLoginFailure(user.getId(), lockoutMaxAttempts,
+                    LocalDateTime.now().plusMinutes(lockoutMinutes));
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
+        }
+        userMapper.resetLoginFailures(user.getId());
         StpUtil.login(user.getId());
         // 角色写入登录会话：UserContext.currentRole() 与前端按角色渲染菜单都从这里取
         StpUtil.getSession().set("role", user.getRole() == null ? DEFAULT_ROLE : user.getRole());
         String token = StpUtil.getTokenValue();
         log.info("User login: id={}, username={}", user.getId(), user.getUsername());
         return new LoginResponse(token, user.getId(), user.getUsername(), user.getRole());
+    }
+
+    /**
+     * 口令策略：长度、BCrypt 字节上限与最基本的弱口令检查。
+     *
+     * <p>服务层再校验一次而不是只依赖 DTO 注解：{@code register} 也可能被内部代码调用。</p>
+     */
+    void validatePasswordPolicy(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "密码至少 " + MIN_PASSWORD_LENGTH + " 位");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > BCRYPT_MAX_BYTES) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "密码过长（BCrypt 最多处理 " + BCRYPT_MAX_BYTES + " 字节）");
+        }
+        String lower = password.toLowerCase(Locale.ROOT);
+        if (COMMON_WEAK_PASSWORDS.contains(lower) || password.chars().distinct().count() < 3) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "密码过于简单，请使用更长且更多样的密码");
+        }
     }
 
     public void logout() {

@@ -14,6 +14,6 @@ public class RegisterRequest {
     private String username;
 
     @NotBlank(message = "密码不能为空")
-    @Size(min = 6, max = 128, message = "密码长度需在 6-128 之间")
+    @Size(min = 12, max = 72, message = "密码长度需在 12-72 之间（BCrypt 最多处理 72 字节）")
     private String password;
 }

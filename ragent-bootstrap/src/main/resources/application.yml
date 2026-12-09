@@ -86,9 +86,12 @@ springdoc:
 server:
   port: 8080
   shutdown: graceful
-  # 经 nginx 反代时使用真实客户端 IP（限流/审计依赖它）。后端端口只监听回环，
-  # 外部无法伪造 X-Forwarded-For。
-  forward-headers-strategy: ${APP_FORWARD_HEADERS_STRATEGY:framework}
+  # 经 nginx 反代时使用真实客户端 IP（限流/审计依赖它）。
+  # native = Tomcat RemoteIpValve：只信任 internalProxies（默认含回环与
+  # 10/172.16/192.168 私网，容器网络里的 nginx 即属此类）传来的转发头，
+  # 并取最右侧可信地址；直连后端时客户端伪造的 X-Forwarded-For 会被忽略。
+  # framework 模式无条件信任转发头，仅在后端绝不直连公网时才可接受。
+  forward-headers-strategy: ${APP_FORWARD_HEADERS_STRATEGY:native}
 
 # 日志关联：traceId/spanId 由 Micrometer Tracing 写入 MDC，runId/sessionId 由
 # AgentRuntimeService 在运行期间写入；任何一行日志都能回连到一次具体运行。
@@ -198,8 +201,14 @@ ai:
 
 app:
   registration:
-    # 自助注册：本地默认开启，生产建议设为 false。注册用户角色恒为 user。
-    enabled: ${APP_REGISTRATION_ENABLED:true}
+    # 自助注册：默认关闭（公网实例不应默认开放注册并消耗 LLM 额度）。
+    # 本地开发需要时显式设 APP_REGISTRATION_ENABLED=true；注册用户角色恒为 user。
+    enabled: ${APP_REGISTRATION_ENABLED:false}
+  auth:
+    lockout:
+      # 连续登录失败达到阈值后锁定 N 分钟；成功登录清零。计数落 t_user，多实例一致。
+      max-attempts: ${APP_AUTH_LOCKOUT_MAX_ATTEMPTS:5}
+      minutes: ${APP_AUTH_LOCKOUT_MINUTES:15}
   bootstrap-admin:
     # 仅当 t_user 为空时创建一次；留空表示不预置（不会再有「首注册者即 admin」）。
     username: ${APP_BOOTSTRAP_ADMIN_USERNAME:}

@@ -171,10 +171,14 @@ public class DatabaseSchemaInitializer {
                         username VARCHAR(64) NOT NULL UNIQUE,
                         password_hash VARCHAR(255) NOT NULL,
                         role VARCHAR(16) NOT NULL DEFAULT 'user',
+                        failed_login_attempts INT NOT NULL DEFAULT 0,
+                        locked_until TIMESTAMP,
                         created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                     );
                     """);
+            jdbcTemplate.execute("ALTER TABLE t_user ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0");
+            jdbcTemplate.execute("ALTER TABLE t_user ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP");
             jdbcTemplate.execute("""
                     DO $$
                     BEGIN
