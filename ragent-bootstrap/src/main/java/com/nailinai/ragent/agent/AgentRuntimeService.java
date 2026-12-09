@@ -46,6 +46,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -362,11 +363,20 @@ public class AgentRuntimeService {
         // 恢复：处理「上次进程死在工具执行中间」的待确认调用。
         // 刻意不自动重放：调用可能已经产生了副作用，重放等于重复执行；
         // 落一条 INTERRUPTED 步骤把不确定性交给模型核实，比假装成功/失败都安全。
-        if (resuming && resumeState.getPendingToolCall() != null) {
-            PendingToolCall pending = resumeState.getPendingToolCall();
-            boolean completed = steps.stream().anyMatch(step -> pending.getIdempotencyKey() != null
-                    && pending.getIdempotencyKey().equals(step.getIdempotencyKey()));
-            if (!completed) {
+        // 并行批次可能有多个在飞调用，逐个处理，不能只恢复第一个。
+        if (resuming) {
+            List<PendingToolCall> pendingCalls = resumeState.getPendingToolCalls();
+            if ((pendingCalls == null || pendingCalls.isEmpty())
+                    && resumeState.getPendingToolCall() != null) {
+                // 旧快照兼容：历史 checkpoint 只有单槽位字段
+                pendingCalls = List.of(resumeState.getPendingToolCall());
+            }
+            for (PendingToolCall pending : pendingCalls == null ? List.<PendingToolCall>of() : pendingCalls) {
+                boolean completed = steps.stream().anyMatch(step -> pending.getIdempotencyKey() != null
+                        && pending.getIdempotencyKey().equals(step.getIdempotencyKey()));
+                if (completed) {
+                    continue;
+                }
                 AgentStep interruptedStep = AgentStep.builder()
                         .runId(runId)
                         .stepIndex(pending.getStepIndex())
@@ -606,7 +616,7 @@ public class AgentRuntimeService {
                     decision, request, history, effectiveRetrieval, plan, currentActionKey,
                     completedTaskKeys, skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask,
                     budgetExhaustedTaskKeys, steps, toolCalls, extraReferences, supplementalContexts,
-                    listener, checkpointBase, accumulatedDurationMs, loopStartMs, batchState);
+                    listener, checkpointBase, accumulatedDurationMs, loopStartMs, batchState, cancelSignal);
             guardBlockCount = batchState.guardBlockCount;
             approvalBlockCount = batchState.approvalBlockCount;
             answerMode = batchState.answerMode;
@@ -863,7 +873,7 @@ public class AgentRuntimeService {
                                 List<ToolCallTraceResponse> toolCalls,
                                 List<ReferenceChunkResponse> extraReferences,
                                 List<String> supplementalContexts,
-                                PendingToolCall pendingToolCall,
+                                List<PendingToolCall> pendingToolCalls,
                                 long accumulatedDurationMs,
                                 long loopStartMs) {
         try {
@@ -892,7 +902,7 @@ public class AgentRuntimeService {
                     .toolCalls(new ArrayList<>(toolCalls))
                     .extraReferences(new ArrayList<>(extraReferences))
                     .supplementalContexts(new ArrayList<>(supplementalContexts))
-                    .pendingToolCall(pendingToolCall)
+                    .pendingToolCalls(pendingToolCalls)
                     .build();
             agentRunStore.saveCheckpoint(state);
         } catch (Exception checkpointException) {
@@ -943,6 +953,14 @@ public class AgentRuntimeService {
      * 把失败归类为 {@code ToolFailureType.TIMEOUT}，从而给模型「缩小范围重试」的正确引导。
      */
     private <T> T callWithTimeout(long timeoutMs, String what, Supplier<T> task) {
+        return callWithTimeout(timeoutMs, what, null, task);
+    }
+
+    /**
+     * 在超时守卫执行器上运行任务并限时等待结果；候选期间每 200ms 检查一次取消信号，
+     * 让「用户停止」能在工具执行中途生效，而不是等工具跑完整个超时。
+     */
+    private <T> T callWithTimeout(long timeoutMs, String what, AtomicBoolean cancelSignal, Supplier<T> task) {
         // 虚拟线程**不继承**父线程的 ThreadLocal：必须显式把归属用户带进执行线程，
         // 否则工具内的 UserIdHolder.get() 返回 null，撞上 SearchRequest.of 的
         // fail-closed 校验（2026-09-28 真机复现：agent_step 两条 kb_lookup 均 FAILED，
@@ -965,11 +983,26 @@ public class AgentRuntimeService {
                 MDC.clear();
             }
         });
+        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         try {
-            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException ex) {
-            future.cancel(true);
-            throw new IllegalStateException(what + " timeout after " + timeoutMs + "ms", ex);
+            while (true) {
+                // 取消优先于继续等待：用户停止后尽快中断工作线程并返回
+                if (cancelSignal != null && cancelSignal.get()) {
+                    future.cancel(true);
+                    throw new CancellationException(what + " cancelled by user");
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0) {
+                    future.cancel(true);
+                    throw new IllegalStateException(what + " timeout after " + timeoutMs + "ms");
+                }
+                try {
+                    return future.get(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(200)),
+                            TimeUnit.NANOSECONDS);
+                } catch (TimeoutException pollAgain) {
+                    // 短轮询：下一轮重新检查取消信号与总超时
+                }
+            }
         } catch (ExecutionException ex) {
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
             if (cause instanceof RuntimeException runtimeException) {
@@ -1377,13 +1410,15 @@ public class AgentRuntimeService {
                                             AgentRunState.AgentRunStateBuilder checkpointBase,
                                             long accumulatedDurationMs,
                                             long loopStartMs,
-                                            BatchLoopState state) {
+                                            BatchLoopState state,
+                                            AtomicBoolean cancelSignal) {
         List<PreparedToolCall> preparedCalls = new ArrayList<>(plannedCalls.size());
         Map<String, Integer> reservedCallsPerTask = new LinkedHashMap<>(toolCallsPerTask);
         int tentativeGuardBlocks = state.guardBlockCount;
         int tentativeApprovalBlocks = state.approvalBlockCount;
 
         // 1. 顺序准备阶段：逐一咨询闸门（审批交互与预算递增需要有序判定）并解析执行器
+        int preparedIndex = 0;
         for (PlannedToolCall planned : plannedCalls) {
             ToolGateDecision gateDecision = consultToolGates(
                     initialRun.getRunId(), currentActionKey, planned.toolName(),
@@ -1407,10 +1442,17 @@ public class AgentRuntimeService {
 
             try {
                 ToolExecutor executor = toolExecutorRegistry.getRequired(planned.toolName());
-                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":"
-                        + UUID.randomUUID().toString().replace("-", "");
+                // 确定性幂等键：同一 run、同一步、同一调用在恢复前后必须得到同一个值，
+                // 否则恢复时无法用 agent_step.idempotency_key 判断该调用是否已完成。
+                // callId 缺失的协议用批次内序号兜底，同样稳定。
+                int callOrdinal = preparedIndex++;
+                String callKey = StringUtils.hasText(planned.callId())
+                        ? planned.callId()
+                        : planned.toolName() + "#" + callOrdinal;
+                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":" + callKey;
                 preparedCalls.add(PreparedToolCall.ready(planned, executor, idempotencyKey));
             } catch (Exception exception) {
+                preparedIndex++;
                 preparedCalls.add(PreparedToolCall.lookupFailed(planned, exception));
             }
             if (StringUtils.hasText(currentActionKey)) {
@@ -1423,7 +1465,20 @@ public class AgentRuntimeService {
                 .filter(PreparedToolCall::isReady)
                 .toList();
         if (!runnable.isEmpty()) {
-            PreparedToolCall first = runnable.get(0);
+            // 并行批次可能有多个在飞调用：全部写入 checkpoint，恢复时逐个落 INTERRUPTED，
+            // 不能只记录第一个（否则其余调用在恢复后既无记录也不会被执行）。
+            long batchStartedAt = System.currentTimeMillis();
+            List<PendingToolCall> pendingCalls = new ArrayList<>(runnable.size());
+            for (PreparedToolCall slot : runnable) {
+                pendingCalls.add(new PendingToolCall(
+                        slot.executor().getToolName(),
+                        new LinkedHashMap<>(slot.planned().arguments()),
+                        currentActionKey,
+                        stepIndex,
+                        slot.idempotencyKey(),
+                        batchStartedAt,
+                        slot.planned().callId()));
+            }
             saveCheckpoint(checkpointBase, plan, currentActionKey, completedTaskKeys,
                     skippedTaskKeys, unresolvedTaskKeys, toolCallsPerTask, state.guardBlockCount,
                     state.approvalBlockCount, budgetExhaustedTaskKeys, state.answerMode, state.finalInstruction,
@@ -1431,9 +1486,7 @@ public class AgentRuntimeService {
                     state.outputTokens, state.cachedTokens, state.reasoningTokens,
                     state.anyHardFailure, toolCalls, extraReferences,
                     supplementalContexts,
-                    new PendingToolCall(first.executor().getToolName(), new LinkedHashMap<>(first.planned().arguments()),
-                            currentActionKey, stepIndex, first.idempotencyKey(), System.currentTimeMillis(),
-                            first.planned().callId()),
+                    pendingCalls,
                     accumulatedDurationMs, loopStartMs);
 
             for (PreparedToolCall slot : runnable) {
@@ -1452,9 +1505,9 @@ public class AgentRuntimeService {
             }
 
             if (runnable.size() == 1) {
-                runSinglePreparedCall(runnable.get(0), request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+                runSinglePreparedCall(runnable.get(0), request, history, effectiveRetrieval, runId, rootRunId, depth, listener, cancelSignal);
             } else {
-                runPreparedCallsInParallel(runnable, request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+                runPreparedCallsInParallel(runnable, request, history, effectiveRetrieval, runId, rootRunId, depth, listener, cancelSignal);
             }
         }
 
@@ -1618,14 +1671,16 @@ public class AgentRuntimeService {
                                        String runId,
                                        String rootRunId,
                                        int depth,
-                                       AgentRuntimeListener listener) {
+                                       AgentRuntimeListener listener,
+                                       AtomicBoolean cancelSignal) {
         long startTime = System.currentTimeMillis();
         ToolExecutor executor = slot.executor();
         long timeoutMs = effectiveToolTimeoutMs(executor);
         try {
             ToolExecutionResult result = callWithTimeout(timeoutMs, "tool \"" + executor.getToolName() + "\" execution",
+                    cancelSignal,
                     () -> executeWithTelemetry(executor, slot.planned().arguments(),
-                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener));
+                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener, cancelSignal));
             slot.setOutcome(ExecutedToolOutcome.success(result, System.currentTimeMillis() - startTime));
         } catch (Exception exception) {
             slot.setOutcome(ExecutedToolOutcome.failure(exception, System.currentTimeMillis() - startTime));
@@ -1639,7 +1694,8 @@ public class AgentRuntimeService {
                                             String runId,
                                             String rootRunId,
                                             int depth,
-                                            AgentRuntimeListener listener) {
+                                            AgentRuntimeListener listener,
+                                            AtomicBoolean cancelSignal) {
         Long ownerUserId = UserIdHolder.get();
         Map<String, String> parentMdc = MDC.getCopyOfContextMap();
         List<InFlightToolCall> inFlight = new ArrayList<>(runnable.size());
@@ -1656,7 +1712,7 @@ public class AgentRuntimeService {
                 }
                 try {
                     ToolExecutionResult result = executeWithTelemetry(executor, slot.planned().arguments(),
-                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener);
+                            request, history, effectiveRetrieval, runId, rootRunId, depth, listener, cancelSignal);
                     return ExecutedToolOutcome.success(result, System.currentTimeMillis() - startTime);
                 } catch (Exception exception) {
                     return ExecutedToolOutcome.failure(exception, System.currentTimeMillis() - startTime);
@@ -1669,26 +1725,41 @@ public class AgentRuntimeService {
         }
 
         for (InFlightToolCall item : inFlight) {
-            long remainingMs = Math.max(1L, item.deadlineEpochMs() - System.currentTimeMillis());
-            try {
-                item.slot().setOutcome(item.future().get(remainingMs, TimeUnit.MILLISECONDS));
-            } catch (TimeoutException ex) {
-                item.future().cancel(true);
-                Exception timeoutEx = new IllegalStateException(
-                        "tool \"" + item.slot().executor().getToolName() + "\" execution timeout after " + item.timeoutMs() + "ms", ex);
-                item.slot().setOutcome(ExecutedToolOutcome.failure(timeoutEx, System.currentTimeMillis() - item.startTime()));
-            } catch (ExecutionException ex) {
-                Throwable cause = ex.getCause() == null ? ex : ex.getCause();
-                Exception error = cause instanceof Exception exception ? exception : new IllegalStateException(cause);
-                item.slot().setOutcome(ExecutedToolOutcome.failure(error, System.currentTimeMillis() - item.startTime()));
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                for (InFlightToolCall remaining : inFlight) {
-                    remaining.future().cancel(true);
+            // 分片等待：每 200ms 检查取消信号与总超时，用户停止不必等工具跑满超时
+            while (item.slot().outcome() == null) {
+                if (cancelSignal != null && cancelSignal.get()) {
+                    item.future().cancel(true);
+                    item.slot().setOutcome(ExecutedToolOutcome.failure(
+                            new CancellationException("tool \"" + item.slot().executor().getToolName() + "\" cancelled by user"),
+                            System.currentTimeMillis() - item.startTime()));
+                    break;
                 }
-                item.slot().setOutcome(ExecutedToolOutcome.failure(
-                        new IllegalStateException("tool \"" + item.slot().executor().getToolName() + "\" interrupted while waiting", ex),
-                        System.currentTimeMillis() - item.startTime()));
+                long remainingMs = Math.max(1L, item.deadlineEpochMs() - System.currentTimeMillis());
+                try {
+                    item.slot().setOutcome(item.future().get(Math.min(remainingMs, 200L), TimeUnit.MILLISECONDS));
+                } catch (TimeoutException ex) {
+                    if (System.currentTimeMillis() >= item.deadlineEpochMs()) {
+                        item.future().cancel(true);
+                        Exception timeoutEx = new IllegalStateException(
+                                "tool \"" + item.slot().executor().getToolName() + "\" execution timeout after " + item.timeoutMs() + "ms", ex);
+                        item.slot().setOutcome(ExecutedToolOutcome.failure(timeoutEx, System.currentTimeMillis() - item.startTime()));
+                    }
+                } catch (ExecutionException ex) {
+                    Throwable cause = ex.getCause() == null ? ex : ex.getCause();
+                    Exception error = cause instanceof Exception exception ? exception : new IllegalStateException(cause);
+                    item.slot().setOutcome(ExecutedToolOutcome.failure(error, System.currentTimeMillis() - item.startTime()));
+                } catch (CancellationException ex) {
+                    item.slot().setOutcome(ExecutedToolOutcome.failure(ex, System.currentTimeMillis() - item.startTime()));
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    for (InFlightToolCall remaining : inFlight) {
+                        remaining.future().cancel(true);
+                    }
+                    item.slot().setOutcome(ExecutedToolOutcome.failure(
+                            new IllegalStateException("tool \"" + item.slot().executor().getToolName() + "\" interrupted while waiting", ex),
+                            System.currentTimeMillis() - item.startTime()));
+                    break;
+                }
             }
         }
     }
@@ -1701,7 +1772,8 @@ public class AgentRuntimeService {
                                                      String runId,
                                                      String rootRunId,
                                                      int depth,
-                                                     AgentRuntimeListener listener) {
+                                                     AgentRuntimeListener listener,
+                                                     AtomicBoolean cancelSignal) {
         Supplier<ToolExecutionResult> action = () -> executor.execute(
                 arguments,
                 ToolContext.builder()
@@ -1712,6 +1784,7 @@ public class AgentRuntimeService {
                         .rootRunId(rootRunId)
                         .depth(depth)
                         .runtimeListener(listener)
+                        .cancelSignal(cancelSignal)
                         .build()
         );
         return telemetry == null

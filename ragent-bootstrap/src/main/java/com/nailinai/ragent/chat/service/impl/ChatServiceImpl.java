@@ -766,7 +766,17 @@ public class ChatServiceImpl implements ChatService {
             throw new BusinessException(ErrorCode.CONFLICT, "当前会话正在处理中，请稍后再试");
         }
         try {
-            return doResumeRun(run);
+            // 锁内复查：状态检查与加锁之间可能已被并发请求/其他实例恢复。
+            // 这里的读是最新状态，不再信任加锁前的快照。
+            AgentRunEntity lockedRun = agentRunStore.getRun(runId);
+            if (lockedRun == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "agent run not found");
+            }
+            if (!"INTERRUPTED".equalsIgnoreCase(lockedRun.getStatus())) {
+                throw new BusinessException(ErrorCode.CONFLICT,
+                        "仅支持恢复处于 INTERRUPTED 状态的运行（当前状态 " + lockedRun.getStatus() + "）");
+            }
+            return doResumeRun(lockedRun);
         } finally {
             sessionExecutionGuard.release(sessionId);
         }
@@ -820,7 +830,12 @@ public class ChatServiceImpl implements ChatService {
         Long resumeUserId = run.getOwnerUserId() != null ? run.getOwnerUserId() : UserIdHolder.capture();
         UserIdHolder.set(resumeUserId);
         try {
-            agentRunStore.markResumed(runId);
+            // 原子占用：只有仍为 INTERRUPTED 的 run 能被恢复。锁内复查已挡住同实例并发，
+            // 这里再兜住「多实例 local 锁各自放行」的情况，防止同一 run 被重放两次。
+            if (!agentRunStore.markResumed(runId)) {
+                throw new BusinessException(ErrorCode.CONFLICT,
+                        "run 已被其他请求恢复或状态已变化，请刷新后再试");
+            }
             if (auditService != null) {
                 auditService.record("run.resume", "agent_run", runId, "STARTED", null);
             }

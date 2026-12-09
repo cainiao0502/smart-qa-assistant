@@ -24,4 +24,9 @@ public class ToolContext {
     private int depth;
     /** 父级运行时监听器（可选）：供子代理透传进度轨迹与人工审批交互 */
     private AgentRuntimeListener runtimeListener;
+    /**
+     * 本次运行的取消信号（可选）：长耗时工具与子代理据此感知用户「停止」，
+     * 而不是只在步骤边界生效。
+     */
+    private java.util.concurrent.atomic.AtomicBoolean cancelSignal;
 }

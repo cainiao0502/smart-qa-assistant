@@ -145,7 +145,7 @@ public class SubAgentToolExecutor implements ToolExecutor {
                 List.of(),
                 childRetrieval,
                 childListener,
-                null,
+                context == null ? null : context.getCancelSignal(),
                 new AgentRuntimeService.RunOptions(childMaxSteps, parentRunId, rootRunId, depth + 1));
 
         String answer = finalAnswerComposer.composeAnswer(

@@ -73,5 +73,16 @@ public class AgentRunState {
     private List<ReferenceChunkResponse> extraReferences;
     private List<String> supplementalContexts;
 
+    /**
+     * 中断时仍在执行中的全部工具调用。并行工具批次会同时有多个在飞调用，
+     * 逐个保存才能在恢复时为每个调用落 INTERRUPTED，而不是只记录第一个。
+     */
+    private List<PendingToolCall> pendingToolCalls;
+
+    /**
+     * 旧快照的单槽位字段（只存了批次中的第一个在飞调用）。
+     * 仅用于向后兼容读取；新快照写 {@link #pendingToolCalls}。
+     */
+    @Deprecated
     private PendingToolCall pendingToolCall;
 }

@@ -137,6 +137,36 @@ class AgentRuntimeServiceResumeTest {
     }
 
     @Test
+    @DisplayName("恢复：并行批次的多个在飞调用逐个落 INTERRUPTED，已完成的调用不重复")
+    void resume_shouldHandleAllPendingCallsOfParallelBatch() {
+        AgentRunState state = baseState(3);
+        state.setPendingToolCalls(List.of(
+                PendingToolCall.builder()
+                        .toolName("mcp_write_a").arguments(Map.of()).taskKey("task_1")
+                        .stepIndex(3).idempotencyKey("run_resume:3:call-a")
+                        .startedAtEpochMs(1L).toolCallId("call-a").build(),
+                PendingToolCall.builder()
+                        .toolName("mcp_write_b").arguments(Map.of()).taskKey("task_1")
+                        .stepIndex(3).idempotencyKey("run_resume:3:call-b")
+                        .startedAtEpochMs(1L).toolCallId("call-b").build()));
+        // call-a 已有完成步骤：恢复时不应再补 INTERRUPTED
+        List<AgentStep> existing = List.of(AgentStep.builder()
+                .runId("run_resume").stepIndex(3).stepType("tool_call").status("SUCCESS")
+                .idempotencyKey("run_resume:3:call-a").durationMs(1L).build());
+        when(agentPlannerService.decide(any(), any(), any(), anyList()))
+                .thenReturn(finishDecision("task_final", "回答"));
+
+        AgentRuntimeResult result = service.resume(state, existing, List.of(),
+                AgentRuntimeListener.NOOP, null);
+
+        List<String> interruptedTools = result.getSteps().stream()
+                .filter(s -> "INTERRUPTED".equalsIgnoreCase(s.getStatus()))
+                .map(AgentStep::getToolName)
+                .toList();
+        assertThat(interruptedTools).containsExactly("mcp_write_b");
+    }
+
+    @Test
     @DisplayName("恢复已收尾的主循环：跳过 Planner，沿用快照里的终态与收尾指令")
     void resumeCompletedLoop_shouldSkipPlannerAndKeepTerminalState() {
         AgentRunState state = baseState(4);

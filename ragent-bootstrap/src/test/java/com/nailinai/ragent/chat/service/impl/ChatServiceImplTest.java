@@ -334,6 +334,7 @@ class ChatServiceImplTest {
                 AgentStep.builder().runId("run-1").stepIndex(1).stepType("tool_call").status("SUCCESS").build()));
         when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
         when(chatMessageMapper.selectAssistantByRunId("run-1")).thenReturn(null);
+        when(agentRunStore.markResumed("run-1")).thenReturn(true);
         when(chatAgentOrchestrator.resume(any(), any(), any(), any())).thenReturn(buildOrchestration());
         when(finalAnswerComposer.composeAnswer("final prompt")).thenReturn("恢复后的回答");
 
@@ -353,6 +354,42 @@ class ChatServiceImplTest {
                 org.mockito.ArgumentMatchers.eq("run-1"),
                 org.mockito.ArgumentMatchers.eq("恢复后的回答"),
                 anyString(), anyString());
+        verify(sessionExecutionGuard).release("sess-1");
+    }
+
+    @Test
+    @DisplayName("恢复：加锁后状态已被并发改为 RUNNING 时返回 CONFLICT，不再重放")
+    void resumeRace_shouldRecheckStatusInsideLock() {
+        AgentRunEntity interrupted = buildRun("INTERRUPTED");
+        AgentRunEntity running = buildRun("RUNNING");
+        when(agentRunStore.getRun("run-1")).thenReturn(interrupted, running);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+
+        assertThatThrownBy(() -> service.resumeRun("run-1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+        verify(agentRunStore, never()).markResumed(anyString());
+        verify(sessionExecutionGuard).release("sess-1");
+    }
+
+    @Test
+    @DisplayName("恢复：条件更新失败（已被其他实例占用）时返回 CONFLICT 且不调用模型")
+    void resumeAlreadyClaimed_shouldThrowConflict() {
+        AgentRunEntity run = buildRun("INTERRUPTED");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(buildResumeState());
+        when(agentRunStore.getSteps("run-1")).thenReturn(List.of());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        when(agentRunStore.markResumed("run-1")).thenReturn(false);
+
+        assertThatThrownBy(() -> service.resumeRun("run-1"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.CONFLICT));
+        verify(chatAgentOrchestrator, never()).resume(any(), any(), any(), any());
         verify(sessionExecutionGuard).release("sess-1");
     }
 

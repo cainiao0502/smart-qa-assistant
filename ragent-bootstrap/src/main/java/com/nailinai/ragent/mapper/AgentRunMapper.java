@@ -77,7 +77,10 @@ public interface AgentRunMapper {
                          @Param("stateJson") String stateJson,
                          @Param("heartbeatAt") LocalDateTime heartbeatAt);
 
-    /** 恢复开始：把 run 重新置为 RUNNING，并累加恢复次数。 */
+    /** 恢复开始：把 run 重新置为 RUNNING，并累加恢复次数。
+     *  <p>条件更新：只有仍处于 INTERRUPTED 的 run 才能被恢复。并发/跨实例的两个恢复请求
+     *  只有一个能更新成功（返回 1），另一个返回 0 并由调用方转成 CONFLICT，
+     *  避免同一 run 被从旧 checkpoint 重放两次。</p> */
     @Update("""
             UPDATE agent_run
             SET status = 'RUNNING',
@@ -85,6 +88,7 @@ public interface AgentRunMapper {
                 resume_count = COALESCE(resume_count, 0) + 1,
                 updated_at = CURRENT_TIMESTAMP
             WHERE run_id = #{runId}
+              AND status = 'INTERRUPTED'
             """)
     int markResumed(@Param("runId") String runId);
 

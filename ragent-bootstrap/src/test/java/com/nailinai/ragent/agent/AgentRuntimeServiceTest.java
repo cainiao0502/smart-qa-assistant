@@ -251,6 +251,48 @@ class AgentRuntimeServiceTest {
     }
 
     @Test
+    @DisplayName("工具执行中途取消：等待中的调用被中断，运行标记为 CANCELLED")
+    void cancelDuringToolExecution_shouldInterruptInFlightCall() throws Exception {
+        PlannerDecision toolDecision = toolCallDecision("task_1", "kb_lookup", Map.of("query", "问题"));
+        when(agentPlannerService.decide(any(), any(), any(), anyList())).thenReturn(toolDecision);
+
+        ToolExecutor executor = mock(ToolExecutor.class);
+        when(executor.getToolName()).thenReturn("kb_lookup");
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        when(executor.execute(anyMap(), any())).thenAnswer(invocation -> {
+            started.countDown();
+            try {
+                Thread.sleep(30_000);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("interrupted", ex);
+            }
+            return ToolExecutionResult.builder().summary("late").build();
+        });
+        when(toolExecutorRegistry.getRequired("kb_lookup")).thenReturn(executor);
+
+        AtomicBoolean cancel = new AtomicBoolean(false);
+        Thread canceller = new Thread(() -> {
+            try {
+                started.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            cancel.set(true);
+        });
+        canceller.start();
+
+        long begin = System.currentTimeMillis();
+        AgentRuntimeResult result = service.run(buildRequest(), List.of(), buildRetrievalResult(),
+                AgentRuntimeListener.NOOP, cancel);
+        long elapsed = System.currentTimeMillis() - begin;
+        canceller.join(1_000);
+
+        assertThat(result.getRun().getStatus()).isEqualTo("CANCELLED");
+        assertThat(elapsed).isLessThan(5_000L);
+    }
+
+    @Test
     @DisplayName("达到最大步数仍未 finish：标记 PARTIAL 并提示不确定性")
     void maxStepsReached_shouldMarkPartial() {
         PlannerDecision toolDecision = toolCallDecision("task_1", "kb_lookup", Map.of("query", "问题"));

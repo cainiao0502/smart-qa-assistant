@@ -140,8 +140,9 @@ public class AgentRunStore {
         return agentStepHistoryService.getSteps(runId);
     }
 
-    public void markResumed(String runId) {
-        agentRunMapper.markResumed(runId);
+    /** @return true 表示本次调用真正把 run 从 INTERRUPTED 置为 RUNNING；false 表示状态已被并发修改 */
+    public boolean markResumed(String runId) {
+        return agentRunMapper.markResumed(runId) > 0;
     }
 
     /** @return 被标记为 INTERRUPTED 的 run 数量 */
