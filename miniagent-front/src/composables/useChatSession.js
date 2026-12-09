@@ -41,12 +41,9 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
   const { resetFeedback, loadFeedbackForMessages } = feedback
 
   const selectedKbIds = ref([])
-  const selectedKbId = computed({
-    get: () => (selectedKbIds.value.length ? selectedKbIds.value[0] : null),
-    set: (value) => {
-      selectedKbIds.value = normalizeKbIds(value)
-    }
-  })
+  // 只读派生值：多库选择只有一个数据源 selectedKbIds。
+  // 不要再提供 setter——单值写入会把多选数组改写成 [第一个库]。
+  const selectedKbId = computed(() => (selectedKbIds.value.length ? selectedKbIds.value[0] : null))
 
   const selectedSkillNames = ref([])
   const availableSkills = ref([])

@@ -300,7 +300,7 @@ describe('useChatSession & ContextDrawer 多知识库支持', () => {
     wrapper.unmount()
   })
 
-  it('ContextDrawer 选择多库时同步 emit update:selectedKbIds 与 update:selectedKbId', async () => {
+  it('ContextDrawer 选择多库时只 emit update:selectedKbIds（不再发单值事件）', async () => {
     const wrapper = mount(ContextDrawer, {
       props: {
         modelValue: true,
@@ -335,7 +335,8 @@ describe('useChatSession & ContextDrawer 多知识库支持', () => {
 
     await wrapper.find('.mock-select[data-label="知识库范围"]').trigger('click')
     expect(wrapper.emitted('update:selectedKbIds')?.[0]).toEqual([[1, 2]])
-    expect(wrapper.emitted('update:selectedKbId')?.[0]).toEqual([1])
+    // 单值事件会把父组件的多选数组改写成 [第一个库]：必须不再发出
+    expect(wrapper.emitted('update:selectedKbId')).toBeUndefined()
     wrapper.unmount()
   })
 })

@@ -149,7 +149,6 @@ const props = defineProps({
 
 const emit = defineEmits([
   'update:modelValue',
-  'update:selectedKbId',
   'update:selectedKbIds',
   'update:retrievalOptions',
   'update:selectedSkillNames',
@@ -209,8 +208,9 @@ const advancedFilterCount = computed(() => {
 
 function onKbIdsChange(values) {
   const list = Array.isArray(values) ? values : []
+  // 单一数据源：只同步数组。再发一个单值事件会被父组件的单值 setter
+  // 把多选结果改写成 [第一个库]（多库联合检索因此静默失效）。
   emit('update:selectedKbIds', list)
-  emit('update:selectedKbId', list.length ? list[0] : null)
 }
 
 function updateOption(key, value) {

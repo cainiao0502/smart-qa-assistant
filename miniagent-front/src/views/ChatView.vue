@@ -57,7 +57,6 @@
       :available-skills="availableSkills"
       :available-documents="availableDocuments"
       :is-knowledge-base-mode="isKnowledgeBaseMode"
-      @update:selected-kb-id="selectedKbId = $event"
       @update:selected-kb-ids="selectedKbIds = $event"
       @update:retrieval-options="retrievalOptions = $event"
       @update:selected-skill-names="selectedSkillNames = $event"
