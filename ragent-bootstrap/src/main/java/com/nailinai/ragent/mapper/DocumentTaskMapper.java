@@ -198,6 +198,16 @@ public interface DocumentTaskMapper {
 
     @Update("""
             UPDATE document_task
+            SET lease_until = #{leaseUntil},
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id} AND lease_owner = #{leaseOwner} AND status = 'RUNNING'
+            """)
+    int renewLease(@Param("id") Long id,
+                   @Param("leaseOwner") String leaseOwner,
+                   @Param("leaseUntil") java.time.LocalDateTime leaseUntil);
+
+    @Update("""
+            UPDATE document_task
             SET lease_owner = NULL,
                 lease_until = NULL,
                 updated_at = CURRENT_TIMESTAMP

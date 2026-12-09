@@ -36,6 +36,16 @@ public class DocumentTaskWorker {
     private final DocumentTaskMapper documentTaskMapper;
     private final DocumentTaskService documentTaskService;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+    /**
+     * 租约续约调度器。任务执行时间可能超过租约（大 PDF、视觉兜底、embedding 重试），
+     * 不续约的话过期租约会被另一个 worker 重新领取，同一文档并发入库。
+     */
+    private final java.util.concurrent.ScheduledExecutorService leaseRenewer =
+            Executors.newSingleThreadScheduledExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "document-task-lease");
+                thread.setDaemon(true);
+                return thread;
+            });
     private final Semaphore permits;
     private final String instanceId;
     private final long leaseSeconds;
@@ -87,6 +97,11 @@ public class DocumentTaskWorker {
 
     private void runTask(DocumentTask task, String leaseOwner) {
         Long taskId = task.getId();
+        // 按租约 1/3 周期续约；续约失败只告警，由租约自然过期兜底
+        long renewEverySeconds = Math.max(5, leaseSeconds / 3);
+        java.util.concurrent.ScheduledFuture<?> renewal = leaseRenewer.scheduleWithFixedDelay(
+                () -> renewLease(taskId, leaseOwner),
+                renewEverySeconds, renewEverySeconds, java.util.concurrent.TimeUnit.SECONDS);
         try {
             // 尊重任务自身声明的 force 语义：普通「索引」不应重新解析/embedding 已索引文档
             boolean forceReindex = Boolean.TRUE.equals(task.getForceReindex());
@@ -101,7 +116,22 @@ public class DocumentTaskWorker {
                 log.error("Failed to mark document task {} as failed", taskId, nested);
             }
         } finally {
+            renewal.cancel(false);
             permits.release();
+        }
+    }
+
+    /** 延长租约；返回 0 表示租约已被其他 worker 接管（或任务已不在 RUNNING）。 */
+    private void renewLease(Long taskId, String leaseOwner) {
+        try {
+            int renewed = documentTaskMapper.renewLease(
+                    taskId, leaseOwner, LocalDateTime.now().plusSeconds(leaseSeconds));
+            if (renewed == 0) {
+                log.warn("Document task {} lease no longer held by {}; another worker may have claimed it",
+                        taskId, leaseOwner);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to renew lease for document task {}: {}", taskId, ex.getMessage());
         }
     }
 
@@ -129,6 +159,7 @@ public class DocumentTaskWorker {
 
     @PreDestroy
     public void shutdown() {
+        leaseRenewer.shutdownNow();
         executor.shutdownNow();
     }
 }
