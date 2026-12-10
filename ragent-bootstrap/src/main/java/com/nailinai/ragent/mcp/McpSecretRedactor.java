@@ -40,6 +40,13 @@ public final class McpSecretRedactor {
             "(?i)((?:api[-_]?key|token|secret|password|passwd|authorization|cookie)\\s*[:=]\\s*"
                     + "(?:(?:bearer|basic)\\s+)?)\\S+");
 
+    /** JSON 形态：{"apiKey": "sk-..."}。值整体掩码，保留引号与结构。 */
+    private static final Pattern JSON_SECRET = Pattern.compile(
+            "(?i)(\"?(?:api[-_]?key|token|secret|password|passwd|authorization|cookie)\"?\\s*:\\s*\")([^\"]+)(\")");
+
+    /** ANSI 颜色转义：先剥离再匹配，否则 \S+ 会把 "ESC[32mBearer" 当成一个整体。 */
+    private static final Pattern ANSI_ESCAPE = Pattern.compile("\\u001B\\[[0-9;]*[A-Za-z]");
+
     private McpSecretRedactor() {
     }
 
@@ -104,7 +111,13 @@ public final class McpSecretRedactor {
             return List.of();
         }
         return logs.stream()
-                .map(line -> line == null ? null : LOG_SECRET.matcher(line).replaceAll("$1" + MASK))
+                .map(line -> line == null ? null : redactLine(line))
                 .toList();
+    }
+
+    private static String redactLine(String line) {
+        String cleaned = ANSI_ESCAPE.matcher(line).replaceAll("");
+        cleaned = JSON_SECRET.matcher(cleaned).replaceAll("$1" + MASK + "$3");
+        return LOG_SECRET.matcher(cleaned).replaceAll("$1" + MASK);
     }
 }

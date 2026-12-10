@@ -16,8 +16,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,8 +65,33 @@ public class McpServerRegistry {
     public void load() {
         synchronized (customServers) {
             customServers.clear();
-            customServers.putAll(readStore());
+            Map<String, McpProperties.ServerProperties> loaded = readStore();
+            warnIfPlaintextSecrets(loaded);
+            customServers.putAll(loaded);
         }
+    }
+
+    /** 已配置主密钥但文件仍是明文时提示：下次保存才会加密，不会静默一直明文。 */
+    private void warnIfPlaintextSecrets(Map<String, McpProperties.ServerProperties> loaded) {
+        if (secretCipher == null || !secretCipher.isConfigured()) {
+            return;
+        }
+        boolean plaintext = loaded.values().stream().anyMatch(server ->
+                isPlaintextSecret(server.getApiKey())
+                        || mapHasPlaintextSecret(server.getHeaders())
+                        || mapHasPlaintextSecret(server.getEnvironment()));
+        if (plaintext) {
+            log.warn("MCP config contains plaintext credentials while APP_CONFIG_SECRET is configured; "
+                    + "they will be encrypted on the next save");
+        }
+    }
+
+    private boolean mapHasPlaintextSecret(Map<String, String> values) {
+        return values != null && values.values().stream().anyMatch(this::isPlaintextSecret);
+    }
+
+    private boolean isPlaintextSecret(String value) {
+        return StringUtils.hasText(value) && !value.startsWith(CIPHER_PREFIX);
     }
 
     public Map<String, McpProperties.ServerProperties> getAllServers() {
@@ -198,16 +225,35 @@ public class McpServerRegistry {
     }
 
     private void persist() {
+        Path directory = customConfigPath.getParent();
+        Path tempFile = null;
         try {
-            Files.createDirectories(customConfigPath.getParent());
+            Files.createDirectories(directory);
             LinkedHashMap<String, McpProperties.ServerProperties> ordered = new LinkedHashMap<>();
             customServers.entrySet().stream()
                     .sorted(Map.Entry.comparingByKey())
                     .forEach(entry -> ordered.put(entry.getKey(), encryptForStorage(entry.getKey(), entry.getValue())));
-            objectMapper.writerWithDefaultPrettyPrinter().writeValue(customConfigPath.toFile(), ordered);
-            restrictPermissions();
+            // 先写 600 权限的临时文件再原子替换：避免半截 JSON 和「先写后 chmod」的窗口
+            tempFile = Files.createTempFile(directory, "custom-servers-", ".tmp");
+            restrictPermissions(tempFile);
+            objectMapper.writerWithDefaultPrettyPrinter().writeValue(tempFile.toFile(), ordered);
+            try {
+                Files.move(tempFile, customConfigPath,
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ex) {
+                Files.move(tempFile, customConfigPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+            tempFile = null;
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to persist custom MCP config: " + ex.getMessage());
+        } finally {
+            if (tempFile != null) {
+                try {
+                    Files.deleteIfExists(tempFile);
+                } catch (IOException ignored) {
+                    // 清理失败不影响主结果
+                }
+            }
         }
     }
 
@@ -283,16 +329,32 @@ public class McpServerRegistry {
         return "mcp:" + serverId + ":" + field;
     }
 
-    /** 尽力收紧配置文件权限（POSIX/Windows 均为 best-effort）。 */
-    private void restrictPermissions() {
+    /** 尽力收紧配置文件权限：POSIX 直接设 600；Windows 用 ACL 只授权当前用户。 */
+    private void restrictPermissions(Path path) {
         try {
-            java.io.File file = customConfigPath.toFile();
-            file.setReadable(false, false);
-            file.setReadable(true, true);
-            file.setWritable(false, false);
-            file.setWritable(true, true);
-        } catch (RuntimeException ex) {
-            log.debug("Failed to restrict MCP config permissions: {}", ex.getMessage());
+            if (Files.getFileStore(path).supportsFileAttributeView(
+                    java.nio.file.attribute.PosixFileAttributeView.class)) {
+                Files.setPosixFilePermissions(path,
+                        java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+                return;
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to set POSIX permissions on {}: {}", path, ex.getMessage());
+        }
+        try {
+            java.nio.file.attribute.AclFileAttributeView aclView = Files.getFileAttributeView(
+                    path, java.nio.file.attribute.AclFileAttributeView.class);
+            if (aclView != null) {
+                java.nio.file.attribute.UserPrincipal owner = Files.getOwner(path);
+                java.nio.file.attribute.AclEntry ownerOnly = java.nio.file.attribute.AclEntry.newBuilder()
+                        .setType(java.nio.file.attribute.AclEntryType.ALLOW)
+                        .setPrincipal(owner)
+                        .setPermissions(java.nio.file.attribute.AclEntryPermission.values())
+                        .build();
+                aclView.setAcl(List.of(ownerOnly));
+            }
+        } catch (Exception ex) {
+            log.debug("Failed to tighten ACL on {}: {}", path, ex.getMessage());
         }
     }
 

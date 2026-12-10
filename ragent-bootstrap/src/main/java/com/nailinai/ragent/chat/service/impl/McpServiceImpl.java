@@ -160,11 +160,13 @@ public class McpServiceImpl implements McpService {
                 .enabled(enabled)
                 .configured(configured)
                 .available(available)
-                .baseUrl(server == null ? "" : server.getBaseUrl())
+                .baseUrl(server == null ? "" : redactUrl(server.getBaseUrl()))
                 // 密钥类配置一律不回显原值：编辑表单只需要知道「有没有配」
                 .apiKey("")
-                .command(server == null ? "" : server.getCommand())
-                .args(server == null || server.getArgs() == null ? List.of() : List.copyOf(server.getArgs()))
+                .command(server == null ? "" : redactLaunchToken(server.getCommand()))
+                .args(server == null || server.getArgs() == null
+                        ? List.of()
+                        : McpSecretRedactor.redactLaunchCommand(server.getArgs()))
                 .workingDirectory(server == null ? "" : server.getWorkingDirectory())
                 .toolNamePrefix(server == null ? "" : server.getToolNamePrefix())
                 .hasApiKey(hasApiKey)
@@ -212,6 +214,36 @@ public class McpServiceImpl implements McpService {
     private boolean allowTool(McpProperties.ServerProperties server, String remoteName) {
         List<String> allowedTools = server.getAllowedTools();
         return allowedTools == null || allowedTools.isEmpty() || allowedTools.contains(remoteName);
+    }
+
+    /** 命令行参数/可执行名中的内联凭据不回显（如 --api-key=xxx）。 */
+    private String redactLaunchToken(String value) {
+        if (!StringUtils.hasText(value)) {
+            return "";
+        }
+        return McpSecretRedactor.redactLaunchCommand(List.of(value)).get(0);
+    }
+
+    /** URL 只保留 scheme/host/path：userinfo 与 query 常藏凭据（?apiKey=...）。 */
+    private String redactUrl(String url) {
+        if (!StringUtils.hasText(url)) {
+            return "";
+        }
+        String redacted = url;
+        int query = redacted.indexOf('?');
+        if (query >= 0) {
+            redacted = redacted.substring(0, query) + "?" + McpSecretRedactor.MASK;
+        }
+        int scheme = redacted.indexOf("://");
+        if (scheme >= 0) {
+            int userInfoEnd = redacted.indexOf('@', scheme + 3);
+            int pathStart = redacted.indexOf('/', scheme + 3);
+            if (userInfoEnd >= 0 && (pathStart < 0 || userInfoEnd < pathStart)) {
+                redacted = redacted.substring(0, scheme + 3) + McpSecretRedactor.MASK
+                        + "@" + redacted.substring(userInfoEnd + 1);
+            }
+        }
+        return redacted;
     }
 
     private McpServerToolResponse toToolResponse(McpToolDefinition tool) {

@@ -55,6 +55,18 @@ class McpSecretRedactorTest {
     }
 
     @Test
+    @DisplayName("日志：ANSI 颜色与 JSON 形态同样被掩码")
+    void redactLogs_shouldHandleAnsiAndJson() {
+        List<String> redacted = McpSecretRedactor.redactLogs(List.of(
+                "\u001B[32mAuthorization: Bearer sk-live-123\u001B[0m",
+                "{\"apiKey\":\"sk-json-456\",\"other\":\"keep\"}"));
+
+        assertThat(redacted.get(0)).doesNotContain("sk-live-123").contains(McpSecretRedactor.MASK);
+        assertThat(redacted.get(1)).doesNotContain("sk-json-456")
+                .contains(McpSecretRedactor.MASK).contains("keep");
+    }
+
+    @Test
     @DisplayName("命令行：-H/--header 的下一个参数与 --header=... 整体掩码")
     void redactLaunchCommand_shouldMaskHeaderArguments() {
         List<String> redacted = McpSecretRedactor.redactLaunchCommand(List.of(

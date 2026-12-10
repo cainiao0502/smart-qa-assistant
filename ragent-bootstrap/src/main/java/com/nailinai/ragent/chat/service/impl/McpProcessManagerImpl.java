@@ -47,11 +47,20 @@ public class McpProcessManagerImpl implements McpProcessManager {
      * 绝不能继承后端的全部环境：第三方 npx/uvx 包一旦被投毒或存在漏洞，
      * 就能一次性读走 LLM/embedding key、数据库与 Redis 密码、配置主密钥。
      * 其余变量（含应用自身配置）一律丢弃，只保留 server 配置里显式声明的值。</p>
+     *
+     * <p>注意这只是「防意外继承」，不是对蓄意投毒的安全边界：子进程与后端同 UID，
+     * Linux 下仍可读 /proc/&lt;ppid&gt;/environ 与用户目录；真正的隔离靠
+     * {@link com.nailinai.ragent.mcp.McpSandboxRunner} 的容器沙箱。</p>
      */
     private static final java.util.Set<String> INHERITED_ENV_ALLOWLIST = java.util.Set.of(
             "PATH", "PATHEXT", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
             "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR",
-            "LANG", "LC_ALL", "LC_CTYPE", "TZ", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME");
+            "LANG", "LC_ALL", "LC_CTYPE", "TZ", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+            // 沙箱/远程 Docker、代理与自定义 CA 所需变量（不是应用机密）
+            "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
+            "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+            "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+            "JAVA_HOME");
 
     /** stdout 读取线程结束的标记行：用独立常量做等值判断，不会与真实输出撞车。 */
     static final String EOF_MARKER = "__MCP_STDIO_EOF__";
@@ -237,13 +246,9 @@ public class McpProcessManagerImpl implements McpProcessManager {
                     builder.directory(new File(server.getWorkingDirectory()));
                 }
                 // 只继承最小环境集合，再叠加 server 显式声明的变量（见白名单注释）
-                Map<String, String> inherited = new java.util.HashMap<>(builder.environment());
+                Map<String, String> inherited = filterInheritedEnvironment(builder.environment());
                 builder.environment().clear();
-                inherited.forEach((key, value) -> {
-                    if (key != null && INHERITED_ENV_ALLOWLIST.contains(key.toUpperCase(Locale.ROOT))) {
-                        builder.environment().put(key, value);
-                    }
-                });
+                builder.environment().putAll(inherited);
                 if (server.getEnvironment() != null && !server.getEnvironment().isEmpty()) {
                     builder.environment().putAll(server.getEnvironment());
                 }
@@ -259,6 +264,23 @@ public class McpProcessManagerImpl implements McpProcessManager {
                 throw new BusinessException(ErrorCode.INTERNAL_ERROR, "Failed to start MCP server: " + ex.getMessage());
             }
         }
+    }
+
+    /**
+     * 从父进程环境中只保留白名单变量（大小写不敏感，保留原始键名）。
+     * 包级可见：单测直接验证，不需要真的拉起子进程。
+     */
+    static Map<String, String> filterInheritedEnvironment(Map<String, String> parent) {
+        Map<String, String> filtered = new java.util.HashMap<>();
+        if (parent == null) {
+            return filtered;
+        }
+        parent.forEach((key, value) -> {
+            if (key != null && INHERITED_ENV_ALLOWLIST.contains(key.toUpperCase(Locale.ROOT))) {
+                filtered.put(key, value);
+            }
+        });
+        return filtered;
     }
 
     private void validateLaunchable(String serverId, McpProperties.ServerProperties server) {
