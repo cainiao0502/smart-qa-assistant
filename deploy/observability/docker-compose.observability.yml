@@ -2,10 +2,10 @@
 #   docker compose -f docker-compose.yml -f deploy/observability/docker-compose.observability.yml up -d
 #
 # 打开后（端口只绑回环，默认不对局域网/公网暴露）：
-#   Grafana       http://localhost:3000  (admin / 需设置 GF_SECURITY_ADMIN_PASSWORD)
+#   Grafana       http://localhost:3000  (admin / 启动前必须设置 GF_SECURITY_ADMIN_PASSWORD)
 #   Prometheus    http://localhost:9090
 #   Tempo         OTLP 4318 -> Grafana 数据源
-#   Langfuse      http://localhost:3001（profile=langfuse，可选，需设置 NEXTAUTH_SECRET/SALT）
+#   Langfuse      需另加 -f docker-compose.langfuse.yml（见该文件）
 #
 # 镜像使用 latest 仅为本地默认；生产请固定版本或 digest。
 #
@@ -56,31 +56,8 @@ services:
       - prometheus
       - tempo
 
-  # 可选：Langfuse 自托管依赖较多（clickhouse/redis/postgres），默认不启动。
-  # 需要时用 profile：docker compose ... --profile langfuse up -d
-  # 并把 OTLP 导出地址改为 http://langfuse:3000/api/public/otel（见 README）。
-  langfuse:
-    image: langfuse/langfuse:latest
-    container_name: ragent-langfuse
-    profiles: ["langfuse"]
-    environment:
-      DATABASE_URL: postgresql://postgres:${LANGFUSE_DB_PASSWORD}@langfuse-db:5432/langfuse
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set NEXTAUTH_SECRET}
-      SALT: ${SALT:?set SALT}
-      NEXTAUTH_URL: http://localhost:3001
-    ports:
-      - "127.0.0.1:3001:3000"
-    depends_on:
-      - langfuse-db
-
-  langfuse-db:
-    image: postgres:16-alpine
-    container_name: ragent-langfuse-db
-    profiles: ["langfuse"]
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:?set LANGFUSE_DB_PASSWORD}
-      POSTGRES_DB: langfuse
+  # Langfuse 自托管单独放在 docker-compose.langfuse.yml（依赖多、变量多），
+  # 不需要时根本不参与插值，避免未启用 profile 也被 ${VAR:?} 拦住。
 
   backend:
     environment:

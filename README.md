@@ -152,8 +152,8 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
-- ⚙️ `AdminLayout`（`/manage` 重定向到 `/admin`）的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
-  每 KB 检索参数覆盖、模型候选与热重载（管理员）
+- ⚙️ `AdminLayout` 的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
+  每 KB 检索参数覆盖、模型候选与热重载（管理员；旧入口 `/manage` 默认转到 `/knowledge`，管理员可带 `?tab=` 进入 `/admin/*`）
 - 👤 `LoginView` / `SettingsView`（`/profile` 重定向到 `/settings`）：登录注册与个人中心
 
 ## 🚀 快速启动
@@ -227,14 +227,14 @@ for chunk in client.chat.completions.create(
 #### 1️⃣ 环境准备
 
 - ☕ JDK 21
-- 📦 Node.js 22.22+ 或 24.15+（CI/Docker 使用 Node 24）
+- 📦 Node.js 22.22.2+ 或 24.15+（CI/Docker 使用 Node 24）
 - 🐘 PostgreSQL + pgvector 扩展
 - 🍃 Redis
 
 #### 2️⃣ 初始化数据库
 
 空库无需手工建表：应用启动时 Flyway 自动执行 `db/migration/` 下的版本化迁移
-（V1 基线 + V2-V8 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
+（V1 基线 + V2-V9 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
 
 ```bash
 # 创建数据库（若已存在会报错，忽略即可）
@@ -246,7 +246,7 @@ psql -U postgres -c "CREATE DATABASE ragent"
 - **建表唯一来源是 `db/migration/`**：原仓库根 `database.sql` 已移除（它自 V3 起就没再
   跟进，导致集成测试跑在比生产更旧的 schema 上）。它只作为冻结快照保留在
   `src/test/resources/legacy/pre-flyway-schema.sql`，供 `FlywayMigrationTest` 模拟旧库。
-  长期 schema 变更请新增 `V9__*.sql`。
+  长期 schema 变更请新增 `V10__*.sql`。
 - 特殊环境可关闭 Flyway：`APP_FLYWAY_ENABLED=false`；需要旧版启动期幂等 DDL 回退时
   再开 `APP_SCHEMA_INITIALIZER_ENABLED=true`。
 
@@ -286,7 +286,7 @@ npm run dev
 
 本地跑通后 🎬，可按下面顺序体验完整主链路：
 
-1. 🔐 注册/登录
+1. 🔐 登录（自助注册默认关闭；需要时设 `APP_REGISTRATION_ENABLED=true`，或用预置管理员）
 2. 📚 创建知识库
 3. 📤 上传文档并观察异步索引状态
 4. 💬 在聊天页发起问题，展示检索增强回答
@@ -301,17 +301,20 @@ npm run dev
 trace 树与看板时，叠加 observability compose：
 
 ```bash
+# Grafana 管理员口令必填（没有弱默认值）
+export GF_SECURITY_ADMIN_PASSWORD='<strong-password>'
 docker compose -f docker-compose.yml \
   -f deploy/observability/docker-compose.observability.yml up -d
 ```
 
-- Grafana：`http://localhost:3000`（admin/admin，含 RAGent Overview 仪表盘；
+- Grafana：`http://localhost:3000`（admin / 上一步设置的口令，含 RAGent Overview 仪表盘；
   已覆盖 SSE 活跃/TTFB、检索通道、模型 failover/熔断、文档队列、限流与配置缓存）
 - Prometheus：`http://localhost:9090`
 - 压测/混沌步骤与 stub 基线见 `docs/perf/README.md`
 - Tempo：接收 OTLP trace，可在 Grafana 里按 traceId 查询
 - 前端 RunDetail 会展示 traceId；也可在 `.env` 打开 `APP_OTLP_TRACING_ENABLED=true` 后接入
-  Langfuse / Phoenix 等 OTLP 后端
+  Langfuse / Phoenix 等 OTLP 后端；自托管 Langfuse 见
+  `deploy/observability/docker-compose.langfuse.yml`（需 `NEXTAUTH_SECRET`/`SALT`/`LANGFUSE_DB_PASSWORD`）
 
 > 成本看板依赖 `ai.pricing.*`（每百万 token 单价）；默认 0 表示未配置，不会给出误导性成本数字。
 

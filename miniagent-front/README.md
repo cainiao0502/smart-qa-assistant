@@ -4,7 +4,7 @@ ragent 的前端：Vue 3 + Vite，自研 UI 组件（`src/ui`），Markdown 用 
 
 ## 环境要求
 
-- Node.js 22.22+ 或 24.15+（CI 与 Docker 使用 Node 24）
+- Node.js 22.22.2+ 或 24.15+（CI 与 Docker 使用 Node 24）
 
 ## 开发
 

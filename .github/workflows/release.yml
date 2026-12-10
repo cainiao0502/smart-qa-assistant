@@ -28,7 +28,8 @@ jobs:
         run: mvn -B -pl ragent-bootstrap -am test
 
       # 与 ci.yml 的门禁一致：Docker 不可用时 Testcontainers 测试会被
-      # disabledWithoutDocker 静默跳过，发布路径不能绿灯放行
+      # disabledWithoutDocker 静默跳过，发布路径不能绿灯放行。
+      # 新增 @Testcontainers 测试时请同步这里的类名（或改为按注解动态收集）。
       - name: Verify integration tests actually ran
         run: |
           DIR=ragent-bootstrap/target/surefire-reports
