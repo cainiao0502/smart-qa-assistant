@@ -345,7 +345,11 @@ public class ChatServiceImpl implements ChatService {
         // 每次都弹窗会让用户觉得「批了也没用」；记忆范围刻意只限本次运行——
         // 下一次提问必须重新授权，避免一次同意变成长期放行。
         java.util.Set<String> approvedCallSignatures = java.util.concurrent.ConcurrentHashMap.newKeySet();
-        sink.onDisconnect(streamState::markDisconnected);
+        sink.onDisconnect(() -> {
+            // 断开即取消：不要等下一次心跳（≤10s）才把信号传给运行时
+            streamState.markDisconnected();
+            cancelSignal.set(true);
+        });
         List<ChatMessage> history = contextWindowManager.trimHistory(recentMessages, 2);
 
         ScheduledFuture<?> heartbeatFuture = sseHeartbeatExecutor.scheduleAtFixedRate(
@@ -496,6 +500,7 @@ public class ChatServiceImpl implements ChatService {
                             // 立刻撤销并返回不可用，不再阻塞等待超时
                             approvalRegistry.remove(approval.approvalId());
                             streamState.markDisconnected();
+                            cancelSignal.set(true);
                             return ApprovalOutcome.UNAVAILABLE;
                         }
                     } catch (RuntimeException ex) {
@@ -800,8 +805,11 @@ public class ChatServiceImpl implements ChatService {
 
         // 幂等分支：上一次进程已经保存过助手消息，只是没来得及写终态。
         // 此时直接补终态并返回既有回答——再跑一遍模型既浪费钱，也可能给出与已展示内容不同的答案。
+        // 但断线兜底也会用同一个 runId 落「部分答案」：只有主循环已收尾时才把它当最终答案。
         ChatMessage existingAnswer = chatMessageMapper.selectAssistantByRunId(runId);
-        if (existingAnswer != null) {
+        boolean existingAnswerIsFinal = existingAnswer != null
+                && (state == null || state.isLoopCompleted());
+        if (existingAnswerIsFinal) {
             String status = state == null || !StringUtils.hasText(state.getTerminalStatus())
                     ? "SUCCESS"
                     : state.getTerminalStatus();
@@ -861,12 +869,14 @@ public class ChatServiceImpl implements ChatService {
                 throw exception;
             }
 
+            boolean resumeStatusPersisted = false;
             try {
                 String answer = citationValidator.validateAndFix(
                         finalAnswerComposer.composeAnswer(orchestration.getFinalPrompt()),
                         orchestration.getReferences());
                 agentRunStore.completeRun(runId, orchestration.getRunStatus(), answer,
                         orchestration.getUsage());
+                resumeStatusPersisted = true;
                 memoryService.saveAssistantMessage(
                         request.getSessionId(),
                         request.primaryKbId(),
@@ -895,7 +905,11 @@ public class ChatServiceImpl implements ChatService {
                         .traceId(orchestration.getTraceId())
                         .build();
             } catch (RuntimeException exception) {
-                agentRunStore.completeRun(runId, "FAILED", null);
+                // 终态已经写入时不能再覆盖成 FAILED：否则 saveAssistantMessage 等后续失败
+                // 会把刚写好的 SUCCESS 与最终答案清空，run 既不可恢复也丢答案。
+                if (!resumeStatusPersisted) {
+                    agentRunStore.completeRun(runId, "FAILED", null);
+                }
                 throw exception;
             }
         } finally {
@@ -1212,16 +1226,24 @@ public class ChatServiceImpl implements ChatService {
         try {
             boolean hasPartialAnswer = StringUtils.hasText(partialAnswer);
             String fallbackStatus = hasPartialAnswer ? "PARTIAL" : "FAILED";
+            // 运行时已给出真实终态时以它为准：断线只影响推送，不应把 SUCCESS/CANCELLED 改写成 FAILED
+            String resolvedStatus = orchestration != null && StringUtils.hasText(orchestration.getRunStatus())
+                    ? orchestration.getRunStatus() : fallbackStatus;
             // 已有终态优先：断线时运行本身可能已经成功/部分成功/取消，
             // 不能用 FAILED 把真实结果覆盖掉（否则已完成的 run 既不可 resume 也丢了答案语义）。
-            com.nailinai.ragent.entity.AgentRunEntity current = agentRunStore.getRun(runId);
-            boolean alreadyTerminal = current != null && current.getStatus() != null
-                    && !"RUNNING".equalsIgnoreCase(current.getStatus());
+            boolean alreadyTerminal = false;
+            try {
+                com.nailinai.ragent.entity.AgentRunEntity current = agentRunStore.getRun(runId);
+                alreadyTerminal = current != null && current.getStatus() != null
+                        && !"RUNNING".equalsIgnoreCase(current.getStatus());
+            } catch (RuntimeException readFailure) {
+                // 读状态失败不能阻断收尾：退回无条件写入终态
+                log.warn("failed to read current status for runId={}, falling back to completeRun", runId, readFailure);
+            }
             if (!alreadyTerminal) {
-                agentRunStore.completeRun(runId, fallbackStatus, hasPartialAnswer ? partialAnswer : null);
+                agentRunStore.completeRun(runId, resolvedStatus, hasPartialAnswer ? partialAnswer : null);
             } else {
-                log.info("run {} already terminal ({}); keep status and only persist partial answer",
-                        runId, current.getStatus());
+                log.info("run {} already terminal; keep status and only persist partial answer", runId);
             }
 
             if (orchestration == null) {
@@ -1245,7 +1267,7 @@ public class ChatServiceImpl implements ChatService {
             if (!isClientDisconnect(exception)) {
                 send(sink, "run_status", Map.of(
                         "runId", orchestration.getRunId(),
-                        "status", fallbackStatus
+                        "status", resolvedStatus
                 ));
             }
         } catch (Exception cleanupException) {

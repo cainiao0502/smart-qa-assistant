@@ -1377,6 +1377,25 @@ public class AgentRuntimeService {
         return cancelSignal != null && cancelSignal.get();
     }
 
+    /** 幂等键落 agent_step.idempotency_key（VARCHAR(128)）：超长时用 SHA-256 前缀收敛。 */
+    private String boundedIdempotencyKey(String runId, int stepIndex, String callKey) {
+        String key = runId + ":" + stepIndex + ":" + callKey;
+        if (key.length() <= 120) {
+            return key;
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(callKey.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            return runId + ":" + stepIndex + ":" + hex.substring(0, 40);
+        } catch (Exception ex) {
+            return key.substring(0, 120);
+        }
+    }
+
     /**
      * 执行同一 Planner 决策轮返回的全部业务工具调用：
      * <ol>
@@ -1444,12 +1463,11 @@ public class AgentRuntimeService {
                 ToolExecutor executor = toolExecutorRegistry.getRequired(planned.toolName());
                 // 确定性幂等键：同一 run、同一步、同一调用在恢复前后必须得到同一个值，
                 // 否则恢复时无法用 agent_step.idempotency_key 判断该调用是否已完成。
-                // callId 缺失的协议用批次内序号兜底，同样稳定。
+                // 批次序号恒定参与：部分网关会给同一响应的多个调用复用同一个 callId。
                 int callOrdinal = preparedIndex++;
-                String callKey = StringUtils.hasText(planned.callId())
-                        ? planned.callId()
-                        : planned.toolName() + "#" + callOrdinal;
-                String idempotencyKey = initialRun.getRunId() + ":" + stepIndex + ":" + callKey;
+                String callKey = (StringUtils.hasText(planned.callId()) ? planned.callId() : planned.toolName())
+                        + "#" + callOrdinal;
+                String idempotencyKey = boundedIdempotencyKey(initialRun.getRunId(), stepIndex, callKey);
                 preparedCalls.add(PreparedToolCall.ready(planned, executor, idempotencyKey));
             } catch (Exception exception) {
                 preparedIndex++;

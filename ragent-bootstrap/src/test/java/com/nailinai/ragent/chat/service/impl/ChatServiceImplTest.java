@@ -303,7 +303,9 @@ class ChatServiceImplTest {
         AgentRunEntity run = buildRun("INTERRUPTED");
         when(agentRunStore.getRun("run-1")).thenReturn(run);
         when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
-        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(buildResumeState());
+        AgentRunState completedState = buildResumeState();
+        completedState.setLoopCompleted(true);
+        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(completedState);
         when(agentRunStore.getSteps("run-1")).thenReturn(List.of());
         when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
         ChatMessage saved = new ChatMessage();
@@ -321,6 +323,28 @@ class ChatServiceImplTest {
         verify(chatAgentOrchestrator, never()).resume(any(), any(), any(), any());
         verify(memoryService, never()).saveAssistantMessage(anyString(), any(), anyString(), anyString(), anyString(), anyString());
         verify(sessionExecutionGuard).release("sess-1");
+    }
+
+    @Test
+    @DisplayName("恢复：已有助手消息但主循环未收尾（断线的部分答案）时继续恢复，不当成最终答案")
+    void resumeWithPartialAnswer_shouldNotShortcut() {
+        AgentRunEntity run = buildRun("INTERRUPTED");
+        when(agentRunStore.getRun("run-1")).thenReturn(run);
+        when(memoryService.getSessionMessages("sess-1")).thenReturn(List.of());
+        when(agentRunStore.loadCheckpoint("run-1")).thenReturn(buildResumeState());
+        when(agentRunStore.getSteps("run-1")).thenReturn(List.of());
+        when(sessionExecutionGuard.tryAcquire(anyString())).thenReturn(true);
+        ChatMessage partial = new ChatMessage();
+        partial.setContent("断线时保存的半截回答");
+        when(chatMessageMapper.selectAssistantByRunId("run-1")).thenReturn(partial);
+        when(agentRunStore.markResumed("run-1")).thenReturn(true);
+        when(chatAgentOrchestrator.resume(any(), any(), any(), any())).thenReturn(buildOrchestration());
+        when(finalAnswerComposer.composeAnswer("final prompt")).thenReturn("最终回答");
+
+        ChatResponse response = service.resumeRun("run-1");
+
+        assertThat(response.getAnswer()).isEqualTo("最终回答");
+        verify(chatAgentOrchestrator).resume(any(), any(), any(), any());
     }
 
     @Test
