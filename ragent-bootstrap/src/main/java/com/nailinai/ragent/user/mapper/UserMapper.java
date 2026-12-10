@@ -39,9 +39,16 @@ public interface UserMapper {
      */
     @org.apache.ibatis.annotations.Update("""
             UPDATE t_user
-            SET failed_login_attempts = COALESCE(failed_login_attempts, 0) + 1,
-                locked_until = CASE WHEN COALESCE(failed_login_attempts, 0) + 1 >= #{maxAttempts}
-                                    THEN #{lockedUntil} ELSE locked_until END,
+            SET failed_login_attempts = CASE
+                    WHEN locked_until IS NOT NULL AND locked_until < CURRENT_TIMESTAMP THEN 1
+                    ELSE COALESCE(failed_login_attempts, 0) + 1
+                END,
+                locked_until = CASE
+                    WHEN locked_until IS NOT NULL AND locked_until < CURRENT_TIMESTAMP THEN NULL
+                    WHEN locked_until IS NOT NULL THEN locked_until
+                    WHEN COALESCE(failed_login_attempts, 0) + 1 >= #{maxAttempts} THEN #{lockedUntil}
+                    ELSE locked_until
+                END,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = #{id}
             """)

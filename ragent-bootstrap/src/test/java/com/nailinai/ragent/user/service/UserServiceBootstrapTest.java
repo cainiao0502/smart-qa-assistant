@@ -149,6 +149,22 @@ class UserServiceBootstrapTest {
     }
 
     @Test
+    @DisplayName("注册：口令按长度/字节上限/弱口令表/字符多样性校验")
+    void register_passwordPolicyBoundaries() {
+        // 24 个汉字 = 72 字节（3 种字符）：允许
+        service.validatePasswordPolicy("密".repeat(22) + "码令");
+        // 25 个汉字 = 75 字节：BCrypt 只处理前 72 字节，拒绝
+        assertThatThrownBy(() -> service.validatePasswordPolicy("密".repeat(23) + "码令"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.validatePasswordPolicy("password1234"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.validatePasswordPolicy("aaaaaaaaaaaa"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.validatePasswordPolicy("short"))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     @DisplayName("登录：账号锁定期间直接拒绝，不再校验口令或累计失败")
     void login_whenLocked_shouldRejectWithoutPasswordCheck() {
         User user = new User();

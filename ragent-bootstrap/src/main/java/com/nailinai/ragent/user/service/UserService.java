@@ -149,18 +149,16 @@ public class UserService {
             BCrypt.checkpw(request.getPassword(), DUMMY_HASH);
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
-        if (user.getLockedUntil() != null) {
-            if (user.getLockedUntil().isAfter(LocalDateTime.now())) {
-                throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录失败次数过多，账号已临时锁定，请稍后再试");
-            }
-            // 锁定已过期：先清零旧计数，否则下一次输错会立刻再次锁定
-            userMapper.resetLoginFailures(user.getId());
-        }
+        // 先校验口令、再区分锁定：锁定提示只对「口令正确」的用户出现，
+        // 不给攻击者提供「该用户名存在且已锁定」的枚举信号。
         if (!BCrypt.checkpw(request.getPassword(), user.getPasswordHash())) {
-            // 失败计数与锁定时间在同一条 UPDATE 中原子写入，多实例并发爆破也不会丢计数
+            // 失败计数与锁定时间在同一条 UPDATE 中原子写入；锁定期间不延长锁定
             userMapper.recordLoginFailure(user.getId(), lockoutMaxAttempts,
                     LocalDateTime.now().plusMinutes(lockoutMinutes));
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
+        }
+        if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now())) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录失败次数过多，账号已临时锁定，请稍后再试");
         }
         userMapper.resetLoginFailures(user.getId());
         StpUtil.login(user.getId());
@@ -192,8 +190,16 @@ public class UserService {
     }
 
     public void logout() {
+        // 先取 id 再登出：登出后 token 已失效，再取登录 id 必然抛 NotLoginException
+        // 并被全局异常处理器映射成 401（“登出成功却返回失败”）。
+        Long loginId = null;
+        try {
+            loginId = StpUtil.getLoginIdAsLong();
+        } catch (RuntimeException ignored) {
+            // 未登录时登出应保持幂等
+        }
         StpUtil.logout();
-        log.info("User logout: id={}", StpUtil.getLoginIdAsLong());
+        log.info("User logout: id={}", loginId);
     }
 
     public UserInfoResponse currentUser() {

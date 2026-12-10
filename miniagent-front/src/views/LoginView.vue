@@ -147,8 +147,8 @@ async function handleSubmit() {
     errorMessage.value = '用户名至少 3 个字符'
     return
   }
-  if (!form.password || form.password.length < 6) {
-    errorMessage.value = '密码至少 6 个字符'
+  if (!form.password || form.password.length < 12) {
+    errorMessage.value = '密码至少 12 个字符'
     return
   }
 
