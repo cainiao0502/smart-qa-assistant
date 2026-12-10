@@ -272,7 +272,7 @@ public class ModelRouter implements ChatClient {
      * 也会让同一供应商下的不同模型互相牵连。</p>
      */
     private String healthKey(ChatClient candidate) {
-        return "chat:" + candidate.name() + ":" + candidate.model();
+        return ModelHealthStore.chatKey(candidate.name(), candidate.model());
     }
 
     private void recordCircuitSkip(String provider) {

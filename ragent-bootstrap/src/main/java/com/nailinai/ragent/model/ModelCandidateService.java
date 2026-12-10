@@ -218,7 +218,7 @@ public class ModelCandidateService {
                         .provider(row.getProvider())
                         .model(row.getModel())
                         .enabled(row.getEnabled())
-                        .circuitState(healthStore.getState(row.getProvider()).name())
+                        .circuitState(healthStore.getState(ModelHealthStore.chatKey(row.getProvider(), row.getModel())).name())
                         .build())
                 .toList();
         return ModelHealthResponse.builder().source("db").items(items).build();
@@ -378,7 +378,7 @@ public class ModelCandidateService {
                 .provider(candidate.getProvider())
                 .model(candidate.getModel())
                 .enabled(true)
-                .circuitState(healthStore.getState(candidate.getProvider()).name())
+                .circuitState(healthStore.getState(ModelHealthStore.chatKey(candidate.getProvider(), candidate.getModel())).name())
                 .build();
     }
 

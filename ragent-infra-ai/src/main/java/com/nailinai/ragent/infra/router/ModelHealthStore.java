@@ -28,6 +28,20 @@ public class ModelHealthStore {
         this.openDuration = openDuration == null ? DEFAULT_OPEN_DURATION : openDuration;
     }
 
+    /**
+     * 熔断键：能力 + 供应商 + 模型。
+     *
+     * <p>集中在这里构造，避免路由器与管理端各拼一套字符串导致状态查不到
+     * （键改名后管理端曾一直显示 CLOSED）。</p>
+     */
+    public static String chatKey(String provider, String model) {
+        return "chat:" + provider + ":" + model;
+    }
+
+    public static String embeddingKey(String provider, String model) {
+        return "embedding:" + provider + ":" + model;
+    }
+
     public boolean allowCall(String provider) {
         HealthState state = states.computeIfAbsent(provider, k -> new HealthState());
         synchronized (state) {

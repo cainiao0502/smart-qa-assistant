@@ -35,6 +35,27 @@ public class EmbeddingRouter implements EmbeddingClient {
         this.candidates = List.copyOf(candidates);
         this.healthStore = healthStore;
         this.telemetry = telemetry;
+        warnIfMixedVectorSpaces();
+    }
+
+    /** 启动时提示候选跨模型：它们不会互为备份，避免运维误以为有容灾。 */
+    private void warnIfMixedVectorSpaces() {
+        if (candidates.size() < 2) {
+            return;
+        }
+        String first = candidates.get(0).model();
+        if (!org.springframework.util.StringUtils.hasText(first)) {
+            return;
+        }
+        List<String> others = candidates.stream()
+                .skip(1)
+                .map(EmbeddingClient::model)
+                .filter(model -> !java.util.Objects.equals(first, model))
+                .toList();
+        if (!others.isEmpty()) {
+            log.warn("Embedding candidates span multiple models {} (first={}). Only candidates sharing the first "
+                    + "model's vector space will be used or failed over; the others are ignored.", others, first);
+        }
     }
 
     @Override
@@ -129,11 +150,24 @@ public class EmbeddingRouter implements EmbeddingClient {
      * 检索相似度变成无意义的跨模型数值，且同一知识库会被写入两种向量。宁可失败也不切换。</p>
      */
     private String expectedVectorSpace() {
-        return candidates.isEmpty() ? null : candidates.get(0).model();
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        String model = candidates.get(0).model();
+        if (!org.springframework.util.StringUtils.hasText(model)) {
+            // 配置不完整时保守处理：不做故障转移，而不是「未知即放行」
+            log.error("First embedding candidate has no model id; cross-model failover stays disabled");
+            return null;
+        }
+        return model;
     }
 
     private boolean sameVectorSpace(EmbeddingClient candidate, String expected) {
-        if (expected == null || java.util.Objects.equals(expected, candidate.model())) {
+        if (expected == null) {
+            // 向量空间未知：只允许首候选
+            return candidate == candidates.get(0);
+        }
+        if (java.util.Objects.equals(expected, candidate.model())) {
             return true;
         }
         log.error("Skip embedding provider {}: model {} does not share the vector space of {} "
@@ -144,7 +178,7 @@ public class EmbeddingRouter implements EmbeddingClient {
 
     /** 熔断键：能力 + 供应商 + 模型，避免与 chat 或其他模型共享熔断状态。 */
     private String healthKey(EmbeddingClient candidate) {
-        return "embedding:" + candidate.name() + ":" + candidate.model();
+        return ModelHealthStore.embeddingKey(candidate.name(), candidate.model());
     }
 
     private void recordCircuitSkip(String provider) {

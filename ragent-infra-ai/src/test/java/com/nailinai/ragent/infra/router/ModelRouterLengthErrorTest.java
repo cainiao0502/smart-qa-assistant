@@ -32,7 +32,9 @@ class ModelRouterLengthErrorTest {
         first = mock(ChatClient.class);
         second = mock(ChatClient.class);
         when(first.name()).thenReturn("provider-a");
+        when(first.model()).thenReturn("model-a");
         when(second.name()).thenReturn("provider-b");
+        when(second.model()).thenReturn("model-b");
         healthStore = new ModelHealthStore();
         router = new ModelRouter(List.of(first, second), healthStore);
     }
@@ -47,7 +49,7 @@ class ModelRouterLengthErrorTest {
                 .isInstanceOf(LlmRequestTooLongException.class);
 
         verify(second, never()).chat(any(LlmRequest.class));
-        assertThat(healthStore.getState("provider-a")).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
+        assertThat(healthStore.getState(ModelHealthStore.chatKey("provider-a", "model-a"))).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
     }
 
     @Test
@@ -64,7 +66,7 @@ class ModelRouterLengthErrorTest {
 
         verify(consumer).onError(any(LlmRequestTooLongException.class));
         verify(second, never()).streamChat(any(LlmRequest.class), any(StreamCallback.class));
-        assertThat(healthStore.getState("provider-a")).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
+        assertThat(healthStore.getState(ModelHealthStore.chatKey("provider-a", "model-a"))).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
     }
 
     @Test
@@ -77,6 +79,6 @@ class ModelRouterLengthErrorTest {
 
         assertThat(response.content()).isEqualTo("ok");
         verify(second).chat(any(LlmRequest.class));
-        assertThat(healthStore.getState("provider-a")).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
+        assertThat(healthStore.getState(ModelHealthStore.chatKey("provider-a", "model-a"))).isEqualTo(ModelHealthStore.CircuitState.CLOSED);
     }
 }

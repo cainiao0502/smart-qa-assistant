@@ -151,13 +151,17 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         StreamCallback trackedCallback = new StreamCallback() {
             @Override
             public void onReasoning(String delta) {
-                anyEmitted.set(true);
+                if (StringUtils.hasText(delta)) {
+                    anyEmitted.set(true);
+                }
                 callback.onReasoning(delta);
             }
 
             @Override
             public void onContent(String delta) {
-                anyEmitted.set(true);
+                if (StringUtils.hasText(delta)) {
+                    anyEmitted.set(true);
+                }
                 callback.onContent(delta);
             }
 
@@ -641,7 +645,9 @@ public abstract class AbstractOpenAIStyleChatClient implements ChatClient {
         }
         String trimmed = value.trim();
         try {
-            return Math.max(0L, Long.parseLong(trimmed) * 1000L);
+            // 封顶 1 天：避免异常大值在 *1000 时溢出成负数而被忽略
+            long seconds = Math.max(0L, Long.parseLong(trimmed));
+            return Math.min(seconds, 86_400L) * 1000L;
         } catch (NumberFormatException ignored) {
             // 可能是 HTTP 日期
         }
