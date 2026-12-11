@@ -103,7 +103,6 @@
               :tone="detail.customized ? 'success' : 'neutral'"
               :label="detail.customized ? `已自定义 v${detail.activeVersion}` : '使用默认模板'"
             />
-            <StatusBadge v-if="dirty" tone="warning" :dot="false" label="未发布修改" />
           </div>
         </header>
 

@@ -62,22 +62,13 @@
         <template #icon>
           <Icon name="folder" :size="20" />
         </template>
-        <template #action>
+        <template v-if="knowledgeBases.length" #action>
           <Button
-            v-if="knowledgeBases.length"
             variant="ghost"
             size="sm"
             @click="resetFilters"
           >
             清空筛选
-          </Button>
-          <Button
-            v-else
-            variant="primary"
-            size="sm"
-            @click="createOpen = true"
-          >
-            新建知识库
           </Button>
         </template>
       </EmptyState>
@@ -108,7 +99,7 @@
               tone="warning"
               :title="`${row.zeroChunkDocumentCount} 篇已索引文档切片为 0`"
             />
-            <span class="kb-card__menu" @click.stop @keydown.stop>
+            <span v-if="menuItems(row).length" class="kb-card__menu" @click.stop @keydown.stop>
               <KebabMenu
                 :items="menuItems(row)"
                 label="知识库操作"
@@ -131,11 +122,6 @@
             <span class="kb-card__date">{{ formatDate(row.createdAt) }}</span>
           </footer>
         </article>
-
-        <button type="button" class="kb-card kb-card--new" @click="createOpen = true">
-          <Icon name="plus" :size="18" />
-          <span>新建知识库</span>
-        </button>
       </div>
     </div>
 
@@ -208,11 +194,11 @@ const totalChunks = computed(() => {
 
 const summaryLine = computed(() => {
   if (loading.value && !knowledgeBases.value.length) return '正在读取知识库…'
-  return `共 ${knowledgeBases.value.length} 个知识库 · ${formatNumber(totalDocuments.value)} 份文档 · ${formatNumber(totalChunks.value)} 个切片`
+  return `${formatNumber(totalDocuments.value)} 份文档 · ${formatNumber(totalChunks.value)} 个切片`
 })
 
 function menuItems(kb) {
-  const items = [{ key: 'view', label: '查看文档' }]
+  const items = []
   if (kb.role === 'OWNER') {
     items.push({ key: 'share', label: '成员权限' })
   }
@@ -241,10 +227,6 @@ function resetFilters() {
 }
 
 async function handleMenu(command, kb) {
-  if (command === 'view') {
-    goToDocuments(kb)
-    return
-  }
   if (command === 'share') {
     shareTarget.value = kb
     shareOpen.value = true
@@ -441,25 +423,6 @@ onMounted(load)
 
 .kb-card__date {
   flex: none;
-}
-
-.kb-card--new {
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 164px;
-  border-style: dashed;
-  border-color: var(--stroke-default);
-  background: transparent;
-  color: var(--content-muted);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-}
-
-.kb-card--new:hover {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--stroke-default));
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .kb-card.is-skeleton {

@@ -57,10 +57,10 @@
               <button
                 type="button"
                 class="debug-chunk__doc"
-                :title="`打开文档：${chunk.documentName || '#' + chunk.docId}`"
+                :title="`打开文档：${chunk.documentName || '未命名文档'}`"
                 @click="$emit('open-chunk', chunk)"
               >
-                {{ chunk.documentName || `文档 #${chunk.docId}` }}
+                {{ chunk.documentName || '未命名文档' }}
               </button>
               <span class="debug-chunk__idx mono">片段 #{{ chunk.chunkIndex }}</span>
               <Chip v-if="chunk.score !== null && chunk.score !== undefined" tone="success">

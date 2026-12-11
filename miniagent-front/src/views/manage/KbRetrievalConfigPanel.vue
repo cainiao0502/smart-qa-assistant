@@ -67,7 +67,6 @@
               <span class="retrieval-status__text">
                 共 {{ fields.length }} 项 · 未覆盖字段继承全局（app.rag.*）；请求显式 topK / scoreThreshold 仍会优先。
               </span>
-              <Chip v-if="dirty" tone="warning">有未保存修改</Chip>
             </div>
             <span v-if="config.overrides?.updatedAt" class="retrieval-status__time">
               上次更新 {{ formatDate(config.overrides.updatedAt, { withTime: true }) }}

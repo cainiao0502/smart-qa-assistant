@@ -150,7 +150,6 @@
               >
                 吊销
               </Button>
-              <span v-else class="key-revoked-tag">已吊销</span>
             </template>
 
             <template #empty>
@@ -167,7 +166,7 @@
         </header>
         <div class="settings-section__content settings-section__content--wide">
           <div class="memory-toolbar">
-            <span class="memory-count">共 {{ memories.length }} 条记忆</span>
+            <span v-if="memories.length" class="memory-count">共 {{ memories.length }} 条记忆</span>
             <IconButton label="刷新长期记忆" :disabled="memoriesLoading" @click="loadMemories">
               <Icon name="refresh" :size="15" />
             </IconButton>
@@ -245,7 +244,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiKeyApi, authApi, memoryApi } from '@/api'
-import packageInfo from '../../package.json'
 import { confirm } from '@/composables/useConfirm'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
@@ -316,15 +314,12 @@ const profileItems = computed(() => {
   const user = profile.value
   if (!user) return []
   return [
-    { label: '用户 ID', value: user.userId ?? '—', mono: true },
-    { label: '用户名', value: user.username || '—' },
-    { label: '角色', value: user.role === 'admin' ? '管理员' : '普通用户' }
+    { label: '用户 ID', value: user.userId ?? '—', mono: true }
   ]
 })
 
 const aboutItems = [
   { label: '产品', value: 'Ragent · 智能知识助手' },
-  { label: '版本', value: packageInfo.version || '—', mono: true },
   { label: '技术栈', value: 'Vue 3 · Spring Boot · PostgreSQL + pgvector' }
 ]
 
@@ -630,11 +625,6 @@ onMounted(() => {
 }
 
 .key-prefix {
-  color: var(--content-muted);
-  font-size: var(--text-xs);
-}
-
-.key-revoked-tag {
   color: var(--content-muted);
   font-size: var(--text-xs);
 }

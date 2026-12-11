@@ -74,7 +74,7 @@
               v-model="form.password"
               type="password"
               class="field-input"
-              placeholder="6-128 位"
+              placeholder="12-72 位"
               :autocomplete="isLogin ? 'current-password' : 'new-password'"
               :aria-invalid="Boolean(errorMessage)"
               :aria-describedby="errorMessage ? 'auth-error' : undefined"
@@ -149,6 +149,10 @@ async function handleSubmit() {
   }
   if (!form.password || form.password.length < 12) {
     errorMessage.value = '密码至少 12 个字符'
+    return
+  }
+  if (form.password.length > 72) {
+    errorMessage.value = '密码最多 72 个字符'
     return
   }
 

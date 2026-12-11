@@ -25,7 +25,6 @@
           <span class="form-line__label">启用</span>
           <div class="form-line__control">
             <Switch v-model="form.enabled" label="启用 MCP 服务" />
-            <span>{{ form.enabled ? '已启用' : '已禁用' }}</span>
           </div>
         </div>
         <label class="form-field">

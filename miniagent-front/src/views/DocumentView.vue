@@ -279,7 +279,7 @@ const filteredDocuments = computed(() => {
 
 const summaryLine = computed(() => {
   const chunks = documents.value.reduce((sum, doc) => sum + Number(doc.chunkCount || 0), 0)
-  return `共 ${documents.value.length} 份文档 · ${formatNumber(chunks)} 个切片`
+  return `${formatNumber(chunks)} 个切片`
 })
 
 const {
@@ -355,7 +355,6 @@ async function refreshDocuments() {
 
 function menuItems(doc) {
   return [
-    { key: 'view', label: '查看详情' },
     {
       key: 'reindex',
       label: isIndexAnomaly(doc) ? '重建索引' : '重新索引',
@@ -366,10 +365,6 @@ function menuItems(doc) {
 }
 
 async function handleMenu(command, doc) {
-  if (command === 'view') {
-    openDetail(doc)
-    return
-  }
   if (command === 'reindex') {
     await handleIndex(doc)
     return

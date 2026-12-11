@@ -2,7 +2,7 @@
   <section class="approval-card" :class="`is-${statusKey}`">
     <p class="visually-hidden" role="alert">{{ alertMessage }}</p>
     <header class="approval-head">
-      <span class="approval-badge">需要授权</span>
+      <span v-if="approval.status === 'PENDING' || approval.status === 'SUBMITTING'" class="approval-badge">需要授权</span>
       <strong class="approval-name">{{ approval.displayName || approval.toolName }}</strong>
       <span v-if="approval.source" class="approval-source">{{ approval.source }}</span>
     </header>

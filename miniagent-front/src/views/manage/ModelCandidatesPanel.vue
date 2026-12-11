@@ -195,7 +195,6 @@
         <div v-if="editingId" class="form-clear">
           <div class="form-clear__copy">
             <span>清除当前密钥</span>
-            <small>保存后该候选无 key，重载时会跳过。</small>
           </div>
           <Switch v-model="form.clearApiKey" label="清除当前密钥" />
         </div>
@@ -217,7 +216,6 @@
             <span class="form-label">启用</span>
             <div class="form-switch-line">
               <Switch v-model="form.enabled" label="启用候选" />
-              <span>{{ form.enabled ? '启用' : '停用' }}</span>
             </div>
           </div>
         </div>
@@ -709,11 +707,6 @@ onMounted(loadData)
 .form-clear__copy span {
   color: var(--content-primary);
   font-size: var(--text-base);
-}
-
-.form-clear__copy small {
-  color: var(--content-muted);
-  font-size: var(--text-xs);
 }
 
 .form-warning {

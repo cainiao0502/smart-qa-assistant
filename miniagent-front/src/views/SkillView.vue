@@ -460,7 +460,6 @@ const detailMetaItems = computed(() => {
   const detail = skillDetail.value
   if (!detail) return []
   const items = [
-    { label: '来源', value: detail.sourcePath || '—' },
     { label: 'Tool Name', value: detail.toolName || '—', mono: true },
     { label: 'Executor', value: detail.executorType || '—', mono: true }
   ]

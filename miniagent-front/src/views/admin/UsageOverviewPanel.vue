@@ -44,13 +44,13 @@
             :points="data.series"
             :days="rangeDays"
             :total="data.overview.runs || 0"
+            :caption="`${rangeDays} 天`"
             title="每日运行量"
           />
 
           <section class="feedback-panel">
             <header class="feedback-panel__head">
               <h2>回答反馈</h2>
-              <span>好评率 {{ percent(data.overview.positiveRate) }}</span>
             </header>
 
             <ProgressBar
@@ -195,7 +195,6 @@ const cards = computed(() => {
       key: 'success',
       label: '成功率',
       value: percent(overview.successRate),
-      hint: '完成 / 全部运行',
       tone: (overview.successRate || 0) >= 0.95 ? 'success' : 'accent'
     },
     {
@@ -233,8 +232,7 @@ const feedbackItems = computed(() => {
   const overview = data.value?.overview || {}
   return [
     { label: '平均耗时', value: formatMs(overview.avgDurationMs), mono: true },
-    { label: 'P95 耗时', value: formatMs(overview.p95DurationMs), mono: true },
-    { label: '失败运行', value: overview.failed || 0, mono: true }
+    { label: 'P95 耗时', value: formatMs(overview.p95DurationMs), mono: true }
   ]
 })
 

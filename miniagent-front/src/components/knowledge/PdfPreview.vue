@@ -14,7 +14,7 @@
         下一页
       </Button>
       <span class="pdf-spacer"></span>
-      <Button variant="ghost" size="sm" :disabled="loading" @click="load">重新加载</Button>
+      <Button v-if="!error" variant="ghost" size="sm" :disabled="loading" @click="load">重新加载</Button>
     </div>
 
     <div v-if="error" class="pdf-state">
