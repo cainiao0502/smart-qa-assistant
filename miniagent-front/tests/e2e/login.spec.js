@@ -10,7 +10,7 @@ test('登录页：单卡、校验、模式切换与主题', async ({ page }) => 
   await page.locator('.field-input').first().fill('ab')
   await page.locator('.field-input').nth(1).fill('123456')
   await page.locator('.submit-btn').click()
-  await expect(page.locator('.form-error')).toContainText('用户名至少 3 个字符')
+  await expect(page.locator('.form-error')).toContainText('用户名需为 3–64 位字母、数字或下划线')
 
   await page.getByRole('button', { name: '去注册' }).click()
   await expect(page.getByRole('heading', { name: '创建账号' })).toBeVisible()
@@ -27,7 +27,7 @@ test('未登录深链保留回跳目标，登录后返回原页面', async ({ pa
   ))
 
   await page.locator('.field-input').first().fill('e2e_user')
-  await page.locator('.field-input').nth(1).fill('password123')
+  await page.locator('.field-input').nth(1).fill('password1234')
   await page.locator('.submit-btn').click()
 
   await expect(page).toHaveURL(/\/knowledge$/)
