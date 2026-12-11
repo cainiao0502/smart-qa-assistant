@@ -60,8 +60,8 @@
                 type="password"
                 class="field-input"
                 name="password"
-                placeholder="12-128 位"
-                maxlength="128"
+                :placeholder="isLogin ? '6-128 位' : '8-72 位'"
+                :maxlength="isLogin ? 128 : 72"
                 :autocomplete="isLogin ? 'current-password' : 'new-password'"
                 required
                 :aria-invalid="errorField === 'password'"
@@ -69,7 +69,7 @@
                 @input="clearFieldError('password')"
               />
               <p v-if="!isLogin" id="auth-password-hint" class="field-hint">
-                12–128 个字符
+                8–72 个字符
               </p>
             </div>
 
@@ -167,8 +167,9 @@ async function handleSubmit() {
     focusField('username')
     return
   }
-  if (form.password.length < 12 || form.password.length > 128) {
-    errorMessage.value = '密码需为 12–128 个字符'
+  if (form.password.length < (isLogin.value ? 6 : 8)
+      || form.password.length > (isLogin.value ? 128 : 72)) {
+    errorMessage.value = isLogin.value ? '密码需为 6–128 个字符' : '密码需为 8–72 个字符'
     errorField.value = 'password'
     focusField('password')
     return
