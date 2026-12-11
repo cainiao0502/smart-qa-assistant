@@ -19,7 +19,8 @@ public class EmbeddingRouter implements EmbeddingClient {
 
     private static final Logger log = LoggerFactory.getLogger(EmbeddingRouter.class);
 
-    private final List<EmbeddingClient> candidates;
+    /** 运行时热替换：管理端保存后与新候选原子切换，进行中的请求继续用旧快照。 */
+    private volatile List<EmbeddingClient> candidates;
     private final ModelHealthStore healthStore;
     private final GenAiTelemetry telemetry;
 
@@ -36,6 +37,22 @@ public class EmbeddingRouter implements EmbeddingClient {
         this.healthStore = healthStore;
         this.telemetry = telemetry;
         warnIfMixedVectorSpaces();
+    }
+
+    /**
+     * 原子替换候选列表。空列表被拒绝：Embedding 是入库/检索的硬依赖，
+     * 没有候选时宁可保留旧路由并报错，也不要让运行时变成“静默不可用”。
+     */
+    public void reloadCandidates(List<EmbeddingClient> newCandidates) {
+        Assert.notNull(newCandidates, "embedding candidates must not be null");
+        Assert.notEmpty(newCandidates, "embedding candidates must not be empty");
+        this.candidates = List.copyOf(newCandidates);
+        warnIfMixedVectorSpaces();
+    }
+
+    /** 当前生效候选数量（健康检查与测试用）。 */
+    public int candidateCount() {
+        return candidates.size();
     }
 
     /** 启动时提示候选跨模型：它们不会互为备份，避免运维误以为有容灾。 */

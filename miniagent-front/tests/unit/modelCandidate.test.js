@@ -53,4 +53,46 @@ describe('modelCandidate utils', () => {
     })
     expect(form).toMatchObject({ role: 'utility', provider: 'p', apiKey: '', clearApiKey: false })
   })
+
+  it('文本模型默认 OpenAI / CHAT，payload 带协议与能力', () => {
+    const payload = buildCandidatePayload(baseForm)
+    expect(payload.protocol).toBe('OPENAI')
+    expect(payload.capability).toBe('CHAT')
+    expect(payload).not.toHaveProperty('dimension')
+  })
+
+  it('Anthropic 文本模型保留协议', () => {
+    const payload = buildCandidatePayload({ ...baseForm, protocol: 'ANTHROPIC' })
+    expect(payload.protocol).toBe('ANTHROPIC')
+    expect(payload.capability).toBe('CHAT')
+  })
+
+  it('向量模型固定 embedding + OpenAI + 维度，忽略表单里的 role/protocol', () => {
+    const payload = buildCandidatePayload({
+      ...baseForm,
+      capability: 'EMBEDDING',
+      role: 'primary',
+      protocol: 'ANTHROPIC',
+      dimension: 1024
+    })
+    expect(payload).toMatchObject({
+      role: 'embedding',
+      protocol: 'OPENAI',
+      capability: 'EMBEDDING',
+      dimension: 1024
+    })
+  })
+
+  it('编辑向量模型时可回填协议 / 能力 / 维度', () => {
+    const form = candidateToForm({
+      id: 2, role: 'embedding', provider: 'p', baseUrl: 'u', model: 'e',
+      protocol: 'OPENAI', capability: 'EMBEDDING', dimension: 1024, enabled: true
+    })
+    expect(form).toMatchObject({
+      role: 'embedding',
+      protocol: 'OPENAI',
+      capability: 'EMBEDDING',
+      dimension: 1024
+    })
+  })
 })

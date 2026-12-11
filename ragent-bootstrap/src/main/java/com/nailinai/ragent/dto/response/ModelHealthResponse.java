@@ -20,6 +20,9 @@ public class ModelHealthResponse {
         private String role;
         private String provider;
         private String model;
+        private String protocol;
+        private String capability;
+        private Integer dimension;
         private Boolean enabled;
         private String circuitState;
     }

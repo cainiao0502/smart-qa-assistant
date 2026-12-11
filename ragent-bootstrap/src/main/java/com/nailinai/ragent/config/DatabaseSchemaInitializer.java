@@ -192,6 +192,8 @@ public class DatabaseSchemaInitializer {
                         END IF;
                     END $$;
                     """);
+            // 服务化可见性开关：普通用户是否可以检索该知识库（默认关闭）
+            jdbcTemplate.execute("ALTER TABLE knowledge_base ADD COLUMN IF NOT EXISTS user_retrievable BOOLEAN NOT NULL DEFAULT FALSE");
             jdbcTemplate.execute("""
                     DO $$
                     BEGIN

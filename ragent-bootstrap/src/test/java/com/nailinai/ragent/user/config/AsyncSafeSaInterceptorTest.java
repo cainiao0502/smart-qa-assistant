@@ -68,4 +68,27 @@ class AsyncSafeSaInterceptorTest {
         assertThat(AsyncSafeSaInterceptor.isAdminOnlyPath("/api/kb/1/documents/upload")).isFalse();
         assertThat(AsyncSafeSaInterceptor.isAdminOnlyPath("/api/documents/1/index")).isFalse();
     }
+
+    @Test
+    @DisplayName("服务化权限：知识库/文档写操作与 API Key 全部要求 admin，读操作放行")
+    void serviceModeWriteEndpointsRequireAdmin() {
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb", "GET")).isFalse();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb/1/documents", "GET")).isFalse();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/documents/1/file", "GET")).isFalse();
+
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb", "POST")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb/1", "DELETE")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb/1/visibility", "PUT")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb/1/members", "POST")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/kb/1/documents/upload", "POST")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/documents/1/index", "POST")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/documents/1", "DELETE")).isTrue();
+
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/api-keys", "GET")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/api-keys", "POST")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/api-keys/1", "DELETE")).isTrue();
+
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/chat/stream", "POST")).isFalse();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/memory", "GET")).isFalse();
+    }
 }

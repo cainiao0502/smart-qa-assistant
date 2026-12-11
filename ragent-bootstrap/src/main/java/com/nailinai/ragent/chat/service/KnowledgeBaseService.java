@@ -15,6 +15,9 @@ public interface KnowledgeBaseService {
 
     void delete(Long kbId);
 
+    /** 管理员开关：普通用户是否可检索该知识库。 */
+    void updateVisibility(Long kbId, boolean userRetrievable);
+
     /** 成员列表（owner 排在最前），读权限即可查看。 */
     List<KbMemberResponse> listMembers(Long kbId);
 

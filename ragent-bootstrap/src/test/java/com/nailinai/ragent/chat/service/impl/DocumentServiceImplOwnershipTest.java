@@ -13,6 +13,7 @@ import com.nailinai.ragent.kb.KnowledgeBaseAccessService;
 import com.nailinai.ragent.mapper.KbMemberMapper;
 import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import com.nailinai.ragent.user.mapper.UserMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -65,6 +66,9 @@ class DocumentServiceImplOwnershipTest {
     @Mock
     private KbMemberMapper kbMemberMapper;
 
+    @Mock
+    private UserMapper userMapper;
+
     @AfterEach
     void clearUserContext() {
         // UserIdHolder 是 ThreadLocal，测试间必须清理，否则串号
@@ -73,7 +77,7 @@ class DocumentServiceImplOwnershipTest {
 
     private DocumentServiceImpl newService() {
         return new DocumentServiceImpl(fileStorageService, documentMapper, documentChunkMapper,
-                documentTaskMapper, new KnowledgeBaseAccessService(knowledgeBaseMapper, kbMemberMapper));
+                documentTaskMapper, new KnowledgeBaseAccessService(knowledgeBaseMapper, kbMemberMapper, userMapper));
     }
 
     private Document documentInKb() {

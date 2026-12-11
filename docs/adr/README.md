@@ -16,6 +16,7 @@
 | [0009](0009-prompt-template-config.md) | Prompt 模板入库，classpath/内置默认兜底 | 只模板化安全子集；读穿缓存 + 短 TTL 负缓存；多实例最多一个 TTL 旧值 |
 | [0010](0010-per-kb-retrieval-config.md) | 每知识库检索配置，请求 > KB > 全局 | 只开放可安全按库调整的旋钮；读穿缓存；不按库改融合模式/权重 |
 | [0011](0011-db-model-candidates.md) | 模型候选入库，AES-GCM + 显式热重载 | 只管理 Chat 模型；缺 secret fail-closed；写操作不自动生效 |
+| [0012](0012-admin-model-provider.md) | 管理员统一模型供应商，文本 + 向量，保存即热重载 | 向量维度固定 1024；普通用户只消费；KB 可见性按库开关 |
 
 ## 新增 ADR 的约定
 

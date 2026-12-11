@@ -77,6 +77,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         knowledgeBase.setName(request.getName());
         knowledgeBase.setDescription(request.getDescription());
         knowledgeBase.setOwnerUserId(userId);
+        knowledgeBase.setUserRetrievable(false);
         knowledgeBaseMapper.insert(knowledgeBase);
         return toResponse(knowledgeBase, KbRole.OWNER);
     }
@@ -96,7 +97,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Transactional
     public void delete(Long kbId) {
         Long userId = UserContext.currentUserId();
-        // 删库是 owner 专属操作：editor 能写文档但不能删除整个知识库
+        // 删库是 owner 专属操作：editor 能写文档但不能删除整个知识库；管理员可管理所有库
         accessService.requireOwner(kbId, userId);
 
         documentMapper.selectByKbId(kbId)
@@ -108,6 +109,21 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
         knowledgeBaseMapper.deleteById(kbId);
         if (auditService != null) {
             auditService.record("kb.delete", "knowledge_base", String.valueOf(kbId), "SUCCESS", null);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void updateVisibility(Long kbId, boolean userRetrievable) {
+        Long userId = UserContext.currentUserId();
+        accessService.requireOwner(kbId, userId);
+        int updated = knowledgeBaseMapper.updateUserRetrievable(kbId, userRetrievable);
+        if (updated == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "knowledge base not found");
+        }
+        if (auditService != null) {
+            auditService.record("kb.visibility", "knowledge_base", String.valueOf(kbId), "SUCCESS",
+                    java.util.Map.of("userRetrievable", userRetrievable));
         }
     }
 
@@ -201,6 +217,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
                 .createdAt(knowledgeBase.getCreatedAt())
                 .role(role == null ? null : role.name())
                 .ownerUserId(knowledgeBase.getOwnerUserId())
+                .userRetrievable(Boolean.TRUE.equals(knowledgeBase.getUserRetrievable()))
                 .build();
     }
 }

@@ -241,12 +241,18 @@ Content-Type: application/json
 
 ## 2. 知识库 `/api/kb`
 
+> 服务化部署下知识库由管理员统一运营：创建 / 改名 / 删除 / 上传文档 / 成员管理
+> 仅 **admin** 可调用；普通用户只能读取与检索被管理员打开「普通用户可检索」开关的库。
+> 已保留 OWNER/EDITOR/VIEWER 规则给管理端与后续“内部员工 RAG”扩展。
+
 ### 2.1 创建知识库
 
 ```
 POST /api/kb
 Content-Type: application/json
 ```
+
+> 仅管理员。
 
 **请求体：**
 
@@ -272,10 +278,14 @@ GET /api/kb
     "createdAt": "2025-01-01T00:00:00",
     "updatedAt": "2025-01-01T00:00:00",
     "role": "OWNER",
-    "ownerUserId": 1
+    "ownerUserId": 1,
+    "userRetrievable": false
   }
 ]
 ```
+
+普通用户的列表只包含自己可读的库：管理员打开 `userRetrievable` 的库、自己拥有的库、
+以及被分享的库。管理员列表返回全部库。`role` 为 `VIEWER` 表示只读。
 
 ### 2.3 删除知识库
 
@@ -283,7 +293,7 @@ GET /api/kb
 DELETE /api/kb/{kbId}
 ```
 
-仅 `owner` 可删除；`editor` 可写文档但不能删库。
+仅管理员可删除。管理端仍保留 owner/editor 规则；普通用户不再有删库入口。
 
 ### 2.4 成员列表
 
@@ -321,10 +331,26 @@ Content-Type: application/json
 DELETE /api/kb/{kbId}/members/{userId}
 ```
 
-仅 owner 可操作。
+仅管理员可操作。
 
-> **权限矩阵**：OWNER（读/写/管理成员/删库）、EDITOR（读/写）、VIEWER（只读）。
-> 无任何角色访问统一返回 404（不暴露知识库存在）；VIEWER 尝试写操作返回 `FORBIDDEN`。
+### 2.7 普通用户可见性开关
+
+```
+PUT /api/kb/{kbId}/visibility
+Authorization: Bearer <admin-token>
+Content-Type: application/json
+
+{ "userRetrievable": true }
+```
+
+仅管理员可调用。打开后，普通用户在知识库列表中能看到该库，并在聊天检索时命中；
+关闭后普通用户既不可见也不可检索（管理员不受影响）。
+
+> **权限矩阵**：
+> - **管理员**：全部知识库的读 / 写 / 管理成员 / 删库 / 可见性开关；
+> - **普通用户**：读取 `userRetrievable=true` 的库（角色按 VIEWER），以及自己拥有/被分享的库；
+> - 写操作（创建、上传、重建索引、删除、成员管理、可见性）统一要求管理员。
+> 无权限访问返回 404（不暴露知识库存在）；只读用户尝试写返回 `FORBIDDEN`。
 
 ---
 
@@ -758,7 +784,7 @@ GET /api/me/usage?from=...&to=...
 
 ## 11. API Key `/api/api-keys`
 
-> 需 sa-token 登录（`Authorization: Bearer <token>`）。原始 key **只在创建响应返回一次**，
+> 仅管理员可用（服务化部署下普通用户不开放程序化接入）。原始 key **只在创建响应返回一次**，
 > 服务端只保存 SHA-256；后续列表只返回 `keyPrefix`。
 
 ### 11.1 创建
@@ -1125,11 +1151,16 @@ curl -s -X DELETE localhost:8080/api/admin/kb/1/retrieval-config \
 - 不在本表配置：重排语义/词法权重、融合模式（weighted/RRF）、关键词归一化口径；
   这些仍由全局配置与评估集标定。
 
-## 16. 管理端模型候选 `/api/admin/models`
+## 16. 管理员模型供应商 `/api/admin/models`
 
-> 仅管理员可访问。只管理 Chat 模型（`primary` 主链路 / `utility` 查询改写/压缩/记忆 /
-> `judge` 评估）；Embedding / Rerank 继续走 env，避免向量维度迁移风险。
-> 密钥只存 AES-GCM 密文与掩码；写操作不自动生效，需显式 `POST /reload`。
+> 仅管理员可访问。统一管理**文本模型**（`CHAT`：`primary` / `utility` / `judge`）与
+> **向量模型**（`EMBEDDING`）。文本模型支持 OpenAI 兼容协议与 Anthropic Messages 协议；
+> 向量模型只支持 OpenAI 兼容协议（Anthropic 没有 embedding API），维度必须等于
+> `APP_RAG_EMBEDDING_DIM`（pgvector 列为 `VECTOR(1024)`）。
+> 密钥只存 AES-GCM 密文与掩码。
+>
+> **保存即生效**：CRUD 成功后会自原子热重载 chat / role / embedding 路由；
+> 手动 `POST /reload` 保留作兜底。重载失败不影响进行中的请求（旧快照继续服务）。
 
 ### 16.1 配置加密密钥
 
@@ -1143,21 +1174,53 @@ openssl rand -base64 32
 - 启动期读到 DB 启用行但 secret 缺失/非法：**启动失败（fail-closed）**，不会静默用 env。
 - DB 不可达：启动时告警并保留 env；显式 reload 返回错误。
 
-### 16.2 候选 CRUD
+### 16.2 候选字段
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| role | string | `primary` / `utility` / `judge` / `embedding` |
+| capability | string | `CHAT`（默认）或 `EMBEDDING` |
+| protocol | string | `OPENAI`（默认）或 `ANTHROPIC`；`EMBEDDING` 只能 OPENAI |
+| provider | string | 供应商标识（日志 / 熔断键用） |
+| baseUrl | string | OpenAI 兼容填到 `/v1`；Anthropic 填 `https://api.anthropic.com` 或 `/v1` 均可 |
+| model | string | 模型名 |
+| apiKey | string | 创建必填；更新留空表示保留；`clearApiKey=true` 表示清除 |
+| dimension | int | 仅向量模型：必须是 `1024`（与 pgvector 列一致） |
+| priority | int | 越小越优先，默认 100 |
+| enabled | boolean | 默认 true |
+
+### 16.3 候选 CRUD
 
 ```bash
 TOKEN=<sa-token>
 curl -s localhost:8080/api/admin/models/candidates -H "Authorization: Bearer $TOKEN"
 
+# OpenAI 兼容文本模型
 curl -s -X POST localhost:8080/api/admin/models/candidates \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"role":"primary","provider":"minimax","baseUrl":"https://api.minimaxi.com/v1",
-       "apiKey":"sk-...","model":"MiniMax-M2.7","priority":100,"enabled":true}'
+       "apiKey":"sk-...","model":"MiniMax-M2.7","protocol":"OPENAI","capability":"CHAT",
+       "priority":100,"enabled":true}'
+
+# Anthropic 文本模型（工具调用同样支持）
+curl -s -X POST localhost:8080/api/admin/models/candidates \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"role":"utility","provider":"anthropic","baseUrl":"https://api.anthropic.com/v1",
+       "apiKey":"sk-ant-...","model":"claude-sonnet-4-5","protocol":"ANTHROPIC",
+       "capability":"CHAT","priority":100,"enabled":true}'
+
+# 向量模型（维度固定 1024）
+curl -s -X POST localhost:8080/api/admin/models/candidates \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"role":"embedding","provider":"embedding","baseUrl":"https://api.example.com/v1",
+       "apiKey":"sk-...","model":"qwen3-embedding-0.6b","protocol":"OPENAI",
+       "capability":"EMBEDDING","dimension":1024,"priority":100,"enabled":true}'
 
 curl -s -X PUT localhost:8080/api/admin/models/candidates/1 \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"role":"primary","provider":"minimax","baseUrl":"https://api.minimaxi.com/v1",
-       "model":"MiniMax-M2.7","priority":50,"enabled":true,"clearApiKey":false}'
+       "model":"MiniMax-M2.7","protocol":"OPENAI","capability":"CHAT",
+       "priority":50,"enabled":true,"clearApiKey":false}'
 
 curl -s -X DELETE localhost:8080/api/admin/models/candidates/1 \
   -H "Authorization: Bearer $TOKEN"
@@ -1166,7 +1229,15 @@ curl -s -X DELETE localhost:8080/api/admin/models/candidates/1 \
 更新时 `apiKey` 省略/空 = 保留原密钥；`clearApiKey=true` = 清除。响应只包含
 `apiKeyMask`（如 `sk-r****7890`），永不返回密文或原文。
 
-### 16.3 重载与健康
+向量模型注意事项：
+
+- 保存时维度不等于 `app.rag.embedding-dim`（默认 1024）直接 `BAD_REQUEST`；
+- 切换向量模型后必须重建索引，否则旧文档与新查询不在同一向量空间；
+- DB 有启用的 `EMBEDDING` 行时覆盖 env，否则继续用 `ai.embedding.candidates`；
+- 启动期仍需至少一组有效的 env embedding 候选作为 bootstrap（应用启动时先构造路由，
+  再由 `reloadAtStartup` 切到 DB 行）。
+
+### 16.4 重载与健康
 
 ```bash
 curl -s -X POST localhost:8080/api/admin/models/reload -H "Authorization: Bearer $TOKEN"
@@ -1181,11 +1252,14 @@ reload 响应：
   "data": {
     "source": "db",
     "primaryCount": 2,
+    "embeddingCount": 1,
     "roleCounts": { "utility": 1, "judge": 1 },
     "warnings": []
   }
 }
 ```
+
+`embeddingCount` 是本次生效的向量候选数量（DB 覆盖 env 后）。
 
 来源语义：
 

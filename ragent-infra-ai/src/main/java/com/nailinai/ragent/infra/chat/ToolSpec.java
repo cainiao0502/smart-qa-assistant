@@ -46,4 +46,16 @@ public record ToolSpec(
         wrapper.put("function", function);
         return wrapper;
     }
+
+    /**
+     * 转换为 Anthropic {@code tools} 数组中的单个元素：
+     * <pre>{"name":..,"description":..,"input_schema":..}</pre>
+     */
+    public Map<String, Object> toAnthropicFormat() {
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", name);
+        tool.put("description", description == null || description.isBlank() ? name : description);
+        tool.put("input_schema", parameters);
+        return tool;
+    }
 }

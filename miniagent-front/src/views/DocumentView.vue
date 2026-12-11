@@ -354,15 +354,19 @@ async function refreshDocuments() {
 }
 
 function menuItems(doc) {
-  return [
-    { key: 'view', label: '查看详情' },
+  const items = [{ key: 'view', label: '查看详情' }]
+  if (!isAdmin.value) {
+    return items
+  }
+  items.push(
     {
       key: 'reindex',
       label: isIndexAnomaly(doc) ? '重建索引' : '重新索引',
       disabled: Boolean(indexingDocId.value) || !canReindex(doc)
     },
     { key: 'delete', label: '删除文档', danger: true, separatorBefore: true }
-  ]
+  )
+  return items
 }
 
 async function handleMenu(command, doc) {

@@ -109,6 +109,18 @@ test('模型候选：新建候选并重载路由', async ({ page }) => {
   await expect(page.locator('.ui-toast').filter({ hasText: '路由已重载' })).toBeVisible()
 })
 
+test('知识库：管理员开关普通用户可检索', async ({ page }) => {
+  await login(page, 'e2e_admin')
+  await page.goto('/knowledge')
+
+  const card = page.locator('.kb-card').filter({ hasText: 'E2E 知识库' }).first()
+  const toggle = card.getByRole('switch', { name: '普通用户可检索' })
+  await expect(toggle).toBeVisible()
+  await toggle.click()
+
+  await expect(page.locator('.ui-toast').filter({ hasText: '已允许普通用户检索' })).toBeVisible()
+})
+
 test('Skill：打开调试抽屉并执行', async ({ page }) => {
   await login(page, 'e2e_admin')
   await page.goto('/admin/skills')

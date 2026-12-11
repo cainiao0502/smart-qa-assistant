@@ -12,6 +12,7 @@ import com.nailinai.ragent.entity.ModelCandidate;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.config.AiProperties;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.infra.router.EmbeddingRouter;
 import com.nailinai.ragent.infra.router.ModelHealthStore;
 import com.nailinai.ragent.infra.router.ModelRouter;
 import com.nailinai.ragent.infra.router.RoleChatClients;
@@ -56,6 +57,8 @@ class ModelCandidateServiceTest {
     private ModelRouter modelRouter;
     @Mock
     private RoleChatClients roleChatClients;
+    @Mock
+    private EmbeddingRouter embeddingRouter;
     @Mock
     private ObjectProvider<GenAiTelemetry> telemetryProvider;
 
@@ -217,9 +220,71 @@ class ModelCandidateServiceTest {
                 .contains("env-provider");
     }
 
+    @Test
+    @DisplayName("reload：DB 向量行覆盖 env 并重建 Embedding 路由")
+    void reloadUsesDbEmbeddingCandidate() {
+        ModelCandidate embedding = new ModelCandidate();
+        embedding.setId(3L);
+        embedding.setRole(ModelCandidate.ROLE_EMBEDDING);
+        embedding.setProvider("db-embedding");
+        embedding.setBaseUrl("https://db.example.com/v1");
+        embedding.setModel("embed-model");
+        embedding.setApiKeyCipher(cipher.encrypt("sk-embed", 3L));
+        embedding.setApiKeyMask("sk-e****mbed");
+        embedding.setCapability(ModelCandidate.CAPABILITY_EMBEDDING);
+        embedding.setProtocol(ModelCandidate.PROTOCOL_OPENAI);
+        embedding.setDimension(1024);
+        embedding.setPriority(100);
+        embedding.setEnabled(true);
+        when(mapper.selectEnabled()).thenReturn(List.of(embedding));
+
+        ModelReloadResponse response = service.reload();
+
+        assertThat(response.getEmbeddingCount()).isEqualTo(1);
+        verify(embeddingRouter).reloadCandidates(anyList());
+    }
+
+    @Test
+    @DisplayName("向量候选维度与 pgvector 列不一致时拒绝保存")
+    void embeddingDimensionMustMatchColumn() {
+        CreateModelCandidateRequest request = new CreateModelCandidateRequest();
+        request.setRole(ModelCandidate.ROLE_EMBEDDING);
+        request.setProvider("embedding-provider");
+        request.setBaseUrl("https://example.com/v1");
+        request.setApiKey("sk-embedding");
+        request.setModel("embed-model");
+        request.setCapability(ModelCandidate.CAPABILITY_EMBEDDING);
+        request.setProtocol(ModelCandidate.PROTOCOL_OPENAI);
+        request.setDimension(1536);
+
+        assertThatThrownBy(() -> service.create(request))
+                .isInstanceOf(com.nailinai.ragent.framework.common.BusinessException.class)
+                .hasMessageContaining("embedding dimension must be 1024");
+        verify(mapper, never()).insert(any());
+    }
+
+    @Test
+    @DisplayName("向量候选不允许 Anthropic 协议")
+    void embeddingRejectsAnthropic() {
+        CreateModelCandidateRequest request = new CreateModelCandidateRequest();
+        request.setRole(ModelCandidate.ROLE_EMBEDDING);
+        request.setProvider("embedding-provider");
+        request.setBaseUrl("https://example.com/v1");
+        request.setApiKey("sk-embedding");
+        request.setModel("embed-model");
+        request.setCapability(ModelCandidate.CAPABILITY_EMBEDDING);
+        request.setProtocol(ModelCandidate.PROTOCOL_ANTHROPIC);
+        request.setDimension(1024);
+
+        assertThatThrownBy(() -> service.create(request))
+                .isInstanceOf(com.nailinai.ragent.framework.common.BusinessException.class)
+                .hasMessageContaining("OPENAI protocol");
+        verify(mapper, never()).insert(any());
+    }
+
     private ModelCandidateService serviceWith(ConfigSecretCipher secretCipher) {
         return new ModelCandidateService(mapper, secretCipher, properties, new ObjectMapper(),
-                modelRouter, roleChatClients, healthStore, telemetryProvider);
+                modelRouter, roleChatClients, embeddingRouter, healthStore, telemetryProvider, 1024);
     }
 
     private CreateModelCandidateRequest createRequest() {

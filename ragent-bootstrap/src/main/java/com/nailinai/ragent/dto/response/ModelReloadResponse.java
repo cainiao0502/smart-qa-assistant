@@ -13,6 +13,7 @@ public class ModelReloadResponse {
     /** db / mixed / env */
     private String source;
     private int primaryCount;
+    private int embeddingCount;
     private Map<String, Integer> roleCounts;
     private List<String> warnings;
 }

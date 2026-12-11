@@ -53,6 +53,7 @@ const knowledgeBases = [
     name: 'E2E 知识库',
     description: '用于端到端测试的知识库',
     role: 'OWNER',
+    userRetrievable: false,
     createdAt: '2026-10-01T08:00:00Z'
   },
   {
@@ -60,6 +61,7 @@ const knowledgeBases = [
     name: '共享知识库',
     description: '只读共享的知识库',
     role: 'VIEWER',
+    userRetrievable: true,
     createdAt: '2026-10-02T08:00:00Z'
   }
 ]
@@ -428,6 +430,7 @@ const server = http.createServer(async (req, res) => {
       name: body.name || '未命名知识库',
       description: body.description || '',
       role: 'OWNER',
+      userRetrievable: false,
       createdAt: new Date().toISOString()
     }
     knowledgeBases.push(kb)
@@ -468,6 +471,15 @@ const server = http.createServer(async (req, res) => {
   const kbDocsMatch = path.match(/^\/api\/kb\/([^/]+)\/documents$/)
   if (kbDocsMatch && req.method === 'GET') {
     ok(res, documentsByKb.get(kbDocsMatch[1]) || [])
+    return
+  }
+
+  const kbVisibilityMatch = path.match(/^\/api\/kb\/([^/]+)\/visibility$/)
+  if (kbVisibilityMatch && req.method === 'PUT') {
+    const body = await readBody(req)
+    const kb = knowledgeBases.find((item) => String(item.id) === String(kbVisibilityMatch[1]))
+    if (kb) kb.userRetrievable = Boolean(body.userRetrievable)
+    ok(res, {})
     return
   }
 

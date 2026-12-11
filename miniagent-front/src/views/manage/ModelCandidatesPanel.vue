@@ -2,7 +2,7 @@
   <section class="models-page">
     <AdminPageHeader
       title="模型候选"
-      description="管理 Chat 模型的 primary / utility / judge 候选与熔断状态"
+      description="管理员统一配置文本 / 向量模型供应商（OpenAI / Anthropic），保存后自动热重载"
     >
       <template #actions>
         <Button variant="primary" size="sm" @click="openCreate">
@@ -43,6 +43,9 @@
         />
         <span class="models-health__counts">
           primary {{ reloadResult.primaryCount }}
+          <span v-if="reloadResult.embeddingCount !== undefined">
+            · embedding={{ reloadResult.embeddingCount }}
+          </span>
           <template v-if="reloadResult.roleCounts">
             <span v-for="(count, role) in reloadResult.roleCounts" :key="role">
               · {{ role }}={{ count }}
@@ -98,6 +101,12 @@
       >
         <template #cell-role="{ row }">
           <Chip :tone="roleChipTone(row.role)">{{ roleLabel(row.role) }}</Chip>
+        </template>
+
+        <template #cell-protocol="{ row }">
+          <Chip :tone="row.capability === 'EMBEDDING' ? 'warning' : 'neutral'">
+            {{ protocolLabel(row) }}
+          </Chip>
         </template>
 
         <template #cell-providerModel="{ row }">
@@ -162,10 +171,37 @@
       </template>
 
       <div class="candidate-form">
+        <div class="form-grid">
+          <div class="form-field">
+            <span class="form-label">能力</span>
+            <SelectMenu v-model="form.capability" :options="capabilityOptions" label="模型能力" />
+          </div>
+          <div class="form-field">
+            <span class="form-label">协议</span>
+            <SelectMenu
+              v-model="form.protocol"
+              :options="protocolOptions"
+              label="模型协议"
+              :disabled="form.capability === 'EMBEDDING'"
+            />
+          </div>
+        </div>
+
         <label class="form-field">
           <span class="form-label">角色</span>
           <SelectMenu v-model="form.role" :options="roleOptions" label="候选角色" />
         </label>
+
+        <div v-if="form.capability === 'EMBEDDING'" class="form-field">
+          <span class="form-label">向量维度（必须与 APP_RAG_EMBEDDING_DIM 一致）</span>
+          <NumberField
+            v-model="form.dimension"
+            :min="1"
+            :max="65536"
+            aria-label="向量维度"
+          />
+          <small class="form-hint">默认 1024；切换向量模型后需要重建索引才能保证检索一致。</small>
+        </div>
 
         <div class="form-grid">
           <TextField v-model="form.provider" label="Provider" placeholder="例如 minimax" />
@@ -234,7 +270,7 @@
 <script setup>
 import Icon from '@/ui/Icon.vue'
 
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { modelAdminApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
@@ -280,21 +316,48 @@ const query = ref('')
 const roleFilter = ref('all')
 const enabledFilter = ref('all')
 
-const ROLE_ORDER = ['primary', 'utility', 'judge']
+const ROLE_ORDER = ['primary', 'utility', 'judge', 'embedding']
 let dataRequestId = 0
 
-const roleOptions = [
-  { value: 'primary', label: 'primary · 主链路' },
-  { value: 'utility', label: 'utility · 查询改写/压缩/记忆' },
-  { value: 'judge', label: 'judge · 评估' }
+const capabilityOptions = [
+  { value: 'CHAT', label: 'CHAT · 文本对话' },
+  { value: 'EMBEDDING', label: 'EMBEDDING · 向量模型' }
 ]
+
+const protocolOptions = computed(() => [
+  { value: 'OPENAI', label: 'OpenAI 兼容' },
+  { value: 'ANTHROPIC', label: 'Anthropic Messages', disabled: form.capability === 'EMBEDDING' }
+])
+
+const roleOptions = computed(() => {
+  if (form.capability === 'EMBEDDING') {
+    return [{ value: 'embedding', label: 'embedding · 向量模型' }]
+  }
+  return [
+    { value: 'primary', label: 'primary · 主链路' },
+    { value: 'utility', label: 'utility · 查询改写/压缩/记忆' },
+    { value: 'judge', label: 'judge · 评估' }
+  ]
+})
 
 const roleFilters = [
   { value: 'all', label: '全部角色' },
   { value: 'primary', label: 'primary' },
   { value: 'utility', label: 'utility' },
-  { value: 'judge', label: 'judge' }
+  { value: 'judge', label: 'judge' },
+  { value: 'embedding', label: 'embedding' }
 ]
+
+// 能力切换时保持 role/protocol 组合合法：向量固定 embedding + OpenAI
+watch(() => form.capability, (capability) => {
+  if (capability === 'EMBEDDING') {
+    form.role = 'embedding'
+    form.protocol = 'OPENAI'
+    if (!form.dimension) form.dimension = 1024
+  } else if (form.role === 'embedding') {
+    form.role = 'primary'
+  }
+})
 
 const enabledFilters = [
   { value: 'all', label: '全部状态' },
@@ -309,6 +372,7 @@ const menuItems = [
 
 const columns = [
   { key: 'role', label: '角色', width: 96 },
+  { key: 'protocol', label: '协议', width: 132 },
   { key: 'providerModel', label: '提供商 / 模型' },
   { key: 'baseUrl', label: '地址', secondary: true },
   { key: 'apiKey', label: '密钥', width: 132, mono: true, secondary: true },
@@ -368,7 +432,14 @@ function roleChipTone(role) {
   if (role === 'primary') return 'danger'
   if (role === 'utility') return 'success'
   if (role === 'judge') return 'warning'
+  if (role === 'embedding') return 'warning'
   return 'neutral'
+}
+
+function protocolLabel(row) {
+  const capability = row.capability === 'EMBEDDING' ? '向量' : '文本'
+  const protocol = row.protocol === 'ANTHROPIC' ? 'Anthropic' : 'OpenAI'
+  return `${protocol} · ${capability}`
 }
 
 function circuitState(provider) {
@@ -451,6 +522,10 @@ async function save() {
     toast.warning('新增候选必须填写 API Key')
     return
   }
+  if (form.capability === 'EMBEDDING' && (!form.dimension || Number(form.dimension) < 1)) {
+    toast.warning('向量模型必须填写维度')
+    return
+  }
 
   saving.value = true
   try {
@@ -475,7 +550,7 @@ async function save() {
 async function remove(row) {
   const ok = await confirm({
     title: '删除模型候选',
-    message: `删除候选 ${row.provider} / ${row.model}？删除后需重新加载路由才生效。`,
+    message: `删除候选 ${row.provider} / ${row.model}？删除后会自动重载路由。`,
     confirmText: '删除',
     tone: 'danger'
   })
@@ -719,6 +794,11 @@ onMounted(loadData)
 .form-warning {
   color: var(--status-warning);
   font-size: var(--text-sm);
+}
+
+.form-hint {
+  color: var(--content-muted);
+  font-size: var(--text-xs);
 }
 
 @media (max-width: 900px) {

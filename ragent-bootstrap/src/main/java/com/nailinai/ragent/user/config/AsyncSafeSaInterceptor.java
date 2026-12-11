@@ -42,6 +42,26 @@ public class AsyncSafeSaInterceptor implements AsyncHandlerInterceptor {
     };
 
     /**
+     * 服务化部署下，知识库写操作与 API Key 管理只对管理员开放：
+     * 普通用户只聊天/查询，知识库与模型都由管理员运营。
+     *
+     * <p>这些前缀不能整段放进 {@link #ADMIN_ONLY_PATTERNS}：知识库 GET（列表/详情）是
+     * 普通用户的读入口，所以按 HTTP 方法区分。</p>
+     */
+    static final String[] ADMIN_ONLY_WRITE_PREFIXES = {
+            "/api/kb",
+            "/api/kb/**",
+            "/api/documents",
+            "/api/documents/**"
+    };
+
+    /** API Key 是运营侧集成能力，普通用户不开放（读列表也算敏感信息）。 */
+    static final String[] ADMIN_ONLY_ALL_PREFIXES = {
+            "/api/api-keys",
+            "/api/api-keys/**"
+    };
+
+    /**
      * 该路径是否必须 admin 角色。
      *
      * <p>抽成静态方法是为了让单元测试能<b>直接断言权限边界本身</b>：规则一旦被改动
@@ -50,6 +70,24 @@ public class AsyncSafeSaInterceptor implements AsyncHandlerInterceptor {
      */
     public static boolean isAdminOnlyPath(String path) {
         return SaRouter.isMatch(ADMIN_ONLY_PATTERNS, path) && !SaRouter.isMatch(ADMIN_ONLY_EXCEPTIONS, path);
+    }
+
+    /** 结合 HTTP 方法判定：知识库/文档只有写操作需要 admin。 */
+    public static boolean requiresAdmin(String path, String method) {
+        if (isAdminOnlyPath(path)) {
+            return true;
+        }
+        if (SaRouter.isMatch(ADMIN_ONLY_ALL_PREFIXES, path)) {
+            return true;
+        }
+        return isWriteMethod(method) && SaRouter.isMatch(ADMIN_ONLY_WRITE_PREFIXES, path);
+    }
+
+    private static boolean isWriteMethod(String method) {
+        return "POST".equalsIgnoreCase(method)
+                || "PUT".equalsIgnoreCase(method)
+                || "PATCH".equalsIgnoreCase(method)
+                || "DELETE".equalsIgnoreCase(method);
     }
 
     @Override
@@ -65,9 +103,9 @@ public class AsyncSafeSaInterceptor implements AsyncHandlerInterceptor {
                 )
                 .check(r -> StpUtil.checkLogin());
 
-        SaRouter.match(ADMIN_ONLY_PATTERNS)
-                .notMatch(ADMIN_ONLY_EXCEPTIONS)
-                .check(r -> StpUtil.checkRole("admin"));
+        if (requiresAdmin(request.getRequestURI(), request.getMethod())) {
+            StpUtil.checkRole("admin");
+        }
         return true;
     }
 }

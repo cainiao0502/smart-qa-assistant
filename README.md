@@ -67,7 +67,8 @@
 ### 🔐 5. 认证与多模型
 
 - 🔑 sa-token + BCrypt 注册/登录/登出，Bearer Token，30 天会话
-- 🌐 多模型路由：OpenAI 兼容候选可自行追加，带健康检查、熔断与 3 次重试
+- 🌐 多模型路由：文本模型支持 OpenAI 兼容与 Anthropic 协议，向量模型统一由管理员配置；
+  候选带健康检查、熔断与 3 次重试
 - 🔌 **OpenAI 兼容 API**：`/v1/models` + `/v1/chat/completions`（流式/非流式），
   任意 OpenAI SDK 改 `base_url` 即可接入；API Key 自助创建/撤销，`/swagger-ui.html` 可交互调试
 
@@ -87,13 +88,15 @@
 - 📈 **可观测性与评估**：OTel GenAI 追踪、Grafana/Langfuse、RAGAS 五项、MRR/NDCG、Agent 轨迹 CI
 - 📊 **用量看板**：`/dashboard` 管理员看运行量/成功率/成本/延迟/反馈，普通用户看个人用量
 - 👥 **知识库共享（RBAC）**：OWNER/EDITOR/VIEWER 三种角色，按用户名分享；
+  服务化部署下知识库由管理员统一上传，并用「普通用户可检索」开关控制可见范围；
   检索、文档、写操作与删库分别按角色放行
 - ⚙️ **Prompt 配置中心（管理端）**：RAG/查询改写/上下文压缩/记忆抽取等 9 个安全模板
   可在管理端编辑、预览、发布与回滚；发布即生效，DB 或坏内容自动回落默认模板
 - 🎛️ **每 KB 检索配置（管理端）**：按知识库覆盖 topK/阈值/通道/重排/CE/上下文扩展；
   优先级为请求 > KB > 全局，TTL 缓存，DB 故障回落全局
-- 🧠 **模型候选 DB 化（管理端）**：primary/utility/judge 候选 CRUD、AES-GCM 密钥、
-  显式热重载与熔断健康；无 DB 行回落 env，缺 secret 时写密钥/reload 密文 503
+- 🧠 **模型供应商 DB 化（管理端）**：权威配置入口。文本模型 `primary/utility/judge` +
+  向量模型 `embedding` 的 CRUD、协议（OpenAI / Anthropic）、AES-GCM 密钥、保存即热重载；
+  自动/手动热重载与熔断健康；无 DB 行回落 env，缺 secret 时写密钥/reload 密文 503
 - 📈 **压测与混沌**：`perf/stub` + k6 场景 + 混沌清单；补 SSE/检索/模型 failover/
   队列/限流/配置缓存指标与 Grafana 面板（见 `docs/perf/README.md`）
 
@@ -153,8 +156,23 @@ ragent-parent/
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
 - ⚙️ `AdminLayout` 的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
-  每 KB 检索参数覆盖、模型候选与热重载（管理员；旧入口 `/manage` 默认转到 `/knowledge`，管理员可带 `?tab=` 进入 `/admin/*`）
+  每 KB 检索参数覆盖、模型供应商与协议配置、保存即热重载（管理员；旧入口 `/manage` 默认转到 `/knowledge`，管理员可带 `?tab=` 进入 `/admin/*`）
 - 👤 `LoginView` / `SettingsView`（`/profile` 重定向到 `/settings`）：登录注册与个人中心
+
+### 🔐 权限模型（服务化）
+
+| 能力 | 管理员 | 普通用户 |
+|------|--------|----------|
+| 文本 / 向量模型供应商配置 | ✅ | — |
+| 知识库创建、文档上传、删除、成员管理 | ✅ | — |
+| 知识库可见性开关（普通用户可检索） | ✅ | — |
+| 聊天、查询被打开的 KB、引用卡片 | ✅ | ✅ |
+| 个人 API Key（`/v1` 程序化接入） | ✅ | — |
+| 自己的会话历史与长期记忆 | ✅ | ✅ |
+
+普通用户看不到模型配置、知识库写入口与 API Key 管理；每个知识库由管理员用
+`userRetrievable` 开关控制是否对普通用户可检索。V10 迁移后该开关默认关闭，
+已有知识库需要管理员逐个打开普通用户才可检索。
 
 ## 🚀 快速启动
 

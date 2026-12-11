@@ -5,7 +5,7 @@ test('登录 → 流式提问 → 反馈 → 刷新恢复历史', async ({ page 
   await expect(page).toHaveURL(/\/login/)
 
   await page.locator('.field-input').first().fill('e2e_user')
-  await page.locator('.field-input').nth(1).fill('password123')
+  await page.locator('.field-input').nth(1).fill('password1234')
   await page.locator('.submit-btn').click()
 
   await expect(page).toHaveURL(/\/$/)

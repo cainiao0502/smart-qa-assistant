@@ -22,6 +22,9 @@ public interface ModelCandidateMapper {
             api_key_cipher AS apiKeyCipher,
             api_key_mask AS apiKeyMask,
             model,
+            protocol,
+            capability,
+            dimension,
             priority,
             enabled,
             created_by AS createdBy,
@@ -40,9 +43,9 @@ public interface ModelCandidateMapper {
 
     @Insert("""
             INSERT INTO model_candidate
-                (role, provider, base_url, api_key_mask, model, priority, enabled, created_by)
+                (role, provider, base_url, api_key_mask, model, protocol, capability, dimension, priority, enabled, created_by)
             VALUES
-                (#{role}, #{provider}, #{baseUrl}, #{apiKeyMask}, #{model}, #{priority}, #{enabled}, #{createdBy})
+                (#{role}, #{provider}, #{baseUrl}, #{apiKeyMask}, #{model}, #{protocol}, #{capability}, #{dimension}, #{priority}, #{enabled}, #{createdBy})
             """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     int insert(ModelCandidate candidate);
@@ -53,6 +56,9 @@ public interface ModelCandidateMapper {
                 provider = #{provider},
                 base_url = #{baseUrl},
                 model = #{model},
+                protocol = #{protocol},
+                capability = #{capability},
+                dimension = #{dimension},
                 priority = #{priority},
                 enabled = #{enabled},
                 updated_at = CURRENT_TIMESTAMP

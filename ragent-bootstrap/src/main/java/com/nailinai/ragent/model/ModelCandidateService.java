@@ -14,7 +14,10 @@ import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.ChatClientFactory;
 import com.nailinai.ragent.infra.config.AiProperties;
+import com.nailinai.ragent.infra.embedding.EmbeddingClient;
+import com.nailinai.ragent.infra.embedding.EmbeddingClientFactory;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
+import com.nailinai.ragent.infra.router.EmbeddingRouter;
 import com.nailinai.ragent.infra.router.ModelHealthStore;
 import com.nailinai.ragent.infra.router.ModelRouter;
 import com.nailinai.ragent.infra.router.RoleChatClients;
@@ -24,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,15 +41,18 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 聊天模型候选的 DB 管理与运行时重载。
+ * 模型候选的 DB 管理与运行时重载（Chat + Embedding）。
  *
- * <p><b>来源合并</b>：DB 有启用行时按 role 覆盖 env；某个 role 没有 DB 行时继续用 env。
+ * <p><b>来源合并</b>：DB 有启用行时按 role/capability 覆盖 env；某个能力没有 DB 行时继续用 env。
  * 所有 DB 行都被删除/禁用时 reload 回到 env。</p>
+ *
+ * <p><b>协议</b>：CHAT 能力支持 OPENAI / ANTHROPIC；EMBEDDING 只支持 OpenAI 兼容协议，
+ * 且维度必须与 {@code app.rag.embedding-dim}（pgvector 列）一致。</p>
  *
  * <p><b>密钥</b>：只存 AES-GCM 密文与掩码；写入/解密要求 {@code APP_CONFIG_SECRET}，
  * 缺失时抛 {@link ConfigSecretMissingException}（控制器 503、启动期 fail-closed）。</p>
  *
- * <p><b>生效</b>：写操作不自动 reload；管理端显式调用 {@link #reload()}。
+ * <p><b>生效</b>：管理端保存后由控制器调用 {@link #reload()} 自动生效；
  * 启动期有 DB 行则自动 reload；DB 读取异常回落 env，不阻塞启动。</p>
  */
 @Service
@@ -53,11 +60,18 @@ public class ModelCandidateService {
 
     private static final Logger log = LoggerFactory.getLogger(ModelCandidateService.class);
 
-    private static final Set<String> ROLES = Set.of(
+    private static final Set<String> CHAT_ROLES = Set.of(
             ModelCandidate.ROLE_PRIMARY, ModelCandidate.ROLE_UTILITY, ModelCandidate.ROLE_JUDGE);
+    private static final Set<String> ROLES = Set.of(
+            ModelCandidate.ROLE_PRIMARY, ModelCandidate.ROLE_UTILITY,
+            ModelCandidate.ROLE_JUDGE, ModelCandidate.ROLE_EMBEDDING);
     /** 需要独立角色路由的角色；primary 是主路由本身，不能放进 RoleChatClients map。 */
     private static final Set<String> ROLE_CLIENTS = Set.of(
             ModelCandidate.ROLE_UTILITY, ModelCandidate.ROLE_JUDGE);
+    private static final Set<String> CAPABILITIES = Set.of(
+            ModelCandidate.CAPABILITY_CHAT, ModelCandidate.CAPABILITY_EMBEDDING);
+    private static final Set<String> PROTOCOLS = Set.of(
+            ModelCandidate.PROTOCOL_OPENAI, ModelCandidate.PROTOCOL_ANTHROPIC);
 
     private final ModelCandidateMapper mapper;
     private final ConfigSecretCipher cipher;
@@ -65,8 +79,10 @@ public class ModelCandidateService {
     private final ObjectMapper objectMapper;
     private final ModelRouter modelRouter;
     private final RoleChatClients roleChatClients;
+    private final EmbeddingRouter embeddingRouter;
     private final ModelHealthStore healthStore;
     private final ObjectProvider<GenAiTelemetry> telemetryProvider;
+    private final int embeddingDim;
 
     public ModelCandidateService(ModelCandidateMapper mapper,
                                  ConfigSecretCipher cipher,
@@ -74,16 +90,20 @@ public class ModelCandidateService {
                                  ObjectMapper objectMapper,
                                  @Qualifier("chatClient") ChatClient chatClient,
                                  RoleChatClients roleChatClients,
+                                 EmbeddingClient embeddingClient,
                                  ModelHealthStore healthStore,
-                                 ObjectProvider<GenAiTelemetry> telemetryProvider) {
+                                 ObjectProvider<GenAiTelemetry> telemetryProvider,
+                                 @Value("${app.rag.embedding-dim:1024}") int embeddingDim) {
         this.mapper = mapper;
         this.cipher = cipher;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.modelRouter = requireModelRouter(chatClient);
         this.roleChatClients = roleChatClients;
+        this.embeddingRouter = requireEmbeddingRouter(embeddingClient);
         this.healthStore = healthStore;
         this.telemetryProvider = telemetryProvider;
+        this.embeddingDim = embeddingDim;
     }
 
     private static ModelRouter requireModelRouter(ChatClient chatClient) {
@@ -93,18 +113,25 @@ public class ModelCandidateService {
         throw new IllegalStateException("chatClient bean must be a ModelRouter for runtime reload");
     }
 
+    private static EmbeddingRouter requireEmbeddingRouter(EmbeddingClient embeddingClient) {
+        if (embeddingClient instanceof EmbeddingRouter router) {
+            return router;
+        }
+        throw new IllegalStateException("embeddingClient bean must be an EmbeddingRouter for runtime reload");
+    }
+
     public List<ModelCandidateResponse> list() {
         return mapper.selectAll().stream().map(this::toResponse).toList();
     }
 
     @Transactional
     public ModelCandidateResponse create(CreateModelCandidateRequest request) {
-        requireRole(request.getRole());
         requireText(request.getApiKey(), "apiKey is required");
         cipher.requireConfigured();
         ModelCandidate candidate = new ModelCandidate();
         applyCommon(candidate, request.getRole(), request.getProvider(), request.getBaseUrl(),
-                request.getModel(), request.getPriority(), request.getEnabled());
+                request.getModel(), request.getProtocol(), request.getCapability(), request.getDimension(),
+                request.getPriority(), request.getEnabled());
         candidate.setApiKeyMask(ConfigSecretCipher.mask(request.getApiKey()));
         candidate.setCreatedBy(UserIdHolder.get());
         try {
@@ -121,11 +148,11 @@ public class ModelCandidateService {
     @Transactional
     public ModelCandidateResponse update(Long id, UpdateModelCandidateRequest request) {
         ModelCandidate existing = require(id);
-        requireRole(request.getRole());
         ModelCandidate candidate = new ModelCandidate();
         candidate.setId(id);
         applyCommon(candidate, request.getRole(), request.getProvider(), request.getBaseUrl(),
-                request.getModel(), request.getPriority(), request.getEnabled());
+                request.getModel(), request.getProtocol(), request.getCapability(), request.getDimension(),
+                request.getPriority(), request.getEnabled());
         boolean keyChanged = false;
         if (request.isClearApiKey()) {
             candidate.setApiKeyCipher(null);
@@ -159,10 +186,13 @@ public class ModelCandidateService {
     }
 
     /**
-     * 显式热重载：DB 有启用行则按 role 覆盖 env；没有则回到 env。
+     * 显式热重载：DB 有启用行则按 role/capability 覆盖 env；没有则回到 env。
      * DB 读取/解密失败抛业务异常（不静默保留旧路由）。
+     *
+     * <p>synchronized：两个管理员同时保存时，避免 chat/role/embedding 三处路由
+     * 各自原子替换却组合出「新 chat + 旧 embedding」的中间态。</p>
      */
-    public ModelReloadResponse reload() {
+    public synchronized ModelReloadResponse reload() {
         List<ModelCandidate> rows;
         try {
             rows = mapper.selectEnabled();
@@ -193,8 +223,8 @@ public class ModelCandidateService {
             return;
         }
         ModelReloadResponse result = applyRows(rows);
-        log.info("Model candidates loaded from DB at startup: source={}, primary={}, roles={}",
-                result.getSource(), result.getPrimaryCount(), result.getRoleCounts());
+        log.info("Model candidates loaded from DB at startup: source={}, primary={}, embedding={}, roles={}",
+                result.getSource(), result.getPrimaryCount(), result.getEmbeddingCount(), result.getRoleCounts());
     }
 
     public ModelHealthResponse health() {
@@ -217,8 +247,11 @@ public class ModelCandidateService {
                         .role(row.getRole())
                         .provider(row.getProvider())
                         .model(row.getModel())
+                        .protocol(row.getProtocol())
+                        .capability(normalizeCapability(row.getCapability()))
+                        .dimension(row.getDimension())
                         .enabled(row.getEnabled())
-                        .circuitState(healthStore.getState(ModelHealthStore.chatKey(row.getProvider(), row.getModel())).name())
+                        .circuitState(healthStore.getState(healthKeyForRow(row)).name())
                         .build())
                 .toList();
         return ModelHealthResponse.builder().source("db").items(items).build();
@@ -237,9 +270,14 @@ public class ModelCandidateService {
         Map<String, ChatClient> roleClients = buildRoleClients(envRoleSpecs, roleCounts);
         modelRouter.reloadChatCandidates(primaryClients);
         roleChatClients.reload(roleClients);
+
+        List<AiProperties.Candidate> envEmbedding =
+                validCandidates(properties.getEmbedding().getCandidates(), "env embedding");
+        reloadEmbedding(envEmbedding);
         return ModelReloadResponse.builder()
                 .source("env")
                 .primaryCount(primaryClients.size())
+                .embeddingCount(envEmbedding.size())
                 .roleCounts(roleCounts)
                 .warnings(List.of())
                 .build();
@@ -253,9 +291,11 @@ public class ModelCandidateService {
         }
 
         Map<String, List<AiProperties.Candidate>> dbByRole = new LinkedHashMap<>();
+        List<AiProperties.Candidate> dbEmbedding = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         for (ModelCandidate row : rows) {
             validateRow(row);
+            String capability = normalizeCapability(row.getCapability());
             String apiKey = "";
             if (StringUtils.hasText(row.getApiKeyCipher())) {
                 try {
@@ -265,16 +305,22 @@ public class ModelCandidateService {
                             "failed to decrypt api key for model candidate id=" + row.getId());
                 }
             }
+            if (!StringUtils.hasText(apiKey)) {
+                warnings.add("candidate id=" + row.getId() + " has no api key and is skipped");
+                continue;
+            }
             AiProperties.Candidate spec = new AiProperties.Candidate();
             spec.setProvider(row.getProvider().trim());
             spec.setBaseUrl(row.getBaseUrl().trim());
             spec.setModel(row.getModel().trim());
             spec.setApiKey(apiKey);
-            if (!StringUtils.hasText(apiKey)) {
-                warnings.add("candidate id=" + row.getId() + " has no api key and is skipped");
-                continue;
+            spec.setProtocol(normalizeProtocol(row.getProtocol()));
+            spec.setDimension(row.getDimension());
+            if (ModelCandidate.CAPABILITY_EMBEDDING.equals(capability)) {
+                dbEmbedding.add(spec);
+            } else {
+                dbByRole.computeIfAbsent(row.getRole(), key -> new ArrayList<>()).add(spec);
             }
-            dbByRole.computeIfAbsent(row.getRole(), key -> new ArrayList<>()).add(spec);
         }
 
         List<AiProperties.Candidate> envPrimary = validCandidates(
@@ -308,12 +354,21 @@ public class ModelCandidateService {
         modelRouter.reloadChatCandidates(primaryClients);
         roleChatClients.reload(roleClients);
 
+        List<AiProperties.Candidate> validDbEmbedding =
+                validCandidates(dbEmbedding, "embedding from db");
+        List<AiProperties.Candidate> envEmbedding =
+                validCandidates(properties.getEmbedding().getCandidates(), "env embedding");
+        List<AiProperties.Candidate> embeddingSpecs =
+                validDbEmbedding.isEmpty() ? envEmbedding : validDbEmbedding;
+        reloadEmbedding(embeddingSpecs);
+
         boolean dbPrimaryUsed = !dbPrimary.isEmpty();
         boolean envRoleUsed = envRoles.stream().anyMatch(role -> !dbRoleUsed.contains(role));
         String source = dbPrimaryUsed && !envRoleUsed ? "db" : "mixed";
         return ModelReloadResponse.builder()
                 .source(source)
                 .primaryCount(primaryClients.size())
+                .embeddingCount(embeddingSpecs.size())
                 .roleCounts(roleCounts)
                 .warnings(List.copyOf(warnings))
                 .build();
@@ -339,6 +394,16 @@ public class ModelCandidateService {
             clients.add(ChatClientFactory.create(candidate, properties, objectMapper));
         }
         return clients;
+    }
+
+    private void reloadEmbedding(List<AiProperties.Candidate> specs) {
+        List<EmbeddingClient> clients = new ArrayList<>(specs.size());
+        for (AiProperties.Candidate spec : specs) {
+            clients.add(EmbeddingClientFactory.create(spec, properties, objectMapper));
+        }
+        if (!clients.isEmpty()) {
+            embeddingRouter.reloadCandidates(clients);
+        }
     }
 
     private List<AiProperties.Candidate> validCandidates(List<AiProperties.Candidate> candidates,
@@ -369,6 +434,19 @@ public class ModelCandidateService {
             }
             candidates.forEach(candidate -> items.add(envHealthItem(role, candidate)));
         });
+        for (AiProperties.Candidate candidate : properties.getEmbedding().getCandidates()) {
+            items.add(ModelHealthResponse.Item.builder()
+                    .role(ModelCandidate.ROLE_EMBEDDING)
+                    .provider(candidate.getProvider())
+                    .model(candidate.getModel())
+                    .protocol(normalizeProtocol(candidate.getProtocol()))
+                    .capability(ModelCandidate.CAPABILITY_EMBEDDING)
+                    .dimension(candidate.getDimension() == null ? embeddingDim : candidate.getDimension())
+                    .enabled(true)
+                    .circuitState(healthStore.getState(
+                            ModelHealthStore.embeddingKey(candidate.getProvider(), candidate.getModel())).name())
+                    .build());
+        }
         return items;
     }
 
@@ -377,6 +455,8 @@ public class ModelCandidateService {
                 .role(role)
                 .provider(candidate.getProvider())
                 .model(candidate.getModel())
+                .protocol(normalizeProtocol(candidate.getProtocol()))
+                .capability(ModelCandidate.CAPABILITY_CHAT)
                 .enabled(true)
                 .circuitState(healthStore.getState(ModelHealthStore.chatKey(candidate.getProvider(), candidate.getModel())).name())
                 .build();
@@ -393,6 +473,19 @@ public class ModelCandidateService {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "model candidate id=" + row.getId() + " is missing provider/base-url/model");
         }
+        String capability = normalizeCapability(row.getCapability());
+        String protocol = normalizeProtocol(row.getProtocol());
+        if (ModelCandidate.CAPABILITY_EMBEDDING.equals(capability)) {
+            requireEmbeddingSpec(row.getId(), row.getRole(), protocol, row.getDimension());
+        } else if (ModelCandidate.CAPABILITY_CHAT.equals(capability)) {
+            if (!CHAT_ROLES.contains(row.getRole())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "chat capability requires role primary/utility/judge on model candidate id=" + row.getId());
+            }
+        } else {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "unsupported capability on model candidate id=" + row.getId() + ": " + capability);
+        }
     }
 
     private void applyCommon(ModelCandidate candidate,
@@ -400,24 +493,91 @@ public class ModelCandidateService {
                              String provider,
                              String baseUrl,
                              String model,
+                             String protocol,
+                             String capability,
+                             Integer dimension,
                              Integer priority,
                              Boolean enabled) {
         requireRole(role);
         requireText(provider, "provider is required");
         requireText(baseUrl, "baseUrl is required");
         requireText(model, "model is required");
+        String normalizedProtocol = normalizeProtocol(protocol);
+        String normalizedCapability = normalizeCapability(capability);
+        if (!PROTOCOLS.contains(normalizedProtocol)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "protocol must be OPENAI or ANTHROPIC");
+        }
+        if (!CAPABILITIES.contains(normalizedCapability)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "capability must be CHAT or EMBEDDING");
+        }
+        if (ModelCandidate.CAPABILITY_EMBEDDING.equals(normalizedCapability)) {
+            requireEmbeddingSpec(null, role, normalizedProtocol, dimension);
+        } else {
+            if (!CHAT_ROLES.contains(role)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "chat capability requires role primary/utility/judge");
+            }
+            dimension = null;
+        }
         candidate.setRole(role);
         candidate.setProvider(provider.trim());
         candidate.setBaseUrl(baseUrl.trim());
         candidate.setModel(model.trim());
+        candidate.setProtocol(normalizedProtocol);
+        candidate.setCapability(normalizedCapability);
+        candidate.setDimension(dimension);
         candidate.setPriority(priority == null ? 100 : Math.max(1, priority));
         candidate.setEnabled(enabled == null || enabled);
     }
 
+    /** EMBEDDING 能力只接受 OpenAI 兼容协议，且维度必须与 pgvector 列一致。 */
+    private void requireEmbeddingSpec(Long id, String role, String protocol, Integer dimension) {
+        String prefix = id == null ? "" : "model candidate id=" + id + ": ";
+        if (!ModelCandidate.ROLE_EMBEDDING.equals(role)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    prefix + "embedding capability requires role=embedding");
+        }
+        if (!ModelCandidate.PROTOCOL_OPENAI.equals(protocol)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    prefix + "embedding capability only supports the OPENAI protocol");
+        }
+        if (dimension == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    prefix + "dimension is required for embedding capability");
+        }
+        if (dimension != embeddingDim) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    prefix + "embedding dimension must be " + embeddingDim
+                            + " to match the pgvector column (got " + dimension + ")");
+        }
+    }
+
     private void requireRole(String role) {
         if (!ROLES.contains(role)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "role must be primary, utility or judge");
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "role must be primary, utility, judge or embedding");
         }
+    }
+
+    private String normalizeCapability(String capability) {
+        if (!StringUtils.hasText(capability)) {
+            return ModelCandidate.CAPABILITY_CHAT;
+        }
+        return capability.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private String normalizeProtocol(String protocol) {
+        if (!StringUtils.hasText(protocol)) {
+            return ModelCandidate.PROTOCOL_OPENAI;
+        }
+        return protocol.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private String healthKeyForRow(ModelCandidate row) {
+        if (ModelCandidate.CAPABILITY_EMBEDDING.equals(normalizeCapability(row.getCapability()))) {
+            return ModelHealthStore.embeddingKey(row.getProvider(), row.getModel());
+        }
+        return ModelHealthStore.chatKey(row.getProvider(), row.getModel());
     }
 
     private void requireText(String value, String message) {
@@ -441,6 +601,9 @@ public class ModelCandidateService {
                 .provider(candidate.getProvider())
                 .baseUrl(candidate.getBaseUrl())
                 .model(candidate.getModel())
+                .protocol(normalizeProtocol(candidate.getProtocol()))
+                .capability(normalizeCapability(candidate.getCapability()))
+                .dimension(candidate.getDimension())
                 .apiKeyMask(candidate.getApiKeyMask())
                 .priority(candidate.getPriority())
                 .enabled(candidate.getEnabled())

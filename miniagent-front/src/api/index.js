@@ -71,6 +71,9 @@ export const kbApi = {
   list: () => api.get('/kb'),
   create: (data) => api.post('/kb', data),
   delete: (kbId) => api.delete(`/kb/${kbId}`),
+  // 管理员开关：普通用户是否可以检索该知识库
+  updateVisibility: (kbId, userRetrievable) =>
+    api.put(`/kb/${kbId}/visibility`, { userRetrievable }),
   // 知识库共享：owner 管理成员，读权限即可查看成员列表
   listMembers: (kbId) => api.get(`/kb/${kbId}/members`),
   addMember: (kbId, data) => api.post(`/kb/${kbId}/members`, data),

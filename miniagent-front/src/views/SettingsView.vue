@@ -60,7 +60,7 @@
         </div>
       </section>
 
-      <section class="settings-section">
+      <section v-if="isAdmin" class="settings-section">
         <header class="settings-section__head">
           <h2>API Key</h2>
           <span>用于 `/v1` OpenAI 兼容接口鉴权；明文仅在创建时返回一次</span>
@@ -311,6 +311,7 @@ const themeOptions = [
 ]
 
 const isAdminProfile = computed(() => profile.value?.role === 'admin')
+const isAdmin = computed(() => tokenStore.getUser()?.role === 'admin')
 
 const profileItems = computed(() => {
   const user = profile.value
@@ -488,7 +489,8 @@ async function handleLogout() {
 
 onMounted(() => {
   loadProfile()
-  loadApiKeys()
+  // API Key 仅管理员可见/可用；普通用户不请求该接口，避免无意义 403
+  if (isAdmin.value) loadApiKeys()
   loadMemories()
 })
 </script>

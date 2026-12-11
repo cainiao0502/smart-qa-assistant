@@ -250,10 +250,18 @@ public class AiProperties {
     }
 
     public static class Candidate {
+        /** 出站协议：OPENAI（兼容 /chat/completions）或 ANTHROPIC（/messages）。 */
+        public static final String PROTOCOL_OPENAI = "OPENAI";
+        public static final String PROTOCOL_ANTHROPIC = "ANTHROPIC";
+
         private String provider;
         private String baseUrl;
         private String apiKey;
         private String model;
+        /** 为空时按 OPENAI 处理；env 候选可显式指定 anthropic。 */
+        private String protocol = PROTOCOL_OPENAI;
+        /** 向量模型维度；仅 embedding 能力使用，chat 候选忽略。 */
+        private Integer dimension;
 
         public String getProvider() {
             return provider;
@@ -285,6 +293,22 @@ public class AiProperties {
 
         public void setModel(String model) {
             this.model = model;
+        }
+
+        public String getProtocol() {
+            return protocol;
+        }
+
+        public void setProtocol(String protocol) {
+            this.protocol = protocol;
+        }
+
+        public Integer getDimension() {
+            return dimension;
+        }
+
+        public void setDimension(Integer dimension) {
+            this.dimension = dimension;
         }
     }
 

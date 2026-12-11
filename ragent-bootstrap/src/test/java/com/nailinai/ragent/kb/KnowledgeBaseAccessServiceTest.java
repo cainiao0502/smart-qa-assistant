@@ -5,6 +5,8 @@ import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.mapper.KbMemberMapper;
 import com.nailinai.ragent.mapper.KnowledgeBaseMapper;
+import com.nailinai.ragent.user.entity.User;
+import com.nailinai.ragent.user.mapper.UserMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,17 +32,20 @@ class KnowledgeBaseAccessServiceTest {
     private static final Long EDITOR_ID = 11L;
     private static final Long VIEWER_ID = 12L;
     private static final Long STRANGER_ID = 13L;
+    private static final Long ADMIN_ID = 99L;
 
     @Mock
     private KnowledgeBaseMapper knowledgeBaseMapper;
     @Mock
     private KbMemberMapper kbMemberMapper;
+    @Mock
+    private UserMapper userMapper;
 
     private KnowledgeBaseAccessService service;
 
     @BeforeEach
     void setUp() {
-        service = new KnowledgeBaseAccessService(knowledgeBaseMapper, kbMemberMapper);
+        service = new KnowledgeBaseAccessService(knowledgeBaseMapper, kbMemberMapper, userMapper);
         when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb());
         when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, OWNER_ID)).thenReturn(kb());
         when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, EDITOR_ID)).thenReturn(kb());
@@ -103,11 +108,45 @@ class KnowledgeBaseAccessServiceTest {
         assertThat(service.roleOf(999L, OWNER_ID)).isNull();
     }
 
+    @Test
+    @DisplayName("管理员：不受 owner/成员限制，可读写全部知识库")
+    void admin_shouldAccessAllKnowledgeBases() {
+        when(userMapper.selectById(ADMIN_ID)).thenReturn(user("admin"));
+
+        assertThat(service.roleOf(KB_ID, ADMIN_ID)).isEqualTo(KbRole.OWNER);
+        assertThat(service.requireReadable(KB_ID, ADMIN_ID)).isNotNull();
+        assertThat(service.requireWritable(KB_ID, ADMIN_ID)).isNotNull();
+        assertThat(service.requireOwner(KB_ID, ADMIN_ID)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("普通用户：管理员打开可见性后按 VIEWER 只读")
+    void publicKnowledgeBase_shouldBeReadableByStranger() {
+        KnowledgeBase publicKb = kb();
+        publicKb.setUserRetrievable(true);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(publicKb);
+        when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, STRANGER_ID)).thenReturn(publicKb);
+
+        assertThat(service.roleOf(KB_ID, STRANGER_ID)).isEqualTo(KbRole.VIEWER);
+        assertThat(service.requireReadable(KB_ID, STRANGER_ID)).isNotNull();
+        assertThatThrownBy(() -> service.requireWritable(KB_ID, STRANGER_ID))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.FORBIDDEN));
+    }
+
     private KnowledgeBase kb() {
         KnowledgeBase kb = new KnowledgeBase();
         kb.setId(KB_ID);
         kb.setName("shared-kb");
         kb.setOwnerUserId(OWNER_ID);
         return kb;
+    }
+
+    private User user(String role) {
+        User user = new User();
+        user.setId(ADMIN_ID);
+        user.setRole(role);
+        return user;
     }
 }

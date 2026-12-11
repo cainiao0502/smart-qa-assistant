@@ -58,6 +58,8 @@ public class ModelCandidateController {
     @PostMapping("/candidates")
     public Result<ModelCandidateResponse> create(@Valid @RequestBody CreateModelCandidateRequest request) {
         ModelCandidateResponse created = modelCandidateService.create(request);
+        // 保存即生效：先提交行，再原子重载路由；重载失败返回错误（行已落库，可修复后手动重载）
+        modelCandidateService.reload();
         auditService.record("model_candidate.create", RESOURCE_TYPE, String.valueOf(created.getId()),
                 "SUCCESS", detail(created));
         return Result.success(created);
@@ -67,6 +69,7 @@ public class ModelCandidateController {
     public Result<ModelCandidateResponse> update(@PathVariable Long id,
                                                  @Valid @RequestBody UpdateModelCandidateRequest request) {
         ModelCandidateResponse updated = modelCandidateService.update(id, request);
+        modelCandidateService.reload();
         auditService.record("model_candidate.update", RESOURCE_TYPE, String.valueOf(id),
                 "SUCCESS", detail(updated));
         return Result.success(updated);
@@ -75,6 +78,7 @@ public class ModelCandidateController {
     @DeleteMapping("/candidates/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         modelCandidateService.delete(id);
+        modelCandidateService.reload();
         auditService.record("model_candidate.delete", RESOURCE_TYPE, String.valueOf(id),
                 "SUCCESS", Map.of("id", id));
         return Result.success();
@@ -107,6 +111,8 @@ public class ModelCandidateController {
                 "role", response.getRole(),
                 "provider", response.getProvider(),
                 "model", response.getModel(),
+                "protocol", response.getProtocol() == null ? "" : response.getProtocol(),
+                "capability", response.getCapability() == null ? "" : response.getCapability(),
                 "apiKeyMask", response.getApiKeyMask() == null ? "" : response.getApiKeyMask());
     }
 

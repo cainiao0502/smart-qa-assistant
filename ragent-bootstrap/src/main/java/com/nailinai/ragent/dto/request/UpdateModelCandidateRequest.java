@@ -11,7 +11,8 @@ import lombok.Data;
 public class UpdateModelCandidateRequest {
 
     @NotBlank(message = "role is required")
-    @Pattern(regexp = "primary|utility|judge", message = "role must be primary, utility or judge")
+    @Pattern(regexp = "primary|utility|judge|embedding",
+            message = "role must be primary, utility, judge or embedding")
     private String role;
 
     @NotBlank(message = "provider is required")
@@ -31,6 +32,16 @@ public class UpdateModelCandidateRequest {
     @NotBlank(message = "model is required")
     @Size(max = 128, message = "model must not exceed 128 characters")
     private String model;
+
+    @Pattern(regexp = "OPENAI|ANTHROPIC", message = "protocol must be OPENAI or ANTHROPIC")
+    private String protocol = "OPENAI";
+
+    @Pattern(regexp = "CHAT|EMBEDDING", message = "capability must be CHAT or EMBEDDING")
+    private String capability = "CHAT";
+
+    @Min(value = 1, message = "dimension must be >= 1")
+    @Max(value = 65536, message = "dimension must be <= 65536")
+    private Integer dimension;
 
     @Min(value = 1, message = "priority must be >= 1")
     @Max(value = 10000, message = "priority must be <= 10000")

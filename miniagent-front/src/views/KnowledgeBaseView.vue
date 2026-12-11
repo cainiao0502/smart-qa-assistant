@@ -2,7 +2,7 @@
   <section class="knowledge-page">
     <PageHeader title="知识库" :description="summaryLine">
       <template #actions>
-        <Button variant="primary" @click="createOpen = true">
+        <Button v-if="isAdmin" variant="primary" @click="createOpen = true">
           <template #icon>
             <Icon name="plus" :size="14" />
           </template>
@@ -72,7 +72,7 @@
             清空筛选
           </Button>
           <Button
-            v-else
+            v-else-if="isAdmin"
             variant="primary"
             size="sm"
             @click="createOpen = true"
@@ -121,6 +121,20 @@
             {{ row.description || '暂无描述' }}
           </p>
 
+          <div
+            v-if="isAdmin"
+            class="kb-card__visibility"
+            @click.stop
+            @keydown.stop
+          >
+            <span>普通用户可检索</span>
+            <Switch
+              :model-value="Boolean(row.userRetrievable)"
+              label="普通用户可检索"
+              @update:model-value="(value) => toggleVisibility(row, value)"
+            />
+          </div>
+
           <footer class="kb-card__foot">
             <span class="kb-card__stats mono">
               <span v-if="row.metricsError" title="文档规模加载失败">—</span>
@@ -132,7 +146,7 @@
           </footer>
         </article>
 
-        <button type="button" class="kb-card kb-card--new" @click="createOpen = true">
+        <button v-if="isAdmin" type="button" class="kb-card kb-card--new" @click="createOpen = true">
           <Icon name="plus" :size="18" />
           <span>新建知识库</span>
         </button>
@@ -151,6 +165,7 @@ import { docApi, kbApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
 import { useKnowledgeBaseOverview } from '@/composables/useKnowledgeBaseOverview'
 import { useToast } from '@/composables/useToast'
+import { tokenStore } from '@/utils/auth'
 import { summarizeDocuments, roleLabel, roleTone } from '@/utils/knowledge'
 import { formatDate, formatNumber } from '@/utils/format'
 import Button from '@/ui/Button.vue'
@@ -161,6 +176,7 @@ import Chip from '@/ui/Chip.vue'
 import StatusBadge from '@/ui/StatusBadge.vue'
 import TextField from '@/ui/TextField.vue'
 import SelectMenu from '@/ui/SelectMenu.vue'
+import Switch from '@/ui/Switch.vue'
 import Toolbar from '@/ui/Toolbar.vue'
 import KebabMenu from '@/ui/KebabMenu.vue'
 import EmptyState from '@/ui/EmptyState.vue'
@@ -183,6 +199,8 @@ const healthFilter = ref('all')
 const createOpen = ref(false)
 const shareOpen = ref(false)
 const shareTarget = ref(null)
+
+const isAdmin = computed(() => tokenStore.getUser()?.role === 'admin')
 
 const healthOptions = [
   { value: 'all', label: '全部' },
@@ -213,16 +231,26 @@ const summaryLine = computed(() => {
 
 function menuItems(kb) {
   const items = [{ key: 'view', label: '查看文档' }]
-  if (kb.role === 'OWNER') {
+  if (isAdmin.value) {
     items.push({ key: 'share', label: '成员权限' })
   }
   if (kb.metricsError) {
     items.push({ key: 'retry-metrics', label: '重试规模' })
   }
-  if (kb.role === 'OWNER') {
+  if (isAdmin.value) {
     items.push({ key: 'delete', label: '删除知识库', danger: true, separatorBefore: true })
   }
   return items
+}
+
+async function toggleVisibility(kb, value) {
+  try {
+    await kbApi.updateVisibility(kb.id, Boolean(value))
+    updateKb(kb.id, { userRetrievable: Boolean(value) })
+    toast.success(value ? '已允许普通用户检索' : '已关闭普通用户检索')
+  } catch (error) {
+    toast.error(error.message || '更新知识库可见性失败')
+  }
 }
 
 function goToDocuments(kb) {
@@ -441,6 +469,19 @@ onMounted(load)
 
 .kb-card__date {
   flex: none;
+}
+
+.kb-card__visibility {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+  color: var(--content-muted);
+  font-size: var(--text-xs);
 }
 
 .kb-card--new {

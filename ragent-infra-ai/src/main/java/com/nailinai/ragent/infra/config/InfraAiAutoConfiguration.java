@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.ChatClientFactory;
 import com.nailinai.ragent.infra.chat.OpenAICompatibleChatClient;
-import com.nailinai.ragent.infra.embedding.CachingEmbeddingClient;
 import com.nailinai.ragent.infra.embedding.EmbeddingClient;
+import com.nailinai.ragent.infra.embedding.EmbeddingClientFactory;
 import com.nailinai.ragent.infra.rerank.RerankClient;
 import com.nailinai.ragent.infra.rerank.RerankApiClient;
-
-import com.nailinai.ragent.infra.embedding.OpenAICompatibleEmbeddingClient;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.infra.router.EmbeddingRouter;
 import com.nailinai.ragent.infra.router.ModelHealthStore;
@@ -113,19 +111,9 @@ public class InfraAiAutoConfiguration {
                 log.warn("Skip embedding candidate {} due to missing base-url or api-key", candidate.getProvider());
                 continue;
             }
-            candidates.add(new CachingEmbeddingClient(
-                    new OpenAICompatibleEmbeddingClient(
-                            candidate.getProvider(),
-                            candidate.getBaseUrl(),
-                            candidate.getApiKey(),
-                            candidate.getModel(),
-                            objectMapper,
-                            properties.getEmbedding().getBatchSize(),
-                            properties.getEmbedding().getMaxAttempts(),
-                            properties.getEmbedding().getBackoffMs()
-                    ), 256
-            ));
-            log.info("Registered embedding candidate: provider={}, model={}", candidate.getProvider(), candidate.getModel());
+            candidates.add(EmbeddingClientFactory.create(candidate, properties, objectMapper));
+            log.info("Registered embedding candidate: provider={}, model={}",
+                    candidate.getProvider(), candidate.getModel());
         }
         if (candidates.isEmpty()) {
             throw new IllegalStateException("No valid embedding candidate configured under ai.embedding.candidates");

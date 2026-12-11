@@ -59,6 +59,10 @@ class FlywayMigrationTest {
         assertThat(columnExists(jdbc, "kb_retrieval_config", "score_threshold")).isTrue();
         assertThat(tableExists(jdbc, "model_candidate")).isTrue();
         assertThat(columnExists(jdbc, "model_candidate", "api_key_cipher")).isTrue();
+        assertThat(columnExists(jdbc, "model_candidate", "protocol")).isTrue();
+        assertThat(columnExists(jdbc, "model_candidate", "capability")).isTrue();
+        assertThat(columnExists(jdbc, "model_candidate", "dimension")).isTrue();
+        assertThat(columnExists(jdbc, "knowledge_base", "user_retrievable")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "trace_id")).isTrue();
         assertThat(columnExists(jdbc, "agent_run", "state_json")).isTrue();
         assertThat(columnExists(jdbc, "agent_step", "idempotency_key")).isTrue();
