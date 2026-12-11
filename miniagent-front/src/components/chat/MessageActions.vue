@@ -1,7 +1,7 @@
 <template>
   <div class="message-actions" :class="{ 'has-rating': feedbackRating(message) !== 0 }">
     <button
-      v-if="message.runId"
+      v-if="showRunDetail"
       type="button"
       class="action-btn"
       @click="$emit('open-run', message)"
@@ -46,14 +46,31 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import Icon from '@/ui/Icon.vue'
 
-defineProps({
+const props = defineProps({
   message: { type: Object, required: true },
   feedbackRating: { type: Function, required: true }
 })
 
 defineEmits(['open-run', 'open-sources', 'copy', 'feedback'])
+
+// AssistantActivity 在 Agent 执行 / 异常运行时已经提供「查看运行」入口，
+// 这里避免同一 run 出现两个打开同一抽屉的按钮。
+const showRunDetail = computed(() => {
+  const message = props.message
+  if (!message.runId) return false
+  const hasAgentWork = Boolean(
+    (message.agentSteps || []).length
+    || (message.toolCalls || []).length
+    || (message.agentPlan && message.agentPlan.length)
+  )
+  const status = String(message.runStatus || '').toUpperCase()
+  const isRunning = status === 'RUNNING' || (!status && !message.content)
+  const abnormal = ['FAILED', 'PARTIAL', 'INTERRUPTED', 'CANCELLED'].includes(status)
+  return !(hasAgentWork || isRunning || abnormal)
+})
 </script>
 
 <style scoped>

@@ -17,13 +17,13 @@
         multiple
         searchable
         label="知识库范围"
-        placeholder="通用助手（留空则不使用知识库）"
+        placeholder="留空则不使用知识库"
         @update:model-value="onKbIdsChange"
       />
-      <p class="context-hint">支持多选知识库做联合检索；不选时以通用助手模式直接回答。</p>
+      <p class="context-hint">支持多选知识库做联合检索。</p>
     </section>
 
-    <section class="context-section">
+    <section v-if="isKnowledgeBaseMode" class="context-section">
       <h3 class="context-section-title">检索参数</h3>
       <div class="context-grid">
         <div class="context-field">
@@ -58,7 +58,6 @@
       <details class="context-advanced" :open="advancedFilterCount > 0 || undefined">
         <summary class="context-advanced-summary">
           高级检索
-          <span v-if="advancedFilterCount > 0" class="context-advanced-count">{{ advancedFilterCount }}</span>
         </summary>
         <div class="context-advanced-body">
           <div class="context-field">
@@ -319,17 +318,6 @@ function updateOption(key, value) {
 
 .context-advanced[open] .context-advanced-summary::before {
   transform: rotate(90deg);
-}
-
-.context-advanced-count {
-  min-width: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  text-align: center;
 }
 
 .context-advanced-body {

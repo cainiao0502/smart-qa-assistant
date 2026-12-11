@@ -5,10 +5,6 @@
     width="min(960px, 88vw)"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <template #eyebrow>
-      <span class="drawer-note">原文、切片与 PDF 预览</span>
-    </template>
-
     <template #header-actions>
       <StatusBadge
         v-if="detail"
@@ -83,7 +79,7 @@
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import { docApi } from '@/api'
 import { documentStatusMeta } from '@/utils/knowledge'
-import { formatDate, formatNumber } from '@/utils/format'
+import { formatDate } from '@/utils/format'
 import Drawer from '@/ui/Drawer.vue'
 import Button from '@/ui/Button.vue'
 import StatusBadge from '@/ui/StatusBadge.vue'
@@ -157,7 +153,6 @@ const metaItems = computed(() => {
   if (!detail.value) return []
   return [
     { label: '类型', value: String(detail.value.fileType || 'unknown').toUpperCase() },
-    { label: '切片', value: `${formatNumber(detail.value.chunkCount || 0)} 个`, mono: true },
     { label: '知识库', value: props.kbName },
     { label: '创建时间', value: formatDate(detail.value.createdAt) }
   ]
@@ -206,11 +201,6 @@ watch(
 </script>
 
 <style scoped>
-.drawer-note {
-  font-size: var(--text-xs);
-  color: var(--content-muted);
-}
-
 .detail-loading {
   padding: 8px 0;
 }

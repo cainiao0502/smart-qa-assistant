@@ -4,9 +4,6 @@
     <button type="button" class="reference-header" :aria-expanded="panelOpen" @click="panelOpen = !panelOpen">
       <span class="ref-mark" aria-hidden="true"></span>
       <span class="ref-title">参考来源</span>
-      <span class="ref-count">
-        {{ references.length }}<small> 条命中片段</small>
-      </span>
       <Icon class="ref-chevron" :class="{ open: panelOpen }" name="chevron-down" :size="12" />
     </button>
 
@@ -27,7 +24,6 @@
               </span>
               <span class="item-badges">
                 <span v-if="reference.fileType" class="item-badge type">{{ reference.fileType.toUpperCase() }}</span>
-                <span v-if="reference.page" class="item-badge page">P{{ reference.page }}</span>
                 <span v-if="reference.section" class="item-badge section" :title="reference.section">
                   {{ reference.section }}
                 </span>
@@ -44,7 +40,6 @@
               v-if="reference.docId"
               type="button"
               class="item-jump-btn"
-              :title="reference.page ? `跳转到第 ${reference.page} 页` : '查看原文档切片'"
               @click="$emit('open-source', reference)"
             >
               <span>{{ reference.page ? `第 ${reference.page} 页` : '查看原文' }}</span>
@@ -160,19 +155,9 @@ function formatScore(score) {
   color: var(--content-primary);
   letter-spacing: 0.02em;
 }
-.ref-count {
-  margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  color: var(--accent);
-}
-.ref-count small {
-  font-family: var(--font-sans);
-  color: var(--content-muted);
-  margin-left: 2px;
-}
 .ref-chevron {
   flex: none;
+  margin-left: auto;
   color: var(--content-muted);
   transition: transform var(--dur-pop) var(--ease-standard);
 }
@@ -286,10 +271,6 @@ function formatScore(score) {
 .item-badge.type {
   color: var(--content-muted);
   border-color: var(--stroke-default);
-}
-.item-badge.page {
-  color: var(--accent);
-  background: var(--accent-soft);
 }
 .item-badge.section {
   max-width: 110px;

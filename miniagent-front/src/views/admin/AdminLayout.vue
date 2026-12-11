@@ -31,12 +31,6 @@
 
     <div class="admin-content">
       <header class="admin-topbar">
-        <div class="admin-topbar__title">
-          <span>管理</span>
-          <span class="admin-topbar__sep">/</span>
-          <strong>{{ currentLabel }}</strong>
-        </div>
-
         <div class="admin-topbar__mobile">
           <SelectMenu
             :model-value="currentPath"
@@ -101,10 +95,6 @@ const currentPath = computed(() => {
   return sectionOptions.some((option) => option.value === route.path)
     ? route.path
     : '/admin/overview'
-})
-
-const currentLabel = computed(() => {
-  return sectionOptions.find((option) => option.value === currentPath.value)?.label || '运营概览'
 })
 
 function goTo(path) {
@@ -259,24 +249,6 @@ function goTo(path) {
   border-bottom: 1px solid var(--stroke-subtle);
 }
 
-.admin-topbar__title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  color: var(--content-muted);
-  font-size: var(--text-sm);
-}
-
-.admin-topbar__title strong {
-  color: var(--content-primary);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
-
-.admin-topbar__sep {
-  opacity: 0.5;
-}
-
 .admin-topbar__mobile {
   display: none;
   align-items: center;
@@ -320,10 +292,6 @@ function goTo(path) {
     height: auto;
     padding: 8px 12px;
     flex-wrap: wrap;
-  }
-
-  .admin-topbar__title {
-    display: none;
   }
 
   .admin-topbar__mobile {

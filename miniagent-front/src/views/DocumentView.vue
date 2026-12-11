@@ -133,6 +133,7 @@
 
           <template #cell-actions="{ row }">
             <KebabMenu
+              v-if="menuItems(row).length"
               :items="menuItems(row)"
               label="文档操作"
               @select="(key) => handleMenu(key, row)"
@@ -279,7 +280,7 @@ const filteredDocuments = computed(() => {
 
 const summaryLine = computed(() => {
   const chunks = documents.value.reduce((sum, doc) => sum + Number(doc.chunkCount || 0), 0)
-  return `共 ${documents.value.length} 份文档 · ${formatNumber(chunks)} 个切片`
+  return `${formatNumber(chunks)} 个切片`
 })
 
 const {
@@ -354,26 +355,18 @@ async function refreshDocuments() {
 }
 
 function menuItems(doc) {
-  const items = [{ key: 'view', label: '查看详情' }]
-  if (!isAdmin.value) {
-    return items
-  }
-  items.push(
+  if (!isAdmin.value) return []
+  return [
     {
       key: 'reindex',
       label: isIndexAnomaly(doc) ? '重建索引' : '重新索引',
       disabled: Boolean(indexingDocId.value) || !canReindex(doc)
     },
     { key: 'delete', label: '删除文档', danger: true, separatorBefore: true }
-  )
-  return items
+  ]
 }
 
 async function handleMenu(command, doc) {
-  if (command === 'view') {
-    openDetail(doc)
-    return
-  }
   if (command === 'reindex') {
     await handleIndex(doc)
     return

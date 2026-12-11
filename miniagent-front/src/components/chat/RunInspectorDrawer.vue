@@ -47,7 +47,6 @@
           <div class="progress-bar" role="progressbar" :aria-valuenow="progress.ratio" aria-valuemin="0" aria-valuemax="100">
             <span class="progress-fill" :style="{ width: `${progress.ratio}%` }"></span>
           </div>
-          <span class="progress-ratio">{{ progress.summary }}</span>
         </div>
 
         <div v-if="hasExecutionData && currentTask" class="current-task">
@@ -255,7 +254,7 @@ const tabs = computed(() => [
   { value: 'overview', label: '概览' },
   { value: 'plan', label: '计划' },
   { value: 'tools', label: '工具' },
-  { value: 'sources', label: effectiveReferences.value.length ? `来源 (${effectiveReferences.value.length})` : '来源' },
+  { value: 'sources', label: '来源' },
   { value: 'raw', label: '原始' }
 ])
 
@@ -466,12 +465,6 @@ async function copyRunId() {
   border-radius: var(--radius-pill);
   background: var(--accent);
   transition: width var(--dur-pop) var(--ease-standard);
-}
-
-.progress-ratio {
-  color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
 .current-task {

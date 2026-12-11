@@ -41,7 +41,7 @@
 
         <section v-if="data.runs" class="usage-panel">
           <header class="usage-panel__head">
-            <h2>统计范围</h2>
+            <h2>明细</h2>
             <span>只统计你本人发起的 Agent 运行</span>
           </header>
           <DescriptionList :items="detailItems" />
@@ -85,7 +85,7 @@ const { options, rangeDays, loading, error, data, load, setRange } = useUsageRan
 const cards = computed(() => {
   const usage = data.value || {}
   return [
-    { key: 'runs', label: '我的运行', value: usage.runs || 0, hint: 'Agent 运行次数', tone: 'neutral' },
+    { key: 'runs', label: '我的运行', value: usage.runs || 0, tone: 'neutral' },
     {
       key: 'tokens',
       label: 'Token 用量',
@@ -94,16 +94,14 @@ const cards = computed(() => {
       tone: 'neutral'
     },
     { key: 'cost', label: '估算成本', value: formatCost(usage.costUsd), hint: '未配置单价时为 0', tone: 'neutral' },
-    { key: 'p95', label: 'P95 耗时', value: formatMs(usage.p95DurationMs), hint: '长尾耗时', tone: 'neutral' }
+    { key: 'p95', label: 'P95 耗时', value: formatMs(usage.p95DurationMs), tone: 'neutral' }
   ]
 })
 
 const detailItems = computed(() => {
   const usage = data.value || {}
   return [
-    { label: '运行次数', value: usage.runs || 0, mono: true },
     { label: '平均耗时', value: formatMs(usage.avgDurationMs), mono: true },
-    { label: 'P95 耗时', value: formatMs(usage.p95DurationMs), mono: true },
     { label: '统计范围', value: `${usage.from || '—'} ~ ${usage.to || '—'}`, mono: true }
   ]
 })

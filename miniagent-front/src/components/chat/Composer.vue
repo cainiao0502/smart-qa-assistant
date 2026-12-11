@@ -100,7 +100,7 @@ const props = defineProps({
   steering: { type: String, default: '' },
   steeringSending: Boolean,
   steeringVisible: Boolean,
-  placeholder: { type: String, default: '输入你的问题，按 Enter 发送' }
+  placeholder: { type: String, default: '输入你的问题' }
 })
 
 const emit = defineEmits([

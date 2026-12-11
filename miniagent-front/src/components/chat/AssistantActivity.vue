@@ -9,7 +9,6 @@
   >
     <StatusDot :status="dotStatus" :pulse="isRunning" />
     <span class="activity-text">{{ summary }}</span>
-    <span v-if="usageText" class="activity-usage">{{ usageText }}</span>
     <span v-if="message.runId" class="activity-link">
       查看运行
       <Icon name="chevron-right" :size="11" />
@@ -29,11 +28,10 @@ const props = defineProps({
 
 defineEmits(['open-run'])
 
-const { buildExecutionTasks, getExecutionProgressMeta, formatRunUsage } = useExecutionTasks()
+const { buildExecutionTasks, getExecutionProgressMeta } = useExecutionTasks()
 
 const tasks = computed(() => buildExecutionTasks(props.message))
 const progress = computed(() => getExecutionProgressMeta(props.message))
-const usageText = computed(() => formatRunUsage(props.message.usage))
 const toolCount = computed(() => (props.message.toolCalls || []).length)
 const stepCount = computed(() => (props.message.agentSteps || []).length)
 
@@ -123,16 +121,6 @@ const summary = computed(() => {
   white-space: nowrap;
   color: var(--content-primary);
   font-weight: var(--weight-medium);
-}
-
-.activity-usage {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 
 .activity-link {
