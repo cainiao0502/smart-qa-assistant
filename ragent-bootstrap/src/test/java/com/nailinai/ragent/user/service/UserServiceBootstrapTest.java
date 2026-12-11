@@ -153,10 +153,16 @@ class UserServiceBootstrapTest {
     void register_passwordPolicyBoundaries() {
         // 24 个汉字 = 72 字节（3 种字符）：允许
         service.validatePasswordPolicy("密".repeat(22) + "码令");
+        // 8 位普通口令：允许；7 位拒绝
+        service.validatePasswordPolicy("Abc12345");
+        assertThatThrownBy(() -> service.validatePasswordPolicy("Abc1234"))
+                .isInstanceOf(BusinessException.class);
         // 25 个汉字 = 75 字节：BCrypt 只处理前 72 字节，拒绝
         assertThatThrownBy(() -> service.validatePasswordPolicy("密".repeat(23) + "码令"))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.validatePasswordPolicy("password1234"))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.validatePasswordPolicy("password"))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.validatePasswordPolicy("aaaaaaaaaaaa"))
                 .isInstanceOf(BusinessException.class);

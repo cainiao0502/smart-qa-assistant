@@ -31,13 +31,15 @@ public class UserService {
     private static final String ADMIN_ROLE = "admin";
 
     /** 口令最小长度；BCrypt 只处理前 72 字节，超出部分静默失效，因此上限按字节校验。 */
-    static final int MIN_PASSWORD_LENGTH = 12;
+    static final int MIN_PASSWORD_LENGTH = 8;
     static final int BCRYPT_MAX_BYTES = 72;
 
     /** 常见弱口令（小写比较）。只拦最典型的几个，重点是长度与字符多样性。 */
     private static final Set<String> COMMON_WEAK_PASSWORDS = Set.of(
-            "password1234", "password12345", "123456789012", "qwertyuiop12",
-            "admin1234567", "letmein123456", "iloveyou1234", "changeme1234");
+            "password", "password1", "password1234", "password12345",
+            "12345678", "123456789012", "qwerty123", "qwertyuiop12",
+            "admin123", "admin1234567", "letmein1", "letmein123456",
+            "iloveyou", "iloveyou1234", "changeme1234");
 
     /** 用户不存在时也做一次 BCrypt 校验，避免按响应时间枚举用户名。 */
     private static final String DUMMY_HASH = BCrypt.hashpw("dummy-password-for-timing");
