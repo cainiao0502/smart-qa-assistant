@@ -56,8 +56,8 @@ Content-Type: application/json
 | sessionId | string | ✅ | 会话ID |
 | question | string | ✅ | 用户问题 |
 | kbId | long | ❌ | 知识库ID，不传则为通用对话 |
-| topK | int | ❌ | 检索返回条数（1-20） |
-| scoreThreshold | double | ❌ | 相似度阈值（0.0-1.0） |
+| topK | int | ❌ | 旧版兼容字段，聊天接口忽略；由管理员检索配置决定 |
+| scoreThreshold | double | ❌ | 旧版兼容字段，聊天接口忽略；由管理员检索配置决定 |
 | documentIds | long[] | ❌ | 限定检索的文档ID列表 |
 | fileTypes | string[] | ❌ | 限定检索的文件类型 |
 | documentNameKeyword | string | ❌ | 文档名关键词过滤 |
@@ -94,7 +94,9 @@ Content-Type: application/json
 
 | 值 | 说明 |
 |------|------|
-| `agent` | 走 Agent 编排（KB/MCP） |
+| `rag` | 已选择知识库且未开启 Agent 时，使用检索证据生成回答并返回引用 |
+| `no_evidence` | 检索没有返回可用片段，直接提示用户补充关键词或检查知识库选择 |
+| `agent` | 用户开启 Agent 或选择 Skill 后，走 Agent 编排和工具调用 |
 | `chat` | 直连 LLM（SYSTEM 意图） |
 | `clarify` | 澄清追问，`clarification` 字段为追问内容，`answer` 同步回填 |
 
@@ -311,7 +313,7 @@ GET /api/kb/{kbId}/members
 ]
 ```
 
-读权限（OWNER/EDITOR/VIEWER）即可查看成员列表。
+仅管理员或知识库所有者可查看成员列表。可检索权限本身不会公开成员用户名和 ID。
 
 ### 2.5 分享 / 修改角色
 
@@ -322,8 +324,8 @@ Content-Type: application/json
 { "username": "bob", "role": "EDITOR" }
 ```
 
-`userId` 与 `username` 二选一；`role` 取 `VIEWER`（默认，只读）或 `EDITOR`（可上传/删除文档、重建索引）。
-仅 owner 可操作；重复分享同一用户按 upsert 改角色处理；不能把 owner 自己加为成员。
+`userId` 与 `username` 二选一；`role` 取 `VIEWER`（默认）或 `EDITOR`。
+当前 HTTP 写接口仅管理员可调用；重复分享同一用户按 upsert 改角色处理；不能把 owner 自己加为成员。
 
 ### 2.6 移除成员
 
@@ -343,12 +345,12 @@ Content-Type: application/json
 { "userRetrievable": true }
 ```
 
-仅管理员可调用。打开后，普通用户在知识库列表中能看到该库，并在聊天检索时命中；
-关闭后普通用户既不可见也不可检索（管理员不受影响）。
+仅管理员可调用。打开后，普通用户在知识库列表中能看到该库并在聊天问答中检索；
+这个开关不会授权查看文档目录、全文、切片、原文件或索引任务。关闭后，未被单独分享的普通用户不可见也不可检索（管理员及库成员不受影响）。
 
 > **权限矩阵**：
 > - **管理员**：全部知识库的读 / 写 / 管理成员 / 删库 / 可见性开关；
-> - **普通用户**：读取 `userRetrievable=true` 的库（角色按 VIEWER），以及自己拥有/被分享的库；
+> - **普通用户**：问答检索 `userRetrievable=true` 的库（以及自己拥有/被分享的库）；直接读取文档源内容需要是知识库成员或所有者；
 > - 写操作（创建、上传、重建索引、删除、成员管理、可见性）统一要求管理员。
 > 无权限访问返回 404（不暴露知识库存在）；只读用户尝试写返回 `FORBIDDEN`。
 
@@ -376,6 +378,8 @@ Content-Type: multipart/form-data
 ```
 GET /api/kb/{kbId}/documents
 ```
+
+文档列表、详情、原文件和任务信息只对管理员、知识库所有者及成员开放。仅有普通问答检索权限的用户会收到 404。
 
 ### 3.3 获取文档详情
 
@@ -647,7 +651,7 @@ GET /api/skills/available
 
 > 除 `login` / `register` 外，所有 `/api/**` 接口均需携带 `Authorization: Bearer <token>`。
 >
-> 其中平台级高危能力仅 `admin` 角色可访问：`/api/mcp/**`、`/api/retrieval/debug/**`，以及 `/api/skills/**` —— **例外是 `GET /api/skills/available`**（技能目录，普通用户可见，用于对话页勾选技能）。普通用户访问受保护路径返回 `FORBIDDEN`。
+> 其中平台级高危能力与管理接口仅 `admin` 角色可访问：`/api/admin/**`、`/api/mcp/**`、`/api/retrieval/debug/**`，以及 `/api/skills/**` —— **例外是 `GET /api/skills/available`**（技能目录，普通用户可见，用于对话页勾选技能）。普通用户访问受保护路径返回 `FORBIDDEN`。
 
 ### 7.1 注册
 
@@ -691,7 +695,7 @@ Content-Type: application/json
   "user": {
     "id": 1,
     "username": "testuser",
-    "role": "USER"
+    "role": "user"
   }
 }
 ```
@@ -863,12 +867,12 @@ Content-Type: application/json
   "stream": false,
   "ragent": {
     "session_id": "openai-7-existing",
-    "top_k": 6,
-    "score_threshold": 0.4,
     "agent_enabled": true
   }
 }
 ```
+
+`top_k` 和 `score_threshold` 为旧版兼容字段，聊天请求会采用管理员的全局或知识库检索配置。
 
 **非流式响应：** 标准 `chat.completion`，额外字段：
 
@@ -927,12 +931,13 @@ data: [DONE]
 
 | 工具 | 参数 | 返回 |
 |---|---|---|
-| `kb_lookup` | `kbId`（必填）、`query`（必填）、`topK`、`scoreThreshold` | 聚焦检索的片段、摘要与引用 |
+| `kb_lookup` | `kbId`（必填）、`query`（必填） | 按管理员配置检索片段，并返回摘要与引用 |
 | `kb_catalog` | `kbId`（必填） | 文档目录（数量 + 文档列表） |
 | `document_detail` | `kbId`（必填）、`docId` / `documentName` 二选一 | 文档详情与切片引用 |
 
-所有工具都是 GET（只读），不会触发人工审批；内部继续走 `KnowledgeBaseAccessService`
-的 OWNER/EDITOR/VIEWER 权限。非成员调用返回错误内容：
+所有工具都是 GET（只读），不会触发人工审批。`kb_lookup` 走知识库问答权限，普通用户仅能访问已开放检索的库。
+`kb_catalog` 与 `document_detail` 会返回文档元数据或切片，只对管理员、知识库所有者和成员开放。
+无权限调用返回错误内容：
 
 ```json
 { "error": "knowledge base not found", "code": "NOT_FOUND" }
@@ -1079,7 +1084,7 @@ curl -s -X POST localhost:8080/api/admin/prompts/chat.rag_user/preview \
 ## 15. 管理端每 KB 检索配置 `/api/admin/kb/{kbId}/retrieval-config`
 
 > 仅管理员可访问。所有字段可为 `null`：**null = 继承全局 `app.rag.*`**。
-> 请求显式 `topK/scoreThreshold` 仍优先于本表；本表优先于全局默认。
+> 单知识库聊天使用本表生效值；本表未覆盖的字段继承全局默认。多知识库联合检索使用全局配置。
 > 更新/重置写 `audit_log`；热路径只读内存缓存（默认 TTL 60s）。
 
 ### 15.1 查询
@@ -1145,7 +1150,8 @@ curl -s -X DELETE localhost:8080/api/admin/kb/1/retrieval-config \
 
 ### 15.3 生效与回退
 
-- 优先级：**请求显式值 > KB 行 > 全局 `app.rag.*`**。
+- 普通单库聊天优先级：**KB 行 > 全局 `app.rag.*`**。多库联合检索使用全局配置。聊天请求中的旧版 `topK/scoreThreshold` 字段会被忽略。
+- 检索调试与离线评估通过内部检索服务调用，可单独指定候选量与阈值。
 - 管理端保存/重置在当前实例立即失效缓存；其他实例最多一个 TTL（默认 60s）后一致。
 - DB 异常时使用上次缓存 → 全局默认，不阻断检索；短 TTL 负缓存避免连接超时风暴。
 - 不在本表配置：重排语义/词法权重、融合模式（weighted/RRF）、关键词归一化口径；
@@ -1272,3 +1278,130 @@ reload 响应：
 健康响应按候选 provider 返回熔断状态（`CLOSED` / `OPEN` / `HALF_OPEN`）。
 DB 候选为空时展示 env 候选。写候选/重载操作写入 `audit_log`，detail 只含
 id/role/provider/model/mask，不含密钥。
+
+---
+
+## 17. 管理员用户管理 `/api/admin/users`
+
+> 仅管理员可访问（`/api/admin/**` 在管理员墙内）。角色恒为小写 `admin` / `user`，
+> 响应永不返回 `passwordHash`；所有写操作写入 `audit_log`。
+
+### 17.1 用户列表
+
+```
+GET /api/admin/users?query=&limit=50&offset=0
+```
+
+`query` 按用户名不区分大小写模糊匹配；`limit` 上限 200，`offset` 为偏移量。
+
+**响应 `data`：**
+
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "username": "alice",
+      "role": "user",
+      "enabled": true,
+      "locked": false,
+      "failedLoginAttempts": 0,
+      "lockedUntil": null,
+      "createdAt": "2026-10-01T08:00:00",
+      "updatedAt": "2026-10-01T08:00:00"
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0
+}
+```
+
+`locked` 表示当前是否处于登录失败锁定期内（由 `lockedUntil` 与当前时间计算）。
+
+### 17.2 修改角色
+
+```
+PATCH /api/admin/users/{id}/role
+Content-Type: application/json
+```
+
+```json
+{ "role": "admin" }
+```
+
+- 角色只能是 `admin` 或 `user`（大小写不敏感，落库统一小写）；
+- 不能修改自己的角色，需由其他管理员操作；
+- 不能降级最后一个启用的管理员；
+- 成功后吊销目标用户全部会话，该用户需重新登录以刷新前端角色；
+- 审计动作：`user.role_change`。
+
+### 17.3 启用 / 停用账号
+
+```
+PATCH /api/admin/users/{id}/status
+Content-Type: application/json
+```
+
+```json
+{ "enabled": false }
+```
+
+- 不能停用当前登录账号；
+- 不能停用最后一个启用的管理员；
+- 停用立即生效：吊销该用户全部会话与名下全部 API Key，之后登录返回
+  `FORBIDDEN`「账号已停用，请联系管理员」；
+- 重新启用不会恢复已吊销的 API Key，需要管理员重新签发；
+- 审计动作：`user.enable` / `user.disable`。
+
+### 17.4 解除登录锁定
+
+```
+POST /api/admin/users/{id}/unlock
+```
+
+清零 `failed_login_attempts` 与 `locked_until`，账号可立即重新尝试登录。
+审计动作：`user.unlock`。
+
+---
+
+## 18. 平台功能开关与审计日志
+
+### 18.1 读取当前功能开关状态（登录用户可用）
+
+```
+GET /api/features
+```
+
+用于前端按全局开关控制 Agent、Skill 与 MCP 能力展示，响应头包含 `Cache-Control: no-store`。
+
+**响应 `data`：**
+
+```json
+{
+  "agentEnabled": false,
+  "skillsEnabled": false,
+  "mcpEnabled": false,
+  "mcpConfigured": false
+}
+```
+
+### 18.2 管理端读写功能开关 `/api/admin/features`
+
+仅管理员可访问（`/api/admin/**`）。`GET /api/admin/features` 返回同上结构；`PUT /api/admin/features` 更新全局开关（`agentEnabled` 关闭时 `skillsEnabled` 与 `mcpEnabled` 会联动收敛为 `false`，写入 `audit_log`，动作名 `platform.features.update`）：
+
+```json
+{
+  "agentEnabled": true,
+  "skillsEnabled": true,
+  "mcpEnabled": false
+}
+```
+
+### 18.3 管理端审计日志查询 `/api/admin/audit`
+
+```
+GET /api/admin/audit?limit=50&offset=0
+```
+
+仅管理员可访问。按时间倒序分页返回脱敏后的审计记录（含 `actorUserId`、`action`、`resourceType`、`resourceId`、`argsHash`、`resultStatus`、`traceId`、`detailJson`），不保存完整敏感参数明文。

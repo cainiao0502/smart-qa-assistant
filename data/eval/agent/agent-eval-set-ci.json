@@ -1,13 +1,13 @@
 {
-  "version": "1.1-ci",
-  "createdAt": "2026-11-03",
-  "description": "Agent 轨迹评估 CI 子集：不依赖 MCP 外部进程，只覆盖内置知识库工具、Skill 渐进式披露与无知识库直答。完整 12 案例（含 MCP 超时/审批/预算）保留在 agent-eval-set.json，需本地启动测试 MCP Server 后运行。",
+  "version": "2.0-ci",
+  "createdAt": "2026-12-17",
+  "description": "Agent 轨迹评估 CI 子集：不依赖 MCP 外部进程，基于 CloudNexus 测试语料覆盖内置知识库工具、Skill 渐进式披露与无知识库直答。完整 12 案例保留在 agent-eval-set.json。",
   "cases": [
     {
       "id": "E01",
       "name": "单工具检索",
-      "question": "shared_buffers 的默认值是多少？",
-      "kbId": 2,
+      "question": "Pro 专业版月付基础价和年付折后价分别是多少？",
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": ["kb_lookup"]
@@ -17,7 +17,7 @@
       "id": "E02",
       "name": "目录浏览",
       "question": "这个知识库里一共有哪些文档？分别多大？",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": ["kb_catalog"]
@@ -27,7 +27,7 @@
       "id": "E03",
       "name": "详情读取",
       "question": "请调用 document_detail 工具查看知识库里第一个文档的第 1 个切片，告诉我它讲了什么。",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": ["document_detail"]
@@ -36,8 +36,8 @@
     {
       "id": "E04",
       "name": "检索加详情组合",
-      "question": "对比一下知识库文档里关于 HNSW 索引参数的说明。",
-      "kbId": 2,
+      "question": "对比一下 NexusBox NB-200Pro 在 Pro 版与 Enterprise 版下的质保期和 DOA 换新差异。",
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": ["kb_lookup"]
@@ -57,7 +57,7 @@
       "id": "E06",
       "name": "未命中诚实回答",
       "question": "知识库里有没有关于 React 组件性能优化的内容？",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": ["kb_lookup"]

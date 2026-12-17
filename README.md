@@ -38,12 +38,12 @@
 
 ### 📚 2. RAG 主链路
 
-- 📤 支持 `txt`、`md`、`pdf` 等文档上传（Apache Tika 提取）
+- 📤 支持 `txt`、`md`、`pdf`、`docx` 等文档上传（PDF 走 PDFBox 按页提取 + 可选视觉 OCR 兜底，其余文本格式走 Apache Tika）
 - ✂️ 语义切分（标题/段落/句子边界，围栏代码块与 Markdown 表格保持完整），写入 PostgreSQL + pgvector（HNSW 索引）
 - 🔍 混合检索：关键词通道 + 向量通道 → 去重 → Rerank（语义 + 词汇加权）
 - ✏️ 查询改写（query rewrite），提升检索召回
 - ⏳ 异步索引入库（PARSING → CHUNKING → EMBEDDING → INDEXING 分阶段进度追踪）
-- 📊 检索质量可量化：`data/eval/eval-set.json` 评估集 + 文档级指标（recall@k / precision@k）+ 语义级指标（LLM-as-judge：faithfulness / answerRelevancy）+ 查询改写/重排四组合消融对比
+- 📊 检索质量可量化：`data/kb-cloudnexus/eval/eval-set.json` 评估集 + 文档级指标（recall@k / precision@k）+ 语义级指标（LLM-as-judge：faithfulness / answerRelevancy）+ 查询改写/重排四组合消融对比
 
 ### 💬 3. 聊天与流式输出
 
@@ -155,8 +155,10 @@ ragent-parent/
 - 📚 `KnowledgeBaseView`：知识库管理
 - 🔌 `McpView`：MCP Server 配置、启停、工具发现
 - 🧩 `SkillView`：Skill 管理和调试执行
-- ⚙️ `AdminLayout` 的 **Prompt / 检索配置 / 模型候选** tab：模板编辑与版本回滚、
-  每 KB 检索参数覆盖、模型供应商与协议配置、保存即热重载（管理员；旧入口 `/manage` 默认转到 `/knowledge`，管理员可带 `?tab=` 进入 `/admin/*`）
+- ⚙️ `AdminLayout`（管理员控制台，旧入口 `/manage` 默认转到 `/knowledge`，管理员可带 `/admin/*` 进入）：
+  - **运营与账号**：运营概览（`/admin/overview`）、用户管理（`/admin/users`）、审计日志（`/admin/audit`）
+  - **助手能力**：MCP 服务（`/admin/mcp`）、Skill（`/admin/skills`）、Prompt 模板（`/admin/prompts`）
+  - **检索与模型**：检索配置（`/admin/retrieval`）、模型候选（`/admin/models`）、功能开关（`/admin/features`）
 - 👤 `LoginView` / `SettingsView`（`/profile` 重定向到 `/settings`）：登录注册与个人中心
 
 ### 🔐 权限模型（服务化）
@@ -164,6 +166,7 @@ ragent-parent/
 | 能力 | 管理员 | 普通用户 |
 |------|--------|----------|
 | 文本 / 向量模型供应商配置 | ✅ | — |
+| 用户管理（改角色、启用/停用、解除锁定） | ✅ | — |
 | 知识库创建、文档上传、删除、成员管理 | ✅ | — |
 | 知识库可见性开关（普通用户可检索） | ✅ | — |
 | 聊天、查询被打开的 KB、引用卡片 | ✅ | ✅ |
@@ -173,6 +176,10 @@ ragent-parent/
 普通用户看不到模型配置、知识库写入口与 API Key 管理；每个知识库由管理员用
 `userRetrievable` 开关控制是否对普通用户可检索。V10 迁移后该开关默认关闭，
 已有知识库需要管理员逐个打开普通用户才可检索。
+
+管理员可在 `/admin/users` 查看用户、调整角色（`admin` / `user`）、启用/停用账号与解除
+登录锁定。V11 迁移统一了角色值为小写并新增 `t_user.enabled`；停用账号会立即登出并吊销
+其名下 API Key，不能修改/停用自己，也不能降级或停用最后一个启用的管理员。
 
 ## 🚀 快速启动
 
@@ -184,7 +191,7 @@ ragent-parent/
 # 1. 准备配置：复制模板并填入 API key（LLM/Embedding 至少配一组，否则后端起不来）
 cp .env.example .env
 
-# 2. 构建并启动（首次会自动建表：16 张表 + pgvector 扩展 + 默认知识库）
+# 2. 构建并启动（首次会自动建表：17 张表 + pgvector 扩展 + 默认知识库）
 docker compose up -d --build
 ```
 
@@ -252,7 +259,7 @@ for chunk in client.chat.completions.create(
 #### 2️⃣ 初始化数据库
 
 空库无需手工建表：应用启动时 Flyway 自动执行 `db/migration/` 下的版本化迁移
-（V1 基线 + V2-V9 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
+（V1 基线 + V2-V12 增量，含 pgvector 扩展与全部表/索引）。只需先创建数据库：
 
 ```bash
 # 创建数据库（若已存在会报错，忽略即可）
@@ -264,7 +271,7 @@ psql -U postgres -c "CREATE DATABASE ragent"
 - **建表唯一来源是 `db/migration/`**：原仓库根 `database.sql` 已移除（它自 V3 起就没再
   跟进，导致集成测试跑在比生产更旧的 schema 上）。它只作为冻结快照保留在
   `src/test/resources/legacy/pre-flyway-schema.sql`，供 `FlywayMigrationTest` 模拟旧库。
-  长期 schema 变更请新增 `V10__*.sql`。
+  长期 schema 变更请新增 `V13__*.sql`。
 - 特殊环境可关闭 Flyway：`APP_FLYWAY_ENABLED=false`；需要旧版启动期幂等 DDL 回退时
   再开 `APP_SCHEMA_INITIALIZER_ENABLED=true`。
 
@@ -381,14 +388,13 @@ E2E 使用 `tests/e2e/mock-server.mjs` 模拟登录、流式聊天与反馈接�
 
 ### RAG 评估（可选）
 
-评估集 v2：12 份语料 / 79 条查询（单跳、表格、多跳、改写、英文、干扰、长尾、边界），
-切片与分词复用生产实现，seed 含真实 1024 维 embedding。
+标准测试知识库与评估集：`data/kb-cloudnexus/`（95 份文档含 `.md`/`.pdf`/`.txt` / 137 条查询，覆盖单跳、表格、多跳、新旧条款冲突、时效过滤、改写、英文、干扰、长尾、边界），切片与分词复用生产实现。
 
 ```bash
 # 生成/更新语料种子（需要 .env 里的 EMBEDDING_*）
 mvn -pl ragent-bootstrap -am test -Dtest=EvalSeedGeneratorTest -Deval.seed.generate=true
 
-APP_EVAL_ENABLED=true APP_EVAL_EXIT_AFTER_RUN=true APP_EVAL_SET_PATH=../data/eval/eval-set.json \
+APP_EVAL_ENABLED=true APP_EVAL_EXIT_AFTER_RUN=true APP_EVAL_SET_PATH=../data/kb-cloudnexus/eval/eval-set.json \
   mvn -pl ragent-bootstrap spring-boot:run
 ```
 
@@ -396,11 +402,7 @@ APP_EVAL_ENABLED=true APP_EVAL_EXIT_AFTER_RUN=true APP_EVAL_SET_PATH=../data/eva
 - 消融列的 recall@k / precision@k / MRR@k / NDCG@k 对比（含生产阈值列）；
 - 若再开启 `APP_EVAL_SEMANTIC_ENABLED=true`，追加 RAGAS 五项语义评估。
 
-2026-11-04 v2 基线：
-- 未配置 rerank：recall 0.978 / MRR 0.885 / NDCG 0.907（88/90）
-- 配置 Jina cross-encoder（`min-fused-score=0.1`）：recall 0.989 / MRR 0.966 / NDCG 0.972（89/90）
-
-完整记录见 `docs/benchmarks/2026-11-04-rag-eval-v2.md`。
+测试知识库与评测集结构详见 `data/kb-cloudnexus/README.md`；Agent 轨迹评测详见 `data/eval/agent/README.md`。
 
 ## 📊 适用场景
 

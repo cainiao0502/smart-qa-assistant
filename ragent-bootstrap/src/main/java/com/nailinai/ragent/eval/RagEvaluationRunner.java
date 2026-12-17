@@ -75,7 +75,7 @@ public class RagEvaluationRunner implements ApplicationRunner {
                                org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
                                @Value("${app.eval.enabled:false}") boolean enabled,
                                @Value("${app.eval.semantic-enabled:false}") boolean semanticEnabled,
-                               @Value("${app.eval.set-path:data/eval/eval-set.json}") String evaluationSetPath,
+                               @Value("${app.eval.set-path:data/kb-cloudnexus/eval/eval-set.json}") String evaluationSetPath,
                                @Value("${app.rag.reference-distance-threshold:0.6}") double referenceDistanceThreshold,
                                @Value("${app.eval.skip-rewrite:false}") boolean skipRewrite,
                                @Value("${app.eval.min-recall:0.0}") double minRecall,
@@ -122,7 +122,7 @@ public class RagEvaluationRunner implements ApplicationRunner {
             // 评估集与库脱节时继续跑只会得到全 0 的无效报告，还白白消耗 embedding 调用——
             // 直接中止并给出明确的修复指引（真机教训：aaa.txt 引用的一批文档已被重建的库清空）
             log.error("RAG evaluation aborted: 评估集引用的文档在库中一个都不存在（评估集与库脱节）。"
-                    + "请核对 kbId={} 下的文档名并同步 data/eval/eval-set.json", set.kbId());
+                    + "请核对 kbId={} 下的文档名并同步 {}", set.kbId(), evaluationSetPath);
             finish(1);
             return;
         }

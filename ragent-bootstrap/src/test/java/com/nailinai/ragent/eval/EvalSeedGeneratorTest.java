@@ -3,6 +3,7 @@ package com.nailinai.ragent.eval;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nailinai.ragent.chat.retrieve.KeywordTokenizer;
+import com.nailinai.ragent.chat.service.impl.PdfBoxDocumentParser;
 import com.nailinai.ragent.chat.service.impl.SemanticTextChunker;
 import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import org.junit.jupiter.api.Test;
@@ -27,31 +28,31 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 离线生成 data/eval/seed.sql（手工运行，不参与 CI 测试）。
+ * 离线生成 data/kb-cloudnexus/eval/seed.sql（手工运行，不参与 CI 测试）。
  *
- * <p>为什么用测试而不是脚本：切片与分词必须复用生产实现
- * （{@link SemanticTextChunker} / {@link KeywordTokenizer}），任何 Python 复刻都会随代码漂移，
- * 最终表现为「评估集里的召回率莫名其妙下降」。这里直接调用生产类。</p>
+ * <p>为什么用测试而不是脚本：解析、切片与分词必须复用生产实现
+ * （{@link PdfBoxDocumentParser} / {@link SemanticTextChunker} / {@link KeywordTokenizer}），
+ * 任何 Python 复刻都会随代码漂移，最终表现为「评估集里的召回率莫名其妙下降」。这里直接调用生产类。</p>
  *
  * <p>运行方式（需要 .env 里配置 EMBEDDING_*）：</p>
  * <pre>
  * mvn -pl ragent-bootstrap -am test -Dtest=EvalSeedGeneratorTest -Deval.seed.generate=true
  * </pre>
  *
- * <p>CI 不设置该系统属性，因此该测试始终跳过；seed.sql 是生成产物，随仓库提交。</p>
+ * <p>CI 不设置该系统属性，因此该测试始终跳过；seed.sql 是生成产物。</p>
  */
 @EnabledIfSystemProperty(named = "eval.seed.generate", matches = "true")
 class EvalSeedGeneratorTest {
 
-    private static final long EVAL_KB_ID = 2L;
+    private static final long EVAL_KB_ID = 1L;
     private static final int BATCH_SIZE = 1;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
     void generateSeedSql() throws Exception {
         Path root = repoRoot();
-        Path corpusDir = root.resolve("data/eval/corpus");
-        Path seedFile = root.resolve("data/eval/seed.sql");
+        Path corpusDir = root.resolve("data/kb-cloudnexus/documents");
+        Path seedFile = root.resolve("data/kb-cloudnexus/eval/seed.sql");
         assertThat(corpusDir).as("corpus directory").isDirectory();
 
         Map<String, String> env = readEnv(root.resolve(".env"));
@@ -64,22 +65,26 @@ class EvalSeedGeneratorTest {
 
         List<Path> docs;
         try (Stream<Path> stream = Files.list(corpusDir)) {
-            docs = stream.filter(p -> p.getFileName().toString().endsWith(".md"))
+            docs = stream.filter(p -> {
+                        String lower = p.getFileName().toString().toLowerCase();
+                        return lower.endsWith(".md") || lower.endsWith(".txt") || lower.endsWith(".pdf");
+                    })
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
         }
-        assertThat(docs).hasSizeGreaterThanOrEqualTo(8);
+        assertThat(docs).hasSizeGreaterThanOrEqualTo(50);
 
+        PdfBoxDocumentParser pdfParser = new PdfBoxDocumentParser(200_000);
         SemanticTextChunker chunker = new SemanticTextChunker(500, 80);
-        StringBuilder sql = new StringBuilder(1 << 20);
+        StringBuilder sql = new StringBuilder(1 << 22);
         sql.append("-- ============================================================================\n");
         sql.append("--  评估语料种子（自动生成，勿手改）\n");
         sql.append("--  生成器：EvalSeedGeneratorTest（-Deval.seed.generate=true）\n");
-        sql.append("--  语料：data/eval/corpus/*.md；切片/分词复用生产实现；embedding 由真实供应商生成。\n");
-        sql.append("--  目标：空库（先由 Flyway 执行 db/migration 建表）。kbId=2，owner_user_id=1。\n");
+        sql.append("--  语料：data/kb-cloudnexus/documents；解析/切片/分词复用生产实现；embedding 由真实供应商生成。\n");
+        sql.append("--  目标：空库（先由 Flyway 执行 db/migration 建表）。kbId=1，owner_user_id=1。\n");
         sql.append("-- ============================================================================\n\n");
         sql.append("INSERT INTO knowledge_base (id, name, description, created_at, updated_at, owner_user_id) ")
-                .append("VALUES (2, '评估语料库 v2', '扩展评估集语料（12 份文档 / 73 条查询）', ")
+                .append("VALUES (1, '云枢智联 CloudNexus 标准测试库', '标准大型 RAG 测试库（95 份文档 / 137 条评估查询）', ")
                 .append("CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, 1) ON CONFLICT (id) DO NOTHING;\n\n");
 
         long docId = 1;
@@ -87,14 +92,17 @@ class EvalSeedGeneratorTest {
         int totalChunks = 0;
         for (Path doc : docs) {
             String documentName = doc.getFileName().toString();
-            String content = Files.readString(doc, StandardCharsets.UTF_8);
+            String fileType = documentName.substring(documentName.lastIndexOf('.') + 1).toLowerCase();
+            String content = "pdf".equals(fileType)
+                    ? pdfParser.parse(doc.toFile())
+                    : Files.readString(doc, StandardCharsets.UTF_8);
             List<String> chunks = chunker.split(content);
             assertThat(chunks).as("chunks of %s", documentName).isNotEmpty();
 
             sql.append("INSERT INTO document (id, kb_id, name, file_type, storage_path, content, status, error_message, created_at, updated_at) VALUES (")
                     .append(docId).append(", ").append(EVAL_KB_ID).append(", ")
-                    .append(sqlString(documentName)).append(", 'md', ")
-                    .append(sqlString("eval/" + documentName)).append(", ")
+                    .append(sqlString(documentName)).append(", ").append(sqlString(fileType)).append(", ")
+                    .append(sqlString("kb-cloudnexus/" + documentName)).append(", ")
                     .append(sqlString(content)).append(", 'INDEXED', NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) ")
                     .append("ON CONFLICT (id) DO NOTHING;\n");
 
@@ -235,10 +243,10 @@ class EvalSeedGeneratorTest {
     private Path repoRoot() {
         Path dir = Paths.get("").toAbsolutePath();
         for (int i = 0; i < 4 && dir != null; i++, dir = dir.getParent()) {
-            if (Files.exists(dir.resolve("data/eval/corpus")) && Files.exists(dir.resolve(".env"))) {
+            if (Files.exists(dir.resolve("data/kb-cloudnexus/documents")) && Files.exists(dir.resolve(".env"))) {
                 return dir;
             }
         }
-        throw new IllegalStateException("cannot locate repo root (data/eval/corpus + .env)");
+        throw new IllegalStateException("cannot locate repo root (data/kb-cloudnexus/documents + .env)");
     }
 }

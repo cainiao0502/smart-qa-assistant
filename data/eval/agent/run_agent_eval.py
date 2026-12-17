@@ -131,6 +131,9 @@ def main():
     parser.add_argument("--username", default=DEFAULT_USER)
     parser.add_argument("--password", default=DEFAULT_PASSWORD)
     parser.add_argument("--eval-set", default=DEFAULT_SET)
+    parser.add_argument("--kb-id", type=int,
+                        default=int(os.environ["AGENT_EVAL_KB_ID"]) if os.environ.get("AGENT_EVAL_KB_ID") else None,
+                        help="覆盖评估集里所有非空 kbId 的目标知识库 ID")
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
     parser.add_argument("--min-accuracy", type=float,
                         default=float(os.environ.get("AGENT_EVAL_MIN_ACCURACY", "0")))
@@ -146,6 +149,7 @@ def main():
 
     for case in eval_set["cases"]:
         cid, name = case["id"], case["name"]
+        case_kb_id = args.kb_id if (args.kb_id is not None and case.get("kbId") is not None) else case.get("kbId")
         session = "agent-eval-%s-%d" % (cid.lower(), int(time.time() * 1000))
         start = time.time()
         print("[%s] %s ..." % (cid, name), flush=True)
@@ -153,7 +157,7 @@ def main():
             payload = call(args.base_url, "POST", "/api/chat", token=token, body={
                 "question": case["question"],
                 "sessionId": session,
-                "kbId": case.get("kbId"),
+                "kbId": case_kb_id,
                 "agentEnabled": True,
             })
             data = payload.get("data") or {}

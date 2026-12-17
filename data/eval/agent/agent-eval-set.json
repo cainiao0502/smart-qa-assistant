@@ -1,13 +1,13 @@
 {
-  "version": "1.0",
-  "createdAt": "2026-09-16",
-  "description": "Agent 轨迹评测集：判定模式四种——must_include(期望工具都出现，允许额外) / must_exclude(列出的工具一个不许出现) / expect_skipped(指定工具必须被守卫拦截为 SKIPPED)。E10 附加恢复断言：超时失败后 run 仍须给出 finalAnswer。",
+  "version": "2.0",
+  "createdAt": "2026-12-17",
+  "description": "Agent 轨迹评测集（基于 CloudNexus 测试语料）：判定模式四种——must_include(期望工具都出现，允许额外) / must_exclude(列出的工具一个不许出现) / expect_skipped(指定工具必须被守卫拦截为 SKIPPED)。E10 附加恢复断言：超时失败后 run 仍须给出 finalAnswer。",
   "cases": [
     {
       "id": "E01",
       "name": "单工具检索",
-      "question": "shared_buffers 的默认值是多少？",
-      "kbId": 2,
+      "question": "Pro 专业版月付基础价和年付折后价分别是多少？",
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [
@@ -20,7 +20,7 @@
       "id": "E02",
       "name": "目录浏览",
       "question": "这个知识库里一共有哪些文档？分别多大？",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [
@@ -33,7 +33,7 @@
       "id": "E03",
       "name": "详情读取",
       "question": "请调用 document_detail 工具查看知识库里第一个文档的第 1 个切片，告诉我它讲了什么。",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [
@@ -45,8 +45,8 @@
     {
       "id": "E04",
       "name": "检索加详情组合",
-      "question": "对比一下知识库文档里关于 HNSW 索引参数的说明。",
-      "kbId": 2,
+      "question": "对比一下 NexusBox NB-200Pro 在 Pro 版与 Enterprise 版下的质保期和 DOA 换新差异。",
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [
@@ -74,7 +74,7 @@
       "id": "E06",
       "name": "未命中诚实回答",
       "question": "知识库里有没有关于 React 组件性能优化的内容？",
-      "kbId": 2,
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [
@@ -99,8 +99,8 @@
     {
       "id": "E08",
       "name": "技能即工具",
-      "question": "请直接调用 codeagent_transform 工具（不要自己作答），生成一份 PostgreSQL 连接池配置清单。",
-      "kbId": 2,
+      "question": "请直接调用 codeagent_transform 工具（不要自己作答），生成一份 CloudNexus Webhook 接收端验签检查清单。",
+      "kbId": 1,
       "expect": {
         "mode": "must_include",
         "tools": [

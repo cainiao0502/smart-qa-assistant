@@ -1,12 +1,10 @@
-# 评估门禁（E1）：在真库 + 真实 embedding 供应商上跑 RAG 消融，基线 recall 低于
-# vars.APP_EVAL_MIN_RECALL 时任务失败（app.eval.min-recall 门禁使进程非零退出）。
+# Agent 轨迹评估门禁（基于 CloudNexus 语料）：
+# 旧版小型 RAG 语料（12 份运维文档）与 eval-set.json 已移除；大型 RAG 测评集见
+# data/kb-cloudnexus/eval/eval-set.json，本工作流负责 CI 下的 Agent 工具选择与轨迹回归。
 #
 # 前置配置（仓库 Settings）：
-#   Secrets: EMBEDDING_API_KEY（必填，缺省时任务告警跳过而非失败——PR 流程不被阻塞）
-#            APP_LLM_API_KEY（可选，跑含改写的全量消融列时需要；默认 skip-rewrite=true 不需要）
-#   Variables: APP_EVAL_MIN_RECALL（门禁阈值。2026-11-04 v2 评估集基线 = 0.978（88/90，kbId=2，
-#              12 文档 / 79 查询）；建议 0.95。⚠️ 设 0.5 等于「召回掉一半也算过」
-#              APP_EVAL_MIN_MRR / APP_EVAL_MIN_NDCG 建议 0.8 / 0.85）
+#   Secrets: APP_LLM_API_KEY（必填）、EMBEDDING_API_KEY（必填）
+#   Variables: AGENT_EVAL_MIN_ACCURACY（默认 0 = 仅出报告）
 #
 # 手动触发：Actions → Eval gate → Run workflow。日常由 schedule 每晚跑一次。
 
@@ -22,134 +20,6 @@ on:
     - cron: "0 21 * * *" # 每日 UTC 21:00（北京时间 05:00）
 
 jobs:
-  eval:
-    name: RAG evaluation gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: ragent
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5432/ragent
-      SPRING_DATASOURCE_USERNAME: postgres
-      SPRING_DATASOURCE_PASSWORD: postgres
-      APP_EVAL_ENABLED: "true"
-      APP_EVAL_EXIT_AFTER_RUN: "true"
-      APP_EVAL_SKIP_REWRITE: "true"
-      APP_EVAL_MIN_RECALL: ${{ vars.APP_EVAL_MIN_RECALL || '0.95' }}
-      # 可选：评估集有区分度后，在仓库 Variables 里设置 MRR/NDCG 门禁；默认 0 = 不启用
-      APP_EVAL_MIN_MRR: ${{ vars.APP_EVAL_MIN_MRR || '0' }}
-      APP_EVAL_MIN_NDCG: ${{ vars.APP_EVAL_MIN_NDCG || '0' }}
-      # 语义评估（LLM-as-judge）默认关闭；开启需要 chat 模型 key 且会产生调用成本
-      APP_EVAL_SEMANTIC_ENABLED: ${{ vars.APP_EVAL_SEMANTIC_ENABLED || 'false' }}
-      # spring-boot:run 的工作目录默认是模块 basedir（ragent-bootstrap，见启动日志
-      # "started by runner in .../ragent-bootstrap"），评估集在仓库根的 data/eval/，需上跳一级
-      APP_EVAL_SET_PATH: ../data/eval/eval-set.json
-      EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
-      # skip-rewrite=true 时评估链路不调 chat 模型，但 ChatClient 是必装 bean
-      # （InfraAiAutoConfiguration 在 chat 候选全空时抛 IllegalStateException，上下文启动失败
-      # ——首跑踩坑：进程退出 1 且评估 runner 根本没执行）。占位 key 仅用于让 bean 能装配。
-      APP_LLM_API_KEY: ${{ secrets.APP_LLM_API_KEY || 'dummy-not-used-skip-rewrite' }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: maven
-
-      - name: Skip when no embedding key configured
-        if: env.EMBEDDING_API_KEY == ''
-        run: |
-          echo "::warning::EMBEDDING_API_KEY 未配置，评估门禁跳过（在仓库 Secrets 配置后生效）"
-
-      # service: postgres 起的是全新空库，不建表/不灌语料会必然失败：
-      #   ① 不建表 → 应用启动时 Flyway 会建，但 seed 必须先于评估查询执行；
-      #   ② 不灌语料 → 评估集（kbId=2）与库脱节，evaluationSetInSyncWithDb 判脱节并中止。
-      # 建表统一走 db/migration（与线上同一套迁移），不再维护第二份 database.sql。
-      # seed.sql 内含 embedding，CI 无需调用 embedding 供应商灌数据（只用于查询向量化）。
-      # ON_ERROR_STOP=1 保证建表/灌数失败立即红灯，不被后续语句掩盖。
-      - name: Initialize schema and seed evaluation corpus
-        if: env.EMBEDDING_API_KEY != ''
-        env:
-          PGPASSWORD: postgres
-        run: |
-          # flyway-maven-plugin 读取 classpath:db/migration，需要先编译资源
-          mvn -B -q -pl ragent-bootstrap -am install -DskipTests
-          mvn -B -q -pl ragent-bootstrap flyway:migrate \
-            -Dflyway.url="$SPRING_DATASOURCE_URL" \
-            -Dflyway.user="$SPRING_DATASOURCE_USERNAME" \
-            -Dflyway.password="$SPRING_DATASOURCE_PASSWORD"
-          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f data/eval/seed.sql
-          psql -h 127.0.0.1 -U postgres -d ragent -t -A \
-            -c "SELECT 'documents=' || count(*) FROM document" \
-            -c "SELECT 'chunks=' || count(*) FROM document_chunk" \
-            -c "SELECT 'kb=' || id || ' owner=' || coalesce(owner_user_id::text, 'NULL') FROM knowledge_base WHERE id = 2"
-
-      - name: Run evaluation (boot app; eval runner exits the process when done)
-        if: env.EMBEDDING_API_KEY != ''
-        run: |
-          # spring-boot:run 的 goal 会应用到 reactor 全部模块：parent 上没有 mainClass 直接失败
-          # （首跑踩坑）。先 install 兄弟模块到 ~/.m2，再只对 ragent-bootstrap 单模块 run。
-          mvn -B -pl ragent-bootstrap -am install -DskipTests
-          mvn -B -pl ragent-bootstrap spring-boot:run \
-            -Dspring-boot.run.jvmArguments="-Dspring.main.web-application-type=none" \
-            2>&1 | tee eval.log
-          MVN=${PIPESTATUS[0]}
-          # tee 吃掉退出码，用 PIPESTATUS 取 mvn 的真实退出码：
-          # 门禁阈值失败 / tripwire 中止都经启动失败或非零应用退出落到这里
-          test $MVN -eq 0
-          # 双保险：即便 run goal 不传播应用退出码，「评估跑完」的标志行必须存在
-          grep -q "RAG evaluation finished" eval.log
-
-      # 消融汇总以 notice annotation 输出：公开仓库的 annotations API 可免认证读取，
-      # 评估结果（recall/precision 数字）可远程获取，不必等日志粘贴
-      - name: Publish ablation summaries
-        if: always()
-        run: |
-          [ -f eval.log ] || exit 0
-          grep -E 'ablation|semantic|评估门禁|RAG evaluation aborted' eval.log | head -30 | while IFS= read -r line; do
-            echo "::notice title=Eval::${line:0:500}"
-          done
-
-      - name: Failure diagnostics
-        if: failure()
-        run: |
-          [ -f eval.log ] || exit 0
-          grep -E '^\[ERROR\]' eval.log | head -10 | while IFS= read -r line; do
-            echo "::error title=Eval-Maven::${line:0:700}"
-          done
-          # 启动失败/评估中止的原因在日志尾部（Spring 失败块、runner aborted 行），
-          # 分块转 ::error:: annotation 以便远程读取
-          python3 - <<'PY'
-          log = open('eval.log', encoding='utf-8', errors='replace').read()
-          tail = log[-5600:]
-          for i in range(0, len(tail), 690):
-              chunk = tail[i:i+690].replace('\n', ' | ')
-              print(f"::error title=Eval-tail-{i//690}::{chunk}")
-          PY
-
-      - name: Upload eval log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: eval-log
-          path: eval.log
-          retention-days: 14
-
   agent-eval:
     name: Agent trajectory evaluation (CI subset)
     runs-on: ubuntu-latest
@@ -185,13 +55,15 @@ jobs:
       SPRING_REDIS_PORT: 6379
       APP_LLM_API_KEY: ${{ secrets.APP_LLM_API_KEY }}
       EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
+      APP_BOOTSTRAP_ADMIN_USERNAME: eval-admin
+      APP_BOOTSTRAP_ADMIN_PASSWORD: eval-admin-pass
       APP_AGENT_EVAL_ENABLED: "true"
       APP_AGENT_EVAL_USERNAME: agent-eval
       APP_AGENT_EVAL_PASSWORD: agent-eval-pass
       APP_MCP_ENABLED: "false"
       APP_EVAL_ENABLED: "false"
       AGENT_EVAL_MIN_ACCURACY: ${{ vars.AGENT_EVAL_MIN_ACCURACY || '0' }}
-      # 需要 chat + embedding 两类 key；缺一不可（agent 循环和检索都要真实调用）
+      # 需要 chat + embedding 两类 key；缺一不可（agent 循环和入库检索都要真实调用）
       AGENT_EVAL_READY: ${{ secrets.APP_LLM_API_KEY != '' && secrets.EMBEDDING_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -208,21 +80,14 @@ jobs:
         run: echo "::warning::缺少 chat/embedding key，Agent 轨迹评估跳过（配置 Secrets 后生效）"
 
       # flyway:migrate 需读取 classpath:db/migration，所以先编译安装再建表
-      - name: Install modules
+      - name: Install modules and initialize schema
         if: env.AGENT_EVAL_READY == 'true'
-        run: mvn -B -pl ragent-bootstrap -am install -DskipTests
-
-      - name: Initialize schema and seed corpus
-        if: env.AGENT_EVAL_READY == 'true'
-        env:
-          PGPASSWORD: postgres
         run: |
-          # 建表统一走 db/migration，避免与 database.sql 双源漂移
+          mvn -B -pl ragent-bootstrap -am install -DskipTests
           mvn -B -q -pl ragent-bootstrap flyway:migrate \
             -Dflyway.url="$SPRING_DATASOURCE_URL" \
             -Dflyway.user="$SPRING_DATASOURCE_USERNAME" \
             -Dflyway.password="$SPRING_DATASOURCE_PASSWORD"
-          psql -h 127.0.0.1 -U postgres -d ragent -v ON_ERROR_STOP=1 -q -f data/eval/seed.sql
 
       - name: Start backend
         if: env.AGENT_EVAL_READY == 'true'
@@ -238,14 +103,26 @@ jobs:
           done
           echo "backend failed to start"; tail -120 backend.log; exit 1
 
+      - name: Prepare CloudNexus evaluation knowledge base
+        if: env.AGENT_EVAL_READY == 'true'
+        working-directory: data/eval/agent
+        run: |
+          KB_ID=$(python3 prepare_agent_kb.py \
+            --base-url http://127.0.0.1:8080 \
+            --admin-username "$APP_BOOTSTRAP_ADMIN_USERNAME" \
+            --admin-password "$APP_BOOTSTRAP_ADMIN_PASSWORD" \
+            --share-username "$APP_AGENT_EVAL_USERNAME")
+          echo "AGENT_EVAL_KB_ID=$KB_ID" >> "$GITHUB_ENV"
+
       - name: Run agent trajectory evaluation
         if: env.AGENT_EVAL_READY == 'true'
         working-directory: data/eval/agent
         run: |
           python3 run_agent_eval.py \
             --base-url http://127.0.0.1:8080 \
-            --username agent-eval \
-            --password agent-eval-pass \
+            --username "$APP_AGENT_EVAL_USERNAME" \
+            --password "$APP_AGENT_EVAL_PASSWORD" \
+            --kb-id "$AGENT_EVAL_KB_ID" \
             --eval-set agent-eval-set-ci.json \
             --output agent-eval-report.json \
             --min-accuracy "$AGENT_EVAL_MIN_ACCURACY" 2>&1 | tee agent-eval.log
