@@ -2,7 +2,7 @@
   <article class="message-row assistant" :class="{ 'msg-enter': message._isNew }">
     <div class="message-side" aria-hidden="true">
       <div class="assistant-avatar">
-        <BrandMark variant="ink" :size="18" />
+        <BrandMark :size="28" />
       </div>
     </div>
 
@@ -29,6 +29,15 @@
         :render-stream-markdown="renderStreamMarkdown"
         @open-reference="$emit('open-reference', $event)"
       />
+
+      <button
+        v-if="(message.retrievalConfig?.degradedChannels || []).includes('vector')"
+        type="button"
+        class="retrieval-warning"
+        @click="$emit('open-sources', message)"
+      >
+        向量检索暂不可用，本次已使用关键词检索，结果可能不完整。查看检索详情
+      </button>
 
       <ApprovalCard
         v-if="message.approval"
@@ -78,7 +87,7 @@ defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', '
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 6px 0 16px;
+  padding: 16px 0 18px;
 }
 
 .message-row.assistant.msg-enter {
@@ -87,19 +96,14 @@ defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', '
 
 .message-side {
   flex: none;
-  padding-top: 19px;
 }
 
 .assistant-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  color: var(--content-muted);
+  width: 30px;
+  height: 30px;
 }
 
 .message-stack.assistant {
@@ -116,23 +120,55 @@ defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', '
   align-items: center;
   align-self: flex-start;
   gap: 7px;
-  min-height: 20px;
-  font-size: var(--text-sm);
+  min-height: 30px;
+  margin-bottom: 7px;
+  font-size: var(--text-xs);
   color: var(--content-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.message-meta span:first-child {
+  color: var(--content-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+}
+
+.retrieval-warning {
+  align-self: flex-start;
+  margin: 4px 0 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--warning-stroke, var(--stroke-default));
+  border-radius: var(--radius-sm);
+  background: var(--warning-surface, var(--surface-1));
+  color: var(--content-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.retrieval-warning:hover {
+  color: var(--content-primary);
 }
 
 @media (max-width: 600px) {
   .message-row.assistant {
-    gap: 8px;
+    position: relative;
+    padding: 12px 0 16px;
   }
 
   .message-side {
-    padding-top: 18px;
+    position: absolute;
+    top: 12px;
+    left: 0;
+  }
+
+  .message-meta {
+    padding-left: 32px;
   }
 
   .assistant-avatar {
     width: 24px;
-    height: 24px;
   }
 
   .message-stack.assistant {

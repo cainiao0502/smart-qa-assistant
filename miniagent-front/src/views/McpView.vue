@@ -17,14 +17,14 @@
 
     <div v-if="overviewReady && !overview.enabled" class="mcp-notice">
       <StatusBadge label="未启用" tone="danger" />
-      <span>当前 `APP_MCP_ENABLED` 处于关闭状态。配置仍会显示，但 MCP 工具不会参与实际调用。</span>
+      <span>启用管理员的 MCP 外部工具开关，并设置 <code>APP_MCP_ENABLED=true</code> 后，Agent 才能调用已配置的工具。</span>
       <span class="mcp-notice__meta">
         允许工具 {{ allowedToolCount }} 项 · 工具缓存 {{ overview.toolCacheSeconds || 0 }}s · 请求超时 {{ overview.requestTimeoutMs || 0 }}ms
       </span>
     </div>
 
-    <SplitPane list-width="280px">
-      <template #list>
+    <SplitPane :selected-label="selectedServer?.serverId">
+      <template #list="{ collapse }">
         <div class="mcp-list-toolbar">
           <TextField
             v-model="query"
@@ -52,7 +52,8 @@
               type="button"
               class="mcp-item"
               :class="{ 'is-selected': selectedServerId === server.serverId }"
-              @click="selectedServerId = server.serverId"
+              :aria-pressed="selectedServerId === server.serverId"
+              @click="selectedServerId = server.serverId; collapse()"
             >
               <span class="mcp-item__main">
                 <StatusDot
@@ -535,8 +536,7 @@ onMounted(fetchOverview)
   align-items: center;
   gap: 8px;
   flex: none;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding: 18px 16px 8px;
 }
 
 .mcp-list-toolbar :deep(.ui-field) {
@@ -557,7 +557,7 @@ onMounted(fetchOverview)
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px 12px;
 }
 
 .mcp-item {
@@ -565,7 +565,7 @@ onMounted(fetchOverview)
   flex-direction: column;
   gap: 2px;
   width: 100%;
-  padding: 8px 9px;
+  padding: 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -584,7 +584,6 @@ onMounted(fetchOverview)
 .mcp-item.is-selected {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: var(--elevation-inset-accent);
 }
 
 .mcp-item__main {
@@ -629,7 +628,7 @@ onMounted(fetchOverview)
   justify-content: space-between;
   gap: 16px;
   flex: none;
-  padding: 14px 20px;
+  padding: 18px var(--admin-gutter);
   border-bottom: 1px solid var(--stroke-subtle);
 }
 
@@ -670,7 +669,8 @@ onMounted(fetchOverview)
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  padding: 18px var(--admin-gutter) 24px;
+  overflow-wrap: anywhere;
 }
 
 .mcp-error {

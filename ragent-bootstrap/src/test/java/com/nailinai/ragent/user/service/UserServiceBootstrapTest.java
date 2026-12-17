@@ -193,6 +193,28 @@ class UserServiceBootstrapTest {
     }
 
     @Test
+    @DisplayName("登录：账号已停用时拒绝登录，不签发 token 也不清零失败计数")
+    void login_whenDisabled_shouldRejectForbidden() {
+        User user = new User();
+        user.setId(1L);
+        user.setUsername("alice");
+        user.setPasswordHash(BCrypt.hashpw("correct-password-1"));
+        user.setRole("user");
+        user.setEnabled(false);
+        when(userMapper.selectByUsername("alice")).thenReturn(user);
+
+        LoginRequest request = new LoginRequest();
+        request.setUsername("alice");
+        request.setPassword("correct-password-1");
+
+        assertThatThrownBy(() -> service.login(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.FORBIDDEN));
+        verify(userMapper, never()).resetLoginFailures(any());
+    }
+
+    @Test
     @DisplayName("登录：口令错误时原子累计失败次数并写入锁定时间")
     void login_wrongPassword_shouldRecordFailure() {
         User user = new User();

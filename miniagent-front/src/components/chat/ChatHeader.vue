@@ -1,109 +1,99 @@
 <template>
   <header class="chat-header">
-    <div class="chat-heading">
-      <h1 class="chat-title" :title="title">{{ title }}</h1>
-    </div>
-
-    <div class="chat-actions">
-      <button type="button" class="chat-action" @click="$emit('new-chat')">
-        <Icon name="plus" :size="14" />
-        <span>新对话</span>
-      </button>
-    </div>
+    <BrandMark class="mobile-brand" :size="28" />
+    <h1 class="chat-title" :title="title">{{ title }}</h1>
+    <button
+      class="chat-action context-chip"
+      title="对话设置 (Ctrl+Shift+K)"
+      aria-label="对话设置"
+      type="button"
+      @click="$emit('open-context')"
+    >
+      <Icon name="settings" :size="19" />
+      <span>对话设置</span>
+    </button>
+    <IconButton label="新建对话" class="mobile-new" @click="$emit('new-chat')">
+      <Icon name="compose" :size="20" />
+    </IconButton>
   </header>
 </template>
 
 <script setup>
+import BrandMark from '@/components/brand/BrandMark.vue'
 import Icon from '@/ui/Icon.vue'
+import IconButton from '@/ui/IconButton.vue'
 
 defineProps({
-  title: { type: String, default: '新对话' }
+  title: { type: String, default: '智能对话' }
 })
 
-defineEmits(['new-chat'])
+defineEmits(['new-chat', 'open-context'])
 </script>
 
 <style scoped>
 .chat-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
   flex: none;
-  min-height: 52px;
-  padding: 10px 24px;
+  min-height: 66px;
+  padding: 0 28px 0 32px;
   border-bottom: 1px solid var(--stroke-subtle);
-  background: var(--surface-1);
-}
-
-.chat-heading {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 
 .chat-title {
-  max-width: min(56vw, 620px);
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.008em;
-  color: var(--content-primary);
-}
-
-.chat-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
 }
 
 .chat-action {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 32px;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
   padding: 0 12px;
   border: 1px solid var(--stroke-default);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-3);
   color: var(--content-secondary);
   font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
   cursor: pointer;
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    border-color var(--dur-hover) var(--ease-standard),
-    color var(--dur-hover) var(--ease-standard),
-    transform var(--dur-press) var(--ease-standard);
 }
 
 .chat-action:hover {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--stroke-default));
   color: var(--accent);
+  background: var(--accent-soft);
+  border-color: transparent;
 }
 
-.chat-action:active {
-  transform: scale(0.97);
+.mobile-brand,
+.mobile-new {
+  display: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .chat-header {
-    padding: 8px 14px;
+    min-height: 58px;
+    padding: 0 14px;
     gap: 8px;
   }
 
-  .chat-title {
-    max-width: 56vw;
+  .mobile-brand,
+  .mobile-new {
+    display: inline-flex;
   }
 
   .chat-action {
-    width: 32px;
+    border: 0;
+    width: 36px;
     padding: 0;
-    justify-content: center;
+    background: none;
   }
 
   .chat-action span {

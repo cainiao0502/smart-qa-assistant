@@ -45,6 +45,8 @@
             v-for="column in columns"
             :key="`${rowKeyValue(row, index)}-${column.key}`"
             class="ui-table__td"
+            :data-column="column.key"
+            :data-label="column.label"
             :class="cellClasses(column)"
           >
             <slot

@@ -5,19 +5,14 @@
       description="编辑、预览、发布与回滚安全模板"
     >
       <template #actions>
-        <StatusBadge
-          v-if="selectedSummary"
-          :tone="selectedSummary.customized ? 'success' : 'neutral'"
-          :label="selectedSummary.customized ? `已自定义 v${selectedSummary.activeVersion}` : '默认模板'"
-        />
         <IconButton label="刷新模板列表" :disabled="loadingList" @click="loadSummaries">
           <Icon name="refresh" :size="15" />
         </IconButton>
       </template>
     </AdminPageHeader>
 
-    <SplitPane list-width="280px">
-      <template #list>
+    <SplitPane :selected-label="selectedSummary?.label">
+      <template #list="{ collapse }">
         <div class="prompt-list-toolbar">
           <TextField
             v-model="query"
@@ -45,7 +40,8 @@
               type="button"
               class="prompt-item"
               :class="{ 'is-active': selectedKey === summary.key }"
-              @click="selectPrompt(summary.key)"
+              :aria-pressed="selectedKey === summary.key"
+              @click="selectPrompt(summary.key); collapse()"
             >
               <span class="prompt-item__top">
                 <strong>{{ summary.label }}</strong>
@@ -552,8 +548,7 @@ function parseVariables() {
   align-items: center;
   gap: 8px;
   flex: none;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding: 18px 16px 8px;
 }
 
 .prompt-list-toolbar :deep(.ui-field) {
@@ -574,7 +569,7 @@ function parseVariables() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  padding: 8px 12px;
 }
 
 .prompt-item {
@@ -582,7 +577,8 @@ function parseVariables() {
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 9px 10px;
+  padding: 12px;
+  overflow-wrap: anywhere;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -601,7 +597,6 @@ function parseVariables() {
 .prompt-item.is-active {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: var(--elevation-inset-accent);
 }
 
 .prompt-item__top {
@@ -638,6 +633,11 @@ function parseVariables() {
   font-size: var(--text-xs);
 }
 
+.prompt-item.is-active .prompt-item__key,
+.prompt-item.is-active .prompt-item__meta {
+  color: var(--content-secondary);
+}
+
 .prompt-editor {
   display: flex;
   flex-direction: column;
@@ -660,7 +660,8 @@ function parseVariables() {
   justify-content: space-between;
   gap: 16px;
   flex: none;
-  padding: 14px 20px 0;
+  padding: 18px var(--admin-gutter) 0;
+  overflow-wrap: anywhere;
 }
 
 .editor-head__copy {
@@ -691,7 +692,7 @@ function parseVariables() {
 
 .editor-tabs {
   flex: none;
-  padding: 12px 20px;
+  padding: 12px var(--admin-gutter);
   border-bottom: 1px solid var(--stroke-subtle);
 }
 
@@ -702,7 +703,7 @@ function parseVariables() {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  padding: 18px var(--admin-gutter) 24px;
 }
 
 .placeholder-panel {
@@ -755,7 +756,7 @@ function parseVariables() {
 }
 
 .prompt-content-input {
-  min-height: 340px;
+  min-height: clamp(200px, 34vh, 340px);
   font-family: var(--font-mono);
   font-size: var(--text-base);
   line-height: 1.7;
@@ -829,7 +830,7 @@ function parseVariables() {
   justify-content: space-between;
   gap: 12px;
   flex: none;
-  padding: 10px 20px;
+  padding: 12px var(--admin-gutter);
   border-top: 1px solid var(--stroke-subtle);
   background: var(--surface-2);
 }
@@ -841,7 +842,7 @@ function parseVariables() {
   min-width: 0;
 }
 
-.editor-footer__state > span {
+.editor-footer__state > span:not(.ui-status-badge) {
   color: var(--content-muted);
   font-size: var(--text-xs);
 }

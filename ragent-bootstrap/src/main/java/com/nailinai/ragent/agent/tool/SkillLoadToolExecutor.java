@@ -4,10 +4,12 @@ import com.nailinai.ragent.agent.dto.ToolContext;
 import com.nailinai.ragent.agent.dto.ToolExecutionResult;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
+import com.nailinai.ragent.feature.FeatureFlagService;
 import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.skill.SkillDefinition;
 import com.nailinai.ragent.skill.SkillRegistry;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 
 import java.util.LinkedHashMap;
@@ -30,9 +32,15 @@ public class SkillLoadToolExecutor implements ToolExecutor {
     private static final int PREVIEW_CHARS = 1200;
 
     private final SkillRegistry skillRegistry;
+    private FeatureFlagService featureFlagService;
 
     public SkillLoadToolExecutor(SkillRegistry skillRegistry) {
         this.skillRegistry = skillRegistry;
+    }
+
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
     }
 
     @Override
@@ -72,6 +80,9 @@ public class SkillLoadToolExecutor implements ToolExecutor {
 
     @Override
     public ToolExecutionResult execute(Map<String, Object> arguments, ToolContext context) {
+        if (featureFlagService != null && !featureFlagService.get().skillsEnabled()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "skill feature is disabled");
+        }
         String name = arguments == null || arguments.get("name") == null
                 ? null
                 : String.valueOf(arguments.get("name")).trim();

@@ -179,6 +179,7 @@ public class DatabaseSchemaInitializer {
                     """);
             jdbcTemplate.execute("ALTER TABLE t_user ADD COLUMN IF NOT EXISTS failed_login_attempts INT NOT NULL DEFAULT 0");
             jdbcTemplate.execute("ALTER TABLE t_user ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP");
+            jdbcTemplate.execute("ALTER TABLE t_user ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT TRUE");
             jdbcTemplate.execute("""
                     DO $$
                     BEGIN

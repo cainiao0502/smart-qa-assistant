@@ -57,5 +57,8 @@ class ApplicationContextSmokeTest {
         assertThat(context.getBean(com.nailinai.ragent.agent.AgentRuntimeService.class)).isNotNull();
         assertThat(context.getBean(com.nailinai.ragent.user.service.UserService.class)).isNotNull();
         assertThat(context.getBean(com.nailinai.ragent.mcp.SsrfGuard.class)).isNotNull();
+        assertThat(context.getBean(com.nailinai.ragent.feature.FeatureFlagService.class)).isNotNull();
+        assertThat(context.getBean(com.nailinai.ragent.feature.FeatureFlagMapper.class).select())
+                .isEqualTo(com.nailinai.ragent.feature.FeatureFlagState.disabled());
     }
 }

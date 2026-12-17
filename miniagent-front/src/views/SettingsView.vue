@@ -1,97 +1,132 @@
 <template>
-  <section class="settings-page">
-    <AdminPageHeader title="设置" description="管理你的账号信息、外观与登录状态" />
-
-    <div class="settings-body">
-      <section class="settings-section">
-        <header class="settings-section__head">
+  <section ref="settingsPage" class="settings-page">
+    <div class="settings-header">
+      <PageHeader title="设置" />
+      <Segmented v-model="activeTab" class="settings-tabs" :options="settingsTabs" label="设置分类">
+        <template #default="{ option }">
+          <Icon :name="option.icon" :size="18" />{{ option.label }}
+        </template>
+      </Segmented>
+    </div>
+    <div
+      id="settings-panel"
+      class="settings-body"
+      role="tabpanel"
+      :aria-labelledby="`settings-tab-${activeTab}`"
+    >
+      <template v-if="activeTab === 'general'">
+        <section class="settings-section">
           <h2>个人资料</h2>
-          <span>账号信息只读，暂不支持在线修改</span>
-        </header>
-
-        <div class="settings-section__content">
-        <div v-if="loading" class="settings-loading">
-          <Skeleton :rows="4" />
-        </div>
-
-        <div v-else-if="error" class="ui-error-banner" role="alert">
-          <span class="ui-error-banner__text">{{ error }}</span>
-          <div class="ui-error-banner__actions">
-            <Button variant="secondary" size="sm" @click="loadProfile">重试</Button>
-          </div>
-        </div>
-
-        <div v-else-if="profile" class="profile-row">
-          <Avatar :name="profile.username" :size="56" />
-          <div class="profile-copy">
-            <div class="profile-name-line">
-              <strong>{{ profile.username }}</strong>
-              <StatusBadge
-                :label="isAdminProfile ? '管理员' : '普通用户'"
-                :tone="isAdminProfile ? 'accent' : 'neutral'"
-                :dot="false"
-              />
+          <div class="profile-row">
+            <Skeleton v-if="loading" :rows="2" />
+            <div v-else-if="error" class="ui-error-banner" role="alert">
+              <span class="ui-error-banner__text">{{ error }}</span>
+              <div class="ui-error-banner__actions">
+                <Button variant="secondary" size="sm" @click="loadProfile">重试</Button>
+              </div>
             </div>
-            <span>个人知识库与对话数据按账号隔离</span>
+            <div v-else-if="profile" class="profile-identity">
+              <Avatar :name="profile.username" :size="52" />
+              <div class="profile-copy">
+                <div class="profile-name-line">
+                  <strong>{{ profile.username }}</strong>
+                  <StatusBadge
+                    :label="isAdminProfile ? '管理员' : '普通用户'"
+                    :tone="isAdminProfile ? 'accent' : 'neutral'"
+                    :dot="false"
+                  />
+                </div>
+                <span>用户 ID {{ profile.userId ?? profile.id ?? '—' }}</span>
+              </div>
+            </div>
+            <Button class="logout-button" :loading="loggingOut" @click="handleLogout">
+              <template #icon><Icon name="logout" :size="16" /></template>
+              退出登录
+            </Button>
           </div>
-        </div>
+        </section>
 
-        <DescriptionList v-if="profile && !loading && !error" :items="profileItems" dense />
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section__head">
-          <h2>外观</h2>
-          <span>跟随系统时会随操作系统自动切换</span>
-        </header>
-        <div class="settings-section__content">
-          <div class="appearance-row">
-            <Segmented
-              :model-value="theme"
-              :options="themeOptions"
-              label="主题模式"
-              @update:model-value="setTheme"
-            />
-            <span class="appearance-meta">
-              当前显示：{{ resolvedTheme === 'dark' ? '暗色' : '亮色' }}
+        <section class="settings-section">
+          <header class="settings-section__head">
+            <h2>外观</h2>
+            <span v-if="theme === 'auto'" class="settings-caption">
+              <Icon :name="resolvedTheme === 'dark' ? 'moon' : 'sun'" :size="16" />
+              系统当前为{{ resolvedTheme === 'dark' ? '暗色' : '亮色' }}
             </span>
-          </div>
-        </div>
-      </section>
+          </header>
+          <Segmented
+            class="theme-picker"
+            :model-value="theme"
+            :options="themeOptions"
+            label="主题模式"
+            @update:model-value="setTheme"
+          >
+            <template #default="{ option, selected }">
+              <span class="theme-preview" aria-hidden="true">
+                <span v-for="mode in option.modes" :key="mode" class="preview-window" :class="mode">
+                  <span class="preview-sidebar"></span>
+                  <span class="preview-chat"></span>
+                </span>
+              </span>
+              <span class="theme-label">
+                {{ option.label }}
+                <span class="theme-check" aria-hidden="true">
+                  <Icon v-if="selected" name="check" :size="14" />
+                </span>
+              </span>
+            </template>
+          </Segmented>
+        </section>
 
-      <section v-if="isAdmin" class="settings-section">
+        <details class="about">
+          <summary>
+            <BrandMark :size="22" />
+            关于 Ragent
+            <Icon class="about-chevron" name="chevron-down" :size="18" />
+          </summary>
+          <div class="about-copy">
+            <strong>Ragent 智能知识助手</strong>
+            <p>Vue 3、Spring Boot、PostgreSQL 和 pgvector</p>
+          </div>
+        </details>
+      </template>
+
+      <section v-else-if="activeTab === 'keys' && isAdmin" class="settings-section">
         <header class="settings-section__head">
           <h2>API Key</h2>
-          <span>用于 `/v1` OpenAI 兼容接口鉴权；明文仅在创建时返回一次</span>
+          <IconButton
+            label="刷新 API Key 列表"
+            :disabled="keysLoading || creatingKey || revokingKeyId !== null"
+            @click="loadApiKeys"
+          >
+            <Icon name="refresh" :size="18" />
+          </IconButton>
         </header>
-        <div class="settings-section__content settings-section__content--wide">
+        <p class="settings-description">用于调用 OpenAI 兼容接口，密钥仅在创建时完整显示一次。</p>
+        <div class="settings-section__content">
           <form class="key-create-form" @submit.prevent="handleCreateKey">
             <TextField
               v-model="newKeyName"
-              class="key-create-name"
-              placeholder="例如：本地脚本 / CI 评测"
+              placeholder="密钥名称"
               aria-label="API Key 名称"
               maxlength="100"
+              :disabled="creatingKey"
             />
             <SelectMenu
               v-model="newKeyExpiryDays"
-              class="key-create-expiry"
               :options="expiryOptions"
               label="有效期"
+              :disabled="creatingKey"
             />
             <Button
               type="submit"
               variant="primary"
-              size="sm"
               :loading="creatingKey"
-              :disabled="!newKeyName.trim()"
+              :disabled="!newKeyName.trim() || keysLoading || revokingKeyId !== null"
             >
+              <template #icon><Icon name="plus" :size="16" /></template>
               生成密钥
             </Button>
-            <IconButton label="刷新 API Key 列表" :disabled="keysLoading" @click="loadApiKeys">
-              <Icon name="refresh" :size="15" />
-            </IconButton>
           </form>
 
           <div v-if="createdSecret" class="secret-callout" role="status">
@@ -123,7 +158,7 @@
           >
             <template #cell-name="{ row }">
               <div class="key-name-cell">
-                <strong>{{ row.name }}</strong>
+                <strong :title="row.name">{{ row.name }}</strong>
                 <span class="mono key-prefix">{{ row.keyPrefix }}…</span>
               </div>
             </template>
@@ -146,6 +181,7 @@
                 variant="ghost"
                 size="sm"
                 :loading="revokingKeyId === row.id"
+                :disabled="creatingKey || revokingKeyId !== null"
                 @click="handleRevokeKey(row)"
               >
                 吊销
@@ -153,23 +189,38 @@
             </template>
 
             <template #empty>
-              <EmptyState title="暂无 API Key" description="生成一个密钥后，即可通过 `/v1/chat/completions` 调用你的知识库。" />
+              <EmptyState title="暂无 API Key">
+                <template #icon><Icon name="key" :size="22" /></template>
+              </EmptyState>
             </template>
           </DataTable>
         </div>
       </section>
 
-      <section class="settings-section">
+      <section v-else class="settings-section">
         <header class="settings-section__head">
           <h2>长期记忆</h2>
-          <span>系统从对话中提取的个人偏好与事实，可随时查看或删除</span>
+          <span v-if="!memoriesError" class="settings-caption" role="status">
+            <template v-if="memoriesLoading">正在加载…</template>
+            <template v-else-if="memoryFilter.trim()">匹配 {{ visibleMemories.length }} 条</template>
+            <template v-else>共 {{ memories.length }} 条</template>
+          </span>
+          <IconButton label="刷新长期记忆" :disabled="memoriesLoading || deletingMemoryId !== null" @click="loadMemories">
+            <Icon name="refresh" :size="18" />
+          </IconButton>
         </header>
-        <div class="settings-section__content settings-section__content--wide">
-          <div class="memory-toolbar">
-            <span v-if="memories.length" class="memory-count">共 {{ memories.length }} 条记忆</span>
-            <IconButton label="刷新长期记忆" :disabled="memoriesLoading" @click="loadMemories">
-              <Icon name="refresh" :size="15" />
-            </IconButton>
+        <p class="settings-description">助手会在后续对话中参考这些偏好与事实。</p>
+        <div class="settings-section__content">
+          <div v-if="memories.length || memoryFilter" class="memory-search">
+            <Icon name="search" :size="18" />
+            <TextField
+              ref="memorySearch"
+              v-model="memoryFilter"
+              placeholder="搜索记忆"
+              aria-label="搜索记忆"
+              clearable
+              @keydown.esc="clearMemorySearch"
+            />
           </div>
 
           <div v-if="memoriesError" class="ui-error-banner" role="alert">
@@ -181,9 +232,10 @@
 
           <Skeleton v-else-if="memoriesLoading" :rows="3" />
 
-          <div v-else-if="memories.length" class="memory-list">
-            <article v-for="item in memories" :key="item.id" class="memory-item">
+          <div v-else-if="visibleMemories.length" class="memory-list">
+            <article v-for="item in visibleMemories" :key="item.id" class="memory-item">
               <div class="memory-item__main">
+                <p class="memory-item__content">{{ item.content }}</p>
                 <div class="memory-item__meta">
                   <Chip :tone="item.memoryType === 'preference' ? 'accent' : 'info'">
                     {{ memoryTypeLabel(item.memoryType) }}
@@ -191,49 +243,27 @@
                   <span>更新于 {{ formatDate(item.updatedAt || item.createdAt, { withTime: true }) }}</span>
                   <span v-if="item.lastUsedAt">最近使用 {{ formatDate(item.lastUsedAt) }}</span>
                 </div>
-                <p class="memory-item__content">{{ item.content }}</p>
               </div>
               <Button
                 variant="ghost"
                 size="sm"
+                class="memory-delete"
                 :loading="deletingMemoryId === item.id"
+                :disabled="deletingMemoryId !== null"
                 @click="handleDeleteMemory(item)"
               >
+                <template #icon><Icon name="trash" :size="15" /></template>
                 删除
               </Button>
             </article>
           </div>
 
-          <EmptyState
-            v-else
-            title="暂无长期记忆"
-            description="在开启记忆抽取的对话中提到长期偏好或背景事实后，会自动沉淀到这里。"
-          />
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section__head">
-          <h2>会话与账号</h2>
-          <span>退出后需要重新输入用户名和密码</span>
-        </header>
-        <div class="settings-section__content">
-          <div class="account-row">
-            <p>退出登录只会清除本地会话凭证，不会删除你的知识库与消息记录。</p>
-            <Button variant="danger" size="sm" :loading="loggingOut" @click="handleLogout">
-              退出登录
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <header class="settings-section__head">
-          <h2>关于</h2>
-          <span>构建信息与运行环境</span>
-        </header>
-        <div class="settings-section__content">
-          <DescriptionList :items="aboutItems" dense />
+          <EmptyState v-else-if="memoryFilter.trim()" title="没有匹配的记忆" :illustration="searchArt">
+            <template #action>
+              <Button size="sm" @click="clearMemorySearch">清空搜索</Button>
+            </template>
+          </EmptyState>
+          <EmptyState v-else title="暂无长期记忆" :illustration="libraryArt" />
         </div>
       </section>
     </div>
@@ -241,15 +271,18 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiKeyApi, authApi, memoryApi } from '@/api'
 import { confirm } from '@/composables/useConfirm'
 import { useTheme } from '@/composables/useTheme'
 import { useToast } from '@/composables/useToast'
-import { tokenStore } from '@/utils/auth'
+import { isAdminRole, tokenStore } from '@/utils/auth'
 import { formatDate } from '@/utils/format'
-import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
+import BrandMark from '@/components/brand/BrandMark.vue'
+import libraryArt from '@/assets/paper-library.webp'
+import searchArt from '@/assets/paper-search.webp'
+import PageHeader from '@/ui/PageHeader.vue'
 import Avatar from '@/ui/Avatar.vue'
 import Button from '@/ui/Button.vue'
 import Chip from '@/ui/Chip.vue'
@@ -262,7 +295,6 @@ import StatusBadge from '@/ui/StatusBadge.vue'
 import Segmented from '@/ui/Segmented.vue'
 import Skeleton from '@/ui/Skeleton.vue'
 import TextField from '@/ui/TextField.vue'
-import DescriptionList from '@/ui/DescriptionList.vue'
 
 const router = useRouter()
 const toast = useToast()
@@ -286,43 +318,61 @@ const memories = ref([])
 const memoriesLoading = ref(false)
 const memoriesError = ref('')
 const deletingMemoryId = ref(null)
+const memoryFilter = ref('')
+const memorySearch = ref(null)
 
 const expiryOptions = [
   { value: '30', label: '30 天后过期' },
   { value: '90', label: '90 天后过期' },
   { value: '365', label: '1 年后过期' },
-  { value: '', label: '永不过期' }
+  { value: 'never', label: '永不过期' }
 ]
 
 const keyColumns = [
   { key: 'name', label: '名称 / 前缀' },
   { key: 'status', label: '状态', width: 92 },
-  { key: 'lastUsedAt', label: '最近使用', width: 140, secondary: true },
-  { key: 'expiresAt', label: '过期时间', width: 112, secondary: true },
-  { key: 'actions', label: '', width: 76, align: 'right' }
+  { key: 'lastUsedAt', label: '最近使用', width: 164 },
+  { key: 'expiresAt', label: '过期时间', width: 136 },
+  { key: 'actions', label: '操作', width: 84, align: 'right' }
 ]
 
 const themeOptions = [
-  { value: 'auto', label: '跟随系统' },
-  { value: 'light', label: '亮色' },
-  { value: 'dark', label: '暗色' }
+  { value: 'auto', label: '跟随系统', modes: ['light', 'dark'] },
+  { value: 'light', label: '亮色', modes: ['light'] },
+  { value: 'dark', label: '暗色', modes: ['dark'] }
 ]
 
-const isAdminProfile = computed(() => profile.value?.role === 'admin')
-const isAdmin = computed(() => tokenStore.getUser()?.role === 'admin')
+const isAdminProfile = computed(() => isAdminRole(profile.value?.role))
+const isAdmin = computed(() => isAdminRole(tokenStore.getUser()?.role))
 
-const profileItems = computed(() => {
-  const user = profile.value
-  if (!user) return []
-  return [
-    { label: '用户 ID', value: user.userId ?? '—', mono: true }
+const settingsPage = ref(null)
+const activeTab = ref('general')
+const settingsTabs = computed(() => {
+  const tabs = [
+    { value: 'general', label: '常规', icon: 'settings' },
+    { value: 'memory', label: '长期记忆', icon: 'layers' }
   ]
+  if (isAdmin.value) tabs.push({ value: 'keys', label: 'API Key', icon: 'key' })
+  return tabs.map(tab => ({ ...tab, tabId: `settings-tab-${tab.value}`, panelId: 'settings-panel' }))
 })
 
-const aboutItems = [
-  { label: '产品', value: 'Ragent · 智能知识助手' },
-  { label: '技术栈', value: 'Vue 3 · Spring Boot · PostgreSQL + pgvector' }
-]
+watch(activeTab, () => {
+  settingsPage.value?.scrollTo(0, 0)
+})
+
+function clearMemorySearch(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  memoryFilter.value = ''
+  memorySearch.value?.focus()
+}
+
+const visibleMemories = computed(() => {
+  const keyword = memoryFilter.value.trim().toLowerCase()
+  if (!keyword) return memories.value
+  return memories.value.filter((item) =>
+    `${memoryTypeLabel(item.memoryType)} ${item.content}`.toLowerCase().includes(keyword)
+  )
+})
 
 async function loadProfile() {
   loading.value = true
@@ -342,7 +392,7 @@ async function loadProfile() {
 }
 
 function buildExpiresAt(days) {
-  if (!days) return null
+  if (days === 'never') return null
   const date = new Date(Date.now() + Number(days) * 24 * 60 * 60 * 1000)
   const pad = (value) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
@@ -378,7 +428,7 @@ async function loadApiKeys() {
 
 async function handleCreateKey() {
   const name = newKeyName.value.trim()
-  if (!name || creatingKey.value) return
+  if (!name || creatingKey.value || keysLoading.value || revokingKeyId.value !== null) return
   creatingKey.value = true
   try {
     const result = await apiKeyApi.create({
@@ -419,6 +469,7 @@ async function handleRevokeKey(row) {
   revokingKeyId.value = row.id
   try {
     await apiKeyApi.revoke(row.id)
+    if (createdSecret.value?.id === row.id) createdSecret.value = null
     toast.success('API Key 已吊销')
     await loadApiKeys()
   } catch (revokeError) {
@@ -492,80 +543,312 @@ onMounted(() => {
 
 <style scoped>
 .settings-page {
-  display: flex;
-  flex-direction: column;
+  container: settings / inline-size;
   height: 100%;
-  min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
   background: var(--surface-1);
 }
 
+.settings-header,
 .settings-body {
+  max-width: 916px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 4cqi, 40px);
+}
+
+.settings-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--surface-1);
+}
+
+.settings-header .page-header {
+  padding: 36px 0 18px;
+  border: 0;
+}
+
+.settings-header :deep(.page-header__title) {
+  font-size: var(--text-title);
+  letter-spacing: 0;
+}
+
+.settings-tabs,
+.theme-picker {
   display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  width: 100%;
-  padding: 4px 28px 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.settings-tabs {
+  gap: clamp(18px, 4cqi, 34px);
+  border-bottom: 1px solid var(--stroke-default);
+}
+
+.settings-tabs :deep(.ui-segmented__item) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 46px;
+  padding: 0 2px;
+  margin-bottom: -1px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-body);
+  white-space: nowrap;
+}
+
+.settings-tabs :deep(.ui-segmented__item.is-active) {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: var(--weight-semibold);
+}
+
+.settings-body {
+  padding-bottom: 40px;
 }
 
 .settings-section {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 16px 32px;
-  align-items: start;
-  padding: 24px 0 26px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding-block: 28px 32px;
 }
 
-.settings-section:last-child {
-  border-bottom: 0;
+.settings-section + .settings-section,
+.about {
+  border-top: 1px solid var(--stroke-subtle);
+}
+
+.settings-section__head,
+.settings-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .settings-section__head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 2px;
+  justify-content: space-between;
 }
 
-.settings-section__head h2 {
+.settings-section h2 {
+  flex: 1;
   color: var(--content-primary);
-  font-size: var(--text-md);
+  font-size: var(--text-subhead);
   font-weight: var(--weight-semibold);
-  letter-spacing: -0.01em;
 }
 
-.settings-section__head span {
+.settings-caption,
+.settings-description,
+.about-copy p {
   color: var(--content-muted);
-  font-size: var(--text-xs);
-  line-height: 1.55;
+  font-size: var(--text-sm);
+  line-height: 1.65;
+}
+
+.settings-description {
+  margin-top: 4px;
 }
 
 .settings-section__content {
-  min-width: 0;
-  max-width: 560px;
+  margin-top: 20px;
 }
 
-.settings-section__content--wide {
-  max-width: 760px;
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(8px, 2cqi, 20px);
+  margin-top: 16px;
+}
+
+.theme-picker :deep(.ui-segmented__item) {
+  min-width: 0;
+  height: auto;
+  padding: 5px;
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  box-shadow: none;
+  color: var(--content-secondary);
+  font-size: var(--text-base);
+  transition: border-color var(--dur-hover), background var(--dur-hover);
+}
+
+.theme-picker :deep(.ui-segmented__item:hover) {
+  border-color: var(--stroke-strong);
+  background: var(--surface-2);
+}
+
+.theme-picker :deep(.ui-segmented__item.is-active) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
+.theme-preview {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  aspect-ratio: 2;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--stroke-subtle);
+}
+
+/* 预览固定展示目标主题，跟随系统时叠放亮暗两层。 */
+.preview-window {
+  --preview-paper: #fff;
+  --preview-rail: #f2f5fb;
+  --preview-blue: #3459e6;
+  --preview-line: #c9d3e7;
+  --preview-border: #dde4f1;
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 23% 1fr;
+  background: var(--preview-paper);
+}
+
+.preview-window.dark {
+  --preview-paper: #171b26;
+  --preview-rail: #10131c;
+  --preview-blue: #94afff;
+  --preview-line: #505b73;
+  --preview-border: #343c50;
+}
+
+.preview-window + .preview-window {
+  clip-path: polygon(65% 0, 100% 0, 100% 100%, 40% 100%);
+}
+
+.preview-sidebar {
+  border-right: 1px solid var(--preview-border);
+  background:
+    url('/favicon.svg') 18% 9% / 23% auto no-repeat,
+    linear-gradient(var(--preview-blue) 0 0) center 29% / 74% 8% no-repeat,
+    linear-gradient(var(--preview-line) 0 0) 24% 47% / 46% 3% no-repeat,
+    linear-gradient(var(--preview-line) 0 0) 32% 57% / 60% 3% no-repeat,
+    linear-gradient(var(--preview-line) 0 0) 24% 67% / 46% 3% no-repeat,
+    var(--preview-rail);
+}
+
+.preview-chat {
+  position: relative;
+  background:
+    url('@/assets/paper-plane.webp') center 22% / 42% auto no-repeat,
+    linear-gradient(var(--preview-line) 0 0) center 55% / 35% 4% no-repeat;
+}
+
+.preview-chat::after {
+  content: '';
+  position: absolute;
+  inset: 67% 12% 12%;
+  background:
+    radial-gradient(circle at center, var(--preview-blue) 45%, transparent 50%) 97% center / 12% 76% no-repeat,
+    linear-gradient(var(--preview-line) 0 0) 10% center / 33% 14% no-repeat;
+  border-radius: clamp(2px, .7cqi, 7px);
+  border: 1px solid var(--preview-border);
+}
+
+.theme-label,
+.theme-check {
+  display: flex;
+  align-items: center;
+}
+
+.theme-label {
+  justify-content: space-between;
+  padding: 10px 9px 5px;
+}
+
+.theme-check {
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid var(--stroke-strong);
+}
+
+.is-active .theme-check {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.about summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 64px;
+  color: var(--content-secondary);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  list-style: none;
+}
+
+.about summary::-webkit-details-marker {
+  display: none;
+}
+
+.about summary:hover {
+  color: var(--accent);
+}
+
+.about-chevron {
+  margin-left: auto;
+}
+
+.about[open] .about-chevron {
+  transform: rotate(180deg);
+}
+
+.about-copy {
+  padding-left: 32px;
+}
+
+.about-copy p {
+  margin-top: 4px;
 }
 
 .key-create-form {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 152px auto;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 
-.key-create-name {
-  flex: 1 1 220px;
+.key-create-form :deep(.ui-btn) {
+  height: 36px;
 }
 
-.key-create-expiry {
-  width: 148px;
+.settings-section__content :deep(.ui-table-wrap) {
+  padding: 0;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-md);
+}
+
+.settings-section__content :deep(.ui-table__td),
+.settings-section__content :deep(.ui-table__th) {
+  padding-inline: 10px;
+}
+
+.settings-section__content :deep(.ui-table__th) {
+  height: 40px;
+  letter-spacing: 0;
+  background: var(--surface-2);
+}
+
+.settings-section__content :deep(.ui-table__th:last-child) {
+  padding-right: 17px;
+}
+
+.settings-section__content :deep(.ui-table__td) {
+  padding-block: 10px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .secret-callout {
@@ -583,6 +866,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow-wrap: anywhere;
 }
 
 .secret-callout__copy strong {
@@ -631,23 +915,22 @@ onMounted(() => {
   font-size: var(--text-xs);
 }
 
-.memory-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
+.memory-search {
+  position: relative;
+  margin-bottom: 12px;
 }
 
-.memory-count {
+.memory-search > .ui-icon {
+  position: absolute;
+  z-index: 1;
+  top: 9px;
+  left: 12px;
+  pointer-events: none;
   color: var(--content-muted);
-  font-size: var(--text-xs);
 }
 
-.memory-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.memory-search :deep(.ui-field__input) {
+  padding-left: 38px;
 }
 
 .memory-item {
@@ -655,10 +938,20 @@ onMounted(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
+  padding-block: 16px;
+}
+
+.memory-item + .memory-item {
+  border-top: 1px solid var(--stroke-subtle);
+}
+
+.memory-item .memory-delete {
+  flex: none;
+}
+
+.memory-item .memory-delete:hover {
+  color: var(--status-danger);
+  background: var(--status-danger-soft);
 }
 
 .memory-item__main {
@@ -680,20 +973,35 @@ onMounted(() => {
 .memory-item__content {
   margin: 0;
   color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   line-height: 1.6;
   word-break: break-word;
 }
 
-.settings-loading {
-  padding: 6px 0;
+.profile-row,
+.profile-identity {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 14px;
 }
 
 .profile-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-bottom: 14px;
+  justify-content: space-between;
+  margin-top: 16px;
+}
+
+.profile-identity :deep(.ui-avatar) {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.logout-button {
+  flex: none;
+}
+
+.logout-button:hover {
+  color: var(--status-danger);
 }
 
 .profile-copy {
@@ -714,56 +1022,178 @@ onMounted(() => {
   color: var(--content-primary);
   font-size: var(--text-subhead);
   font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
 }
 
 .profile-copy > span {
   color: var(--content-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
-.appearance-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+.about-copy strong {
+  font-weight: var(--weight-medium);
+  font-size: var(--text-md);
 }
 
-.appearance-meta {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
-}
-
-.account-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-.account-row p {
-  color: var(--content-muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
-}
-
-@media (max-width: 820px) {
-  .settings-body {
-    padding: 0 16px 40px;
+@container settings (max-width: 680px) {
+  .settings-header .page-header {
+    padding-block: 22px 10px;
   }
 
   .settings-section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
-    padding: 20px 0 22px;
+    padding-block: 22px 24px;
   }
 
-  .settings-section__content {
-    max-width: none;
+  .theme-label {
+    padding: 8px 5px 3px;
+  }
+}
+
+@container settings (max-width: 700px) {
+  .settings-section__content :deep(.ui-table colgroup) {
+    display: none;
   }
 
-  .account-row {
-    flex-direction: column;
-    align-items: flex-start;
+  .settings-section__content :deep(.ui-table thead) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .settings-section__content :deep(.ui-table),
+  .settings-section__content :deep(.ui-table tbody) {
+    display: block;
+  }
+
+  .settings-section__content :deep(.ui-table__row) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    padding: 14px;
+    gap: 6px 10px;
+  }
+
+  .settings-section__content :deep(.ui-table__row + .ui-table__row) {
+    border-top: 1px solid var(--stroke-subtle);
+  }
+
+  .settings-section__content :deep(.ui-table .ui-table__td) {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .settings-section__content :deep([data-column="actions"]) {
+    grid-area: 1 / 3;
+  }
+
+  .settings-section__content :deep(.ui-table__td:is([data-column="lastUsedAt"], [data-column="expiresAt"])) {
+    display: flex;
+    justify-content: space-between;
+    grid-column: 1 / -1;
+    color: var(--content-secondary);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .settings-section__content :deep(.ui-table__td:is([data-column="lastUsedAt"], [data-column="expiresAt"]))::before {
+    content: attr(data-label);
+    color: var(--content-muted);
+  }
+}
+
+@container settings (max-width: 540px) {
+  .key-create-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .key-create-form :deep(.ui-field) {
+    grid-column: 1 / -1;
+  }
+
+  .theme-picker :deep(.ui-segmented__item) {
+    padding: 3px 3px 5px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-xs);
+  }
+
+  .theme-preview {
+    aspect-ratio: 1.55;
+    border-radius: var(--radius-xs);
+  }
+
+  .theme-label {
+    padding-inline: 4px;
+  }
+
+  .theme-check {
+    width: 15px;
+    height: 15px;
+  }
+
+  .profile-row,
+  .profile-identity {
+    gap: 10px;
+  }
+
+  .profile-copy {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+
+  .profile-name-line {
+    display: contents;
+  }
+
+  .profile-name-line strong {
+    flex-basis: 100%;
+    font-size: var(--text-body);
+  }
+
+  .logout-button {
+    padding-inline: 9px;
+  }
+
+  .memory-item {
+    gap: 4px;
+  }
+
+  .memory-item__meta {
+    gap: 4px 8px;
+  }
+
+  .secret-callout__value code {
+    flex-basis: 100%;
+  }
+}
+
+@container settings (max-width: 380px) {
+  .settings-tabs :deep(.ui-segmented__item) {
+    gap: 4px;
+    font-size: var(--text-sm);
+    padding-inline: 0;
+  }
+
+  .theme-label {
+    padding-inline: 2px;
+  }
+
+  .theme-check {
+    width: 13px;
+    height: 13px;
+  }
+
+  .profile-row,
+  .profile-identity {
+    gap: 8px;
+  }
+
+  .logout-button {
+    padding-inline: 6px;
   }
 }
 </style>

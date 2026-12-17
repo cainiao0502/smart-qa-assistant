@@ -29,6 +29,9 @@ public class DocumentTask extends BaseEntity {
     /** 失败时的错误信息，成功时为 null */
     private String errorMessage;
 
+    /** 任务成功但使用降级能力时的提示信息 */
+    private String warningMessage;
+
     /** 解析步骤耗时（毫秒） */
     private Long parseDurationMs;
 

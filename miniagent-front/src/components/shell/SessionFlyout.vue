@@ -1,221 +1,202 @@
 <template>
-  <Transition name="flyout">
-    <div v-if="open" class="flyout-root">
-      <div class="flyout-scrim" @click="$emit('close')"></div>
-      <aside
-        ref="panelRef"
-        class="session-flyout"
-        aria-label="对话记录"
-        :role="isMobile ? 'dialog' : undefined"
-        :aria-modal="isMobile ? 'true' : undefined"
-        tabindex="-1"
-      >
-        <header class="flyout-header">
-          <div class="flyout-heading">
-            <h2 class="flyout-title">对话记录</h2>
-            <span class="flyout-count">{{ sessions.length }}</span>
-          </div>
-          <div class="flyout-actions">
-            <IconButton label="刷新对话记录" size="sm" @click="refresh">
-              <Icon name="refresh" :size="15" />
-            </IconButton>
-            <Button variant="primary" size="sm" @click="createNew">
-              <template #icon>
-                <Icon name="plus" :size="13" />
-              </template>
-              新建
-            </Button>
-          </div>
-        </header>
-
-        <div class="flyout-search">
-          <TextField v-model="query" placeholder="搜索对话…" aria-label="搜索对话" clearable />
-        </div>
-
-        <div class="flyout-list">
-          <Skeleton v-if="loading" :rows="5" />
-
-          <template v-else-if="filteredSessions.length">
-            <div
-              v-for="session in filteredSessions"
-              :key="session.id"
-              class="session-item"
-              :class="{ 'is-active': currentSessionId === session.id }"
-            >
-              <button
-                type="button"
-                class="session-main"
-                :title="session.title"
-                @click="selectSession(session.id)"
-              >
-                <span class="session-dot" aria-hidden="true"></span>
-                <span class="session-copy">
-                  <span class="session-title">{{ session.title }}</span>
-                  <span class="session-meta">
-                    {{ session.kbName || '通用助手' }} · {{ formatTime(session.updatedAt) }}
-                  </span>
-                </span>
-              </button>
-              <IconButton
-                label="删除会话"
-                size="sm"
-                variant="danger"
-                class="session-delete"
-                @click="removeSession(session)"
-              >
-                <Icon name="trash" :size="14" />
-              </IconButton>
-            </div>
-          </template>
-
-          <EmptyState
-            v-else-if="query"
-            title="没有匹配的对话"
-            description="换个关键词试试。"
-          />
-          <EmptyState
-            v-else
-            title="还没有对话"
-            description="发起第一个问题后，这里会自动出现可继续的对话记录。"
-          >
-            <template #icon>
-              <Icon name="message" :size="20" />
-            </template>
-          </EmptyState>
-        </div>
-
-        <footer v-if="sessions.length" class="flyout-footer">
-          <button type="button" class="flyout-clear" @click="clearAll">清空记录</button>
-          <span class="flyout-hint">仅移除快捷入口，不删除消息</span>
-        </footer>
-      </aside>
+  <section class="session-history" aria-label="最近对话">
+    <header class="history-heading">
+      <h2>最近对话</h2>
+      <IconButton ref="searchButton" label="搜索对话" size="sm" :active="searching" :aria-expanded="searching" @click="toggleSearch">
+        <Icon name="search" :size="17" />
+      </IconButton>
+      <IconButton label="刷新对话记录" size="sm" :disabled="loading" @click="refresh">
+        <Icon name="refresh" :size="17" />
+      </IconButton>
+    </header>
+    <div v-if="searching" class="history-search">
+      <TextField
+        ref="searchRef"
+        v-model="query"
+        placeholder="搜索对话或知识库"
+        aria-label="搜索对话"
+        clearable
+        @keydown="onSearchKey"
+      />
+      <span v-if="query.trim()" role="status" class="match-count">{{ filteredSessions.length }} 条结果</span>
     </div>
-  </Transition>
+
+    <div ref="historyList" class="history-list">
+      <Skeleton v-if="loading && !sessions.length" :rows="3" />
+      <template v-else-if="filteredSessions.length">
+        <div
+          v-for="(session, index) in filteredSessions"
+          :key="session.id"
+          class="session-item"
+          :class="{ 'is-active': route.query.session === session.id }"
+        >
+          <router-link
+            :to="{ path: '/', query: { session: session.id } }"
+            class="session-main"
+            :title="session.title"
+            :aria-current="route.query.session === session.id ? 'page' : undefined"
+            @keydown.down.prevent="focusResult(index + 1)"
+            @keydown.up.prevent="focusResult(index - 1)"
+            @keydown.esc="returnToSearch"
+            @click="$emit('close')"
+          >
+            <Icon name="message" :size="17" />
+            <span class="session-copy">
+              <span v-if="!session.match?.inTitle" class="session-title">{{ session.title }}</span>
+              <span v-if="session.match" :class="session.match.inTitle ? 'session-title' : 'match-preview'">
+                {{ session.match.before }}<mark>{{ session.match.text }}</mark>{{ session.match.after }}
+              </span>
+            </span>
+            <time v-if="session.updatedAt && !session.match" :datetime="session.updatedAt">{{ formatTime(session.updatedAt) }}</time>
+          </router-link>
+          <IconButton
+            label="删除会话"
+            variant="danger"
+            size="sm"
+            class="session-delete"
+            :disabled="loading"
+            @click="removeSession(session)"
+          >
+            <Icon name="trash" :size="16" />
+          </IconButton>
+        </div>
+      </template>
+      <p v-else class="history-empty">
+        <Icon :name="query.trim() ? 'search' : 'history'" :size="20" />
+        {{ query.trim() ? '没有匹配的对话' : '暂无对话记录' }}
+      </p>
+    </div>
+
+    <footer v-if="sessions.length && (searching || inDrawer)" class="history-footer">
+      <button type="button" @click="clearAll">清空本地记录</button>
+    </footer>
+  </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '@/api'
 import { tokenStore } from '@/utils/auth'
 import { useToast } from '@/composables/useToast'
 import { confirm } from '@/composables/useConfirm'
-import { isTopOverlay, nextOverlayId, popOverlay, pushOverlay } from '@/ui/overlayStack'
 import {
   clearRecentSessions,
   listRecentSessions,
   removeRecentSession,
   subscribeRecentSessions
 } from '@/utils/chatSessions'
-import Button from '@/ui/Button.vue'
 import IconButton from '@/ui/IconButton.vue'
 import TextField from '@/ui/TextField.vue'
 import Skeleton from '@/ui/Skeleton.vue'
-import EmptyState from '@/ui/EmptyState.vue'
 import Icon from '@/ui/Icon.vue'
 
-const props = defineProps({
-  open: Boolean
-})
-
+defineProps({ inDrawer: Boolean })
 const emit = defineEmits(['close'])
-
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
-
 const sessions = ref([])
 const loading = ref(false)
+const searching = ref(false)
 const query = ref('')
-const panelRef = ref(null)
-let unsubscribe = null
+const searchRef = ref(null)
+const searchButton = ref(null)
+const historyList = ref(null)
+let unsubscribe
 
-// 移动端这里是覆盖页面的弹层：需要 dialog 语义与焦点圈定，
-// 否则键盘 Tab 会跑到被遮住的页面里。
-const layerId = nextOverlayId()
-const mobileQuery = window.matchMedia('(max-width: 860px)')
-const isMobile = ref(mobileQuery.matches)
-let previousFocus = null
-
-const FOCUSABLE = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'textarea:not([disabled])',
-  'select:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])'
-].join(',')
-
-function focusableElements() {
-  const nodes = panelRef.value?.querySelectorAll(FOCUSABLE) || []
-  return [...nodes].filter((element) => {
-    if (element.getAttribute('aria-hidden') === 'true') return false
-    const style = window.getComputedStyle(element)
-    return style.display !== 'none' && style.visibility !== 'hidden'
-  })
+async function toggleSearch() {
+  searching.value = !searching.value
+  query.value = ''
+  await nextTick()
+  if (searching.value) searchRef.value?.focus()
+  else searchButton.value?.$el.focus()
 }
 
-function onViewportChange(event) {
-  isMobile.value = event.matches
+function focusResult(index) {
+  const results = historyList.value.querySelectorAll('.session-main')
+  if (index < 0 && searching.value) searchRef.value?.focus()
+  else results[index]?.focus()
 }
 
-const currentSessionId = computed(() => {
-  return typeof route.query.session === 'string' ? route.query.session : ''
-})
+function returnToSearch(event) {
+  if (!searching.value) return
+  event.stopPropagation()
+  searchRef.value?.focus()
+}
+
+function onSearchKey(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    toggleSearch()
+  } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    focusResult(event.key === 'ArrowDown' ? 0 : filteredSessions.value.length - 1)
+  } else if (event.key === 'Enter') {
+    historyList.value.querySelector('.session-main')?.click()
+  }
+}
 
 const filteredSessions = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   if (!keyword) return sessions.value
-  return sessions.value.filter((session) => {
-    return `${session.title} ${session.kbName || ''}`.toLowerCase().includes(keyword)
-  })
+  const results = []
+  for (const session of sessions.value) {
+    const value = [session.title, session.kbName, session.preview].find(text => text?.toLowerCase().includes(keyword))
+    if (!value) continue
+    const start = value.toLowerCase().indexOf(keyword)
+    const end = start + keyword.length
+    const match = {
+      inTitle: value === session.title,
+      before: start > 5 ? '…' + value.slice(start - 4, start) : value.slice(0, start),
+      text: value.slice(start, end),
+      after: value.slice(end)
+    }
+    results.push({ ...session, match })
+  }
+  return results
 })
 
 function mapSession(session) {
   return {
-    id: session.sessionId || session.id,
+    id: String(session.sessionId || session.id),
     title: session.title || '未命名会话',
-    kbName: session.kbName || '',
-    updatedAt: session.lastActivityAt || session.updatedAt || ''
+    preview: session.preview,
+    kbName: session.kbName,
+    updatedAt: session.lastActivityAt || session.updatedAt
   }
+}
+
+// 流式回复更新本地摘要时，保留服务器返回的更早会话。
+function mergeRecent(recent) {
+  const ids = new Set(recent.map(item => item.id))
+  sessions.value = [...recent, ...sessions.value.filter(item => !ids.has(item.id))]
 }
 
 async function refresh() {
-  // 登录页初始化时壳层可能短暂挂载，此时没有 token，不应发起 401 请求。
-  if (!tokenStore.isLoggedIn()) {
-    sessions.value = listRecentSessions()
-    return
-  }
+  if (loading.value || !tokenStore.isLoggedIn()) return
   loading.value = true
+  const recentBefore = listRecentSessions()
   try {
     const response = await chatApi.listSessions()
     sessions.value = (response.data || []).map(mapSession)
+    const recentUpdates = listRecentSessions().filter(item =>
+      !recentBefore.some(prev => prev.id === item.id && prev.updatedAt === item.updatedAt)
+    )
+    mergeRecent(recentUpdates)
   } catch {
     sessions.value = listRecentSessions()
+    toast.warning('暂时无法刷新，已显示本地对话记录')
   } finally {
     loading.value = false
-  }
-}
-
-function createNew() {
-  window.dispatchEvent(new CustomEvent('ragent:new-chat'))
-  router.push('/')
-  if (window.matchMedia('(max-width: 860px)').matches) {
-    emit('close')
-  }
-}
-
-function selectSession(sessionId) {
-  router.push({ path: '/', query: { session: sessionId } })
-  if (window.matchMedia('(max-width: 860px)').matches) {
-    emit('close')
   }
 }
 
 async function removeSession(session) {
   const ok = await confirm({
     title: '删除会话',
-    message: `删除「${session.title}」将同时清除数据库中的消息记录，此操作不可撤销。`,
+    message: `删除「${session.title}」会一并删除所有消息，且无法恢复。`,
     confirmText: '删除',
     tone: 'danger'
   })
@@ -223,376 +204,223 @@ async function removeSession(session) {
 
   try {
     await chatApi.deleteSession(session.id)
-  } catch {
-    /* 后端不存在时仍允许清理本地快捷入口 */
-  }
-  removeRecentSession(session.id)
-  sessions.value = sessions.value.filter((item) => item.id !== session.id)
-  toast.success('会话已删除')
-  if (currentSessionId.value === session.id) {
-    router.push('/')
+    if (route.query.session === session.id) {
+      await router.push('/')
+      emit('close')
+    }
+    removeRecentSession(session.id)
+    sessions.value = sessions.value.filter(item => item.id !== session.id)
+    toast.success('会话已删除')
+  } catch (error) {
+    toast.error(error.message || '删除会话失败，请重试')
   }
 }
 
 async function clearAll() {
   const ok = await confirm({
-    title: '清空对话记录',
-    message: '清空最近会话列表不会删除数据库消息，只会移除这里的快捷入口。确定继续吗？',
+    title: '清空本地记录',
+    message: '仅清空此浏览器上的会话快捷入口。刷新列表后可重新获取服务器上的记录。',
     confirmText: '清空',
     tone: 'danger'
   })
   if (!ok) return
   clearRecentSessions()
   sessions.value = []
-  toast.success('记录已清空')
+  toast.success('已清空本地记录')
 }
 
 function formatTime(value) {
-  if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  const now = new Date()
-  const sameDay = date.toDateString() === now.toDateString()
-  if (sameDay) {
+  const today = new Date()
+  if (date.toDateString() === today.toDateString()) {
     return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
   }
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-  if (date.toDateString() === yesterday.toDateString()) return '昨天'
+  today.setDate(today.getDate() - 1)
+  if (date.toDateString() === today.toDateString()) return '昨天'
   return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
 }
 
-function onKeydown(event) {
-  if (!props.open) return
-  // 叠开的弹层只让最上层响应
-  if (isMobile.value && !isTopOverlay(layerId)) return
-
-  if (event.key === 'Escape') {
-    emit('close')
-    return
-  }
-
-  // 移动端为模态弹层：Tab 必须被圈在面板内
-  if (!isMobile.value || event.key !== 'Tab') return
-  const focusable = focusableElements()
-  if (!focusable.length) {
-    event.preventDefault()
-    panelRef.value?.focus()
-    return
-  }
-  const first = focusable[0]
-  const last = focusable[focusable.length - 1]
-  const active = document.activeElement
-  if (!panelRef.value?.contains(active)) {
-    event.preventDefault()
-    ;(event.shiftKey ? last : first).focus()
-    return
-  }
-  if (event.shiftKey && active === first) {
-    event.preventDefault()
-    last.focus()
-  } else if (!event.shiftKey && active === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
-function onPointerDown(event) {
-  if (!props.open) return
-  if (panelRef.value?.contains(event.target)) return
-  if (event.target.closest?.('.app-rail, .ui-confirm, .ui-toast')) return
-  emit('close')
-}
-
-watch(
-  () => props.open,
-  async (value) => {
-    if (value) {
-      refresh()
-      document.addEventListener('pointerdown', onPointerDown, true)
-      if (isMobile.value) {
-        previousFocus = document.activeElement
-        pushOverlay(layerId)
-        await nextTick()
-        const target = focusableElements()[0] || panelRef.value
-        target?.focus?.()
-      }
-    } else {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      if (isMobile.value) {
-        popOverlay(layerId)
-        previousFocus?.focus?.()
-        previousFocus = null
-      }
-    }
-  },
-  { immediate: true }
-)
-
 onMounted(() => {
-  // open=true 时 immediate watcher 已负责首次刷新，避免重复请求。
-  if (!props.open) {
-    refresh()
-  }
-  unsubscribe = subscribeRecentSessions((list) => {
-    if (list.length || !sessions.value.length) {
-      sessions.value = list
-    }
-  })
-  document.addEventListener('keydown', onKeydown)
-  mobileQuery.addEventListener?.('change', onViewportChange)
+  refresh()
+  unsubscribe = subscribeRecentSessions(mergeRecent)
 })
-
-onBeforeUnmount(() => {
-  unsubscribe?.()
-  document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('pointerdown', onPointerDown, true)
-  mobileQuery.removeEventListener?.('change', onViewportChange)
-  popOverlay(layerId)
-  previousFocus?.focus?.()
-  previousFocus = null
-})
+onBeforeUnmount(() => unsubscribe?.())
 </script>
 
 <style scoped>
-.flyout-root {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-dropdown);
-  pointer-events: none;
-}
-
-.session-flyout {
-  position: fixed;
-  left: calc(var(--rail-width) + 8px);
-  top: 8px;
-  bottom: 8px;
+.session-history {
   display: flex;
   flex-direction: column;
-  width: var(--flyout-width);
-  border: 1px solid var(--stroke-default);
-  border-radius: var(--radius-lg);
-  background: var(--surface-3);
-  box-shadow: var(--elevation-3);
-  pointer-events: auto;
-  overflow: hidden;
+  height: 100%;
 }
 
-.flyout-scrim {
-  display: none;
-}
-
-.flyout-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 14px 14px 10px;
-}
-
-.flyout-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-}
-
-.flyout-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  color: var(--content-primary);
-}
-
-.flyout-count {
-  color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
-
-.flyout-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.flyout-search {
-  padding: 0 14px 10px;
-}
-
-.flyout-list {
-  flex: 1;
-  min-height: 0;
-  padding: 2px 8px 10px;
-  overflow-y: auto;
-}
-
-.session-item {
+.history-heading {
   display: flex;
   align-items: center;
   gap: 2px;
-  width: 100%;
-  padding-right: 2px;
-  border: 1px solid transparent;
+  padding: 14px 5px 10px 12px;
+}
+
+.history-heading h2 {
+  flex: 1;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--content-muted);
+}
+
+.history-heading :deep(.ui-icon-btn) {
+  color: var(--content-muted);
+}
+
+.history-search {
+  padding: 0 3px 8px;
+}
+
+.match-count {
+  display: block;
+  padding: 8px 8px 0;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+}
+
+.history-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--content-muted);
+  font-size: var(--text-sm);
+}
+
+.session-item {
+  position: relative;
   border-radius: var(--radius-sm);
-  background: transparent;
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    border-color var(--dur-hover) var(--ease-standard);
-}
-
-.session-item:hover {
-  background: var(--surface-2);
-}
-
-.session-item.is-active {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--content-secondary);
+  transition: color var(--dur-hover), background var(--dur-hover);
 }
 
 .session-main {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  flex: 1;
-  min-width: 0;
-  padding: 9px 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 10px 0 12px;
+  border-radius: inherit;
+  font-size: var(--text-sm);
 }
 
 .session-main:focus-visible {
-  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.session-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-top: 7px;
-  border-radius: 50%;
-  background: var(--stroke-strong);
-}
-
-.session-item.is-active .session-dot {
-  background: var(--accent);
-}
-
 .session-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  flex: 1;
+  display: grid;
   min-width: 0;
+  flex: 1;
+  gap: 2px;
+  padding-block: 7px;
 }
 
-.session-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  color: var(--content-primary);
+.session-copy mark {
+  color: var(--accent-strong);
+  background: var(--accent-soft-hover);
+  border-radius: 3px;
 }
 
-.session-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--text-sm);
+.match-preview {
   color: var(--content-muted);
+  font-size: var(--text-xs);
+}
+
+.session-title,
+.match-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-main time {
+  font-size: var(--text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--content-muted);
+}
+
+.is-active time {
+  color: var(--content-secondary);
+}
+
+.session-item:is(:focus-within, :hover) {
+  color: var(--content-primary);
+  background: var(--surface-sunken);
+}
+
+.session-item.is-active {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+
+.session-item:is(:hover, :focus-within) .session-main {
+  padding-right: 37px;
+}
+
+.session-item:is(:hover, :focus-within) time {
+  display: none;
 }
 
 .session-delete {
-  flex: none;
-  opacity: 0.35;
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  right: 6px;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.session-item:hover .session-delete,
-.session-main:focus-visible ~ .session-delete,
-.session-delete:focus-visible {
+.session-item:is(:hover, :focus-within) .session-delete {
+  pointer-events: auto;
   opacity: 1;
 }
 
-.flyout-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 9px 14px;
-  border-top: 1px solid var(--stroke-subtle);
+.history-footer {
+  padding: 6px;
 }
 
-.flyout-clear {
-  padding: 0;
+.history-footer button {
   border: 0;
-  background: transparent;
+  background: none;
+  cursor: pointer;
   color: var(--content-muted);
   font-size: var(--text-sm);
-  cursor: pointer;
 }
 
-.flyout-clear:hover {
+.history-footer button:hover {
   color: var(--status-danger);
 }
 
-.flyout-hint {
-  font-size: var(--text-xs);
-  color: var(--content-muted);
-  text-align: right;
-}
-
-.flyout-enter-active,
-.flyout-leave-active {
-  transition: opacity var(--dur-pop) var(--ease-standard);
-}
-
-.flyout-enter-active .session-flyout,
-.flyout-leave-active .session-flyout {
-  transition:
-    transform var(--dur-pop) var(--ease-standard),
-    opacity var(--dur-pop) var(--ease-standard);
-}
-
-.flyout-enter-from,
-.flyout-leave-to {
-  opacity: 0;
-}
-
-.flyout-enter-from .session-flyout,
-.flyout-leave-to .session-flyout {
-  opacity: 0;
-  transform: translateX(-8px) scale(0.99);
-}
-
-@media (max-width: 860px) {
-  .flyout-scrim {
-    position: fixed;
-    inset: 0;
-    display: block;
-    background: var(--scrim-soft);
-    pointer-events: auto;
+@media (hover: none), (max-width: 860px) {
+  .session-main {
+    padding-right: 42px;
+    min-height: 48px;
+    font-size: var(--text-md);
   }
 
-  .session-flyout {
-    left: 8px;
-    top: 68px;
-    bottom: 8px;
-    width: min(320px, calc(100vw - 16px));
+  .session-main time {
+    display: none;
   }
 
   .session-delete {
-    opacity: 0.7;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .flyout-enter-active .session-flyout,
-  .flyout-leave-active .session-flyout {
-    transition: none;
+    width: 34px;
+    height: 34px;
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 </style>

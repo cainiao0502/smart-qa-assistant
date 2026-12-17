@@ -16,5 +16,6 @@ public class DocumentResponse {
     private String fileType;
     private DocumentStatus status;
     private Long chunkCount;
+    private Long vectorChunkCount;
     private LocalDateTime createdAt;
 }

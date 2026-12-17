@@ -211,11 +211,9 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     /**
-     * 取文档并校验归属：只有所属知识库的所有者才能读到它。
+     * 取文档并校验源内容权限：管理员、所属知识库所有者或成员可以读取。
      *
-     * <p>为什么必须在这里做：文档的读接口（详情、触发入库、删除）此前只用 {@code selectById(docId)}，
-     * 只要知道 docId 就能读到别人的知识库内容、甚至删掉别人的文档——而知识库入口
-     * （上传、删除知识库）是校验了 owner 的，等于数据出口比入口更松。</p>
+     * <p>{@code userRetrievable} 只开放问答检索，不授权读取文档元数据、全文、切片或原文件。</p>
      *
      * <p><b>没有登录上下文的内部调用直接放行</b>（例如知识库级联删除、离线评估）：
      * 这些路径的归属由上游负责，其中级联删除在删知识库前已经校验过 owner。
@@ -232,7 +230,7 @@ public class DocumentServiceImpl implements DocumentService {
             return document;
         }
         try {
-            accessService.requireReadable(document.getKbId(), userId);
+            accessService.requireContentReadable(document.getKbId(), userId);
         } catch (BusinessException exception) {
             // 对外一律返回「不存在」，不暴露「这个文档存在但不属于你」
             throw new BusinessException(ErrorCode.NOT_FOUND, "document not found");
@@ -241,7 +239,7 @@ public class DocumentServiceImpl implements DocumentService {
     }
 
     /**
-     * 校验知识库对当前用户可见。
+     * 校验当前用户是否可以浏览知识库的文档清单。
      *
      * <p>文档列表是知识库内容的出口之一，但此前只按 kbId 查询、没有归属校验：
      * 任何登录用户只要猜到（自增的）kbId，就能列出别人知识库下的文档名、类型与状态。
@@ -259,8 +257,8 @@ public class DocumentServiceImpl implements DocumentService {
         if (userId == null) {
             return;
         }
-        // 与文档读接口保持同一口径：不暴露「这个知识库存在但不属于你」
-        accessService.requireReadable(kbId, userId);
+        // 普通可检索开关不允许浏览文档清单或源内容
+        accessService.requireContentReadable(kbId, userId);
     }
 
     private String resolveFilename(String filename) {
@@ -296,6 +294,7 @@ public class DocumentServiceImpl implements DocumentService {
                 .fileType(document.getFileType())
                 .status(document.getStatus())
                 .chunkCount(document.getChunkCount())
+                .vectorChunkCount(document.getVectorChunkCount())
                 .createdAt(document.getCreatedAt())
                 .build();
     }

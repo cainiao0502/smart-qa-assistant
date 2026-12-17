@@ -14,7 +14,8 @@
       @keydown.esc.prevent="closePanel"
     >
       <span class="ui-select__value">
-        <template v-if="multiple">
+        <slot v-if="$slots.value" name="value" :selected="selectedOptions" />
+        <template v-else-if="multiple">
           <template v-if="selectedOptions.length">
             <Chip
               v-for="option in visibleSelected"
@@ -62,6 +63,7 @@
               type="text"
               role="combobox"
               aria-autocomplete="list"
+              :aria-label="`搜索${label || '选项'}`"
               aria-expanded="true"
               :aria-controls="listboxId"
               :aria-activedescendant="activeOptionId"
@@ -89,7 +91,10 @@
               </span>
               <Icon v-if="isSelected(option.value)" class="ui-select__check" name="check" :size="12" />
             </button>
-            <p v-if="!filteredOptions.length" class="ui-select__empty">没有匹配项</p>
+            <p v-if="!filteredOptions.length" class="ui-select__empty">
+              <slot v-if="!options.length" name="empty">没有匹配项</slot>
+              <template v-else>没有匹配项</template>
+            </p>
           </div>
         </div>
       </Transition>
@@ -182,16 +187,16 @@ function positionPanel() {
   const trigger = triggerRef.value
   if (!trigger) return
   const rect = trigger.getBoundingClientRect()
-  const width = Math.max(rect.width, 220)
   const margin = 8
+  const width = Math.min(Math.max(rect.width, 240), window.innerWidth - margin * 2)
   const left = Math.min(Math.max(margin, rect.left), window.innerWidth - width - margin)
-  const estimatedHeight = Math.min(320, 52 + filteredOptions.value.length * 42)
-  const below = rect.bottom + 6
-  const top = below + estimatedHeight > window.innerHeight - margin
-    ? Math.max(margin, rect.top - estimatedHeight - 6)
-    : below
+  const above = rect.top - margin - 6
+  const below = window.innerHeight - rect.bottom - margin - 6
+  const openAbove = below < 320 && above > below
   panelStyle.value = {
-    top: `${top}px`,
+    top: openAbove ? 'auto' : `${rect.bottom + 6}px`,
+    bottom: openAbove ? `${window.innerHeight - rect.top + 6}px` : 'auto',
+    maxHeight: `${Math.min(320, Math.max(above, below))}px`,
     left: `${left}px`,
     width: `${width}px`
   }

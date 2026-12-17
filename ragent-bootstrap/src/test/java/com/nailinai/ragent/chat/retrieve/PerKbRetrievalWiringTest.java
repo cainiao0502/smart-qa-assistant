@@ -20,7 +20,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.verify;
@@ -53,7 +52,6 @@ class PerKbRetrievalWiringTest {
     void retrievalServiceAppliesEffectiveConfig() {
         EffectiveRetrievalConfig config = config();
         when(kbRetrievalConfigService.resolve(1L, null, null, 4, 0.4)).thenReturn(config);
-        when(embeddingClient.embed(anyString())).thenReturn(List.of(0.1f, 0.2f));
         when(multiChannelRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
         when(neighborContextExpander.expand(eq(1L), anyList(), same(config))).thenReturn(List.of());
 
@@ -80,6 +78,7 @@ class PerKbRetrievalWiringTest {
         assertThat(context.scoreThreshold()).isEqualTo(0.3);
         assertThat(context.config()).isSameAs(config);
         verify(neighborContextExpander).expand(eq(1L), anyList(), same(config));
+        verifyNoInteractions(embeddingClient);
     }
 
     @Test

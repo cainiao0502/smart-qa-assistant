@@ -5,6 +5,7 @@ import com.nailinai.ragent.agent.dto.ToolExecutionResult;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.framework.common.Result;
+import com.nailinai.ragent.feature.FeatureFlagService;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.dto.request.SkillCreateRequest;
 import com.nailinai.ragent.dto.request.SkillExecuteRequest;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
@@ -34,11 +36,17 @@ public class SkillController {
 
     private final SkillRegistry skillRegistry;
     private final SkillToolExecutorFactory skillToolExecutorFactory;
+    private FeatureFlagService featureFlagService;
 
     public SkillController(SkillRegistry skillRegistry,
                            SkillToolExecutorFactory skillToolExecutorFactory) {
         this.skillRegistry = skillRegistry;
         this.skillToolExecutorFactory = skillToolExecutorFactory;
+    }
+
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
     }
 
     /**
@@ -61,6 +69,9 @@ public class SkillController {
      */
     @GetMapping("/available")
     public Result<List<SkillDefinitionResponse>> listAvailableSkills() {
+        if (featureFlagService != null && !featureFlagService.get().skillsEnabled()) {
+            return Result.success(List.of());
+        }
         return Result.success(skillRegistry.listSkills().stream()
                 .map(this::toDefinitionResponse)
                 .toList());
@@ -97,6 +108,9 @@ public class SkillController {
     @PostMapping("/{name}/execute")
     public Result<SkillExecuteResponse> executeSkill(@PathVariable String name,
                                                      @RequestBody SkillExecuteRequest request) {
+        if (featureFlagService != null && !featureFlagService.get().skillsEnabled()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "skill feature is disabled");
+        }
         SkillDefinition skill = skillRegistry.getSkill(name);
         if (!skillToolExecutorFactory.supports(skill)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "skill is not executable: " + name);

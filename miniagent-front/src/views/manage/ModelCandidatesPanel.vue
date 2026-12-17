@@ -2,7 +2,7 @@
   <section class="models-page">
     <AdminPageHeader
       title="模型候选"
-      description="管理员统一配置文本 / 向量模型供应商（OpenAI / Anthropic），保存后自动热重载"
+      description="配置文本与向量模型，保存后自动重载路由。"
     >
       <template #actions>
         <Button variant="primary" size="sm" @click="openCreate">
@@ -100,13 +100,11 @@
         @row-click="openEdit"
       >
         <template #cell-role="{ row }">
-          <Chip :tone="roleChipTone(row.role)">{{ roleLabel(row.role) }}</Chip>
+          <Chip :tone="row.role === 'primary' ? 'accent' : 'neutral'">{{ row.role || '—' }}</Chip>
         </template>
 
         <template #cell-protocol="{ row }">
-          <Chip :tone="row.capability === 'EMBEDDING' ? 'warning' : 'neutral'">
-            {{ protocolLabel(row) }}
-          </Chip>
+          <span class="cell-muted">{{ protocolLabel(row) }}</span>
         </template>
 
         <template #cell-providerModel="{ row }">
@@ -369,13 +367,13 @@ const menuItems = [
 ]
 
 const columns = [
-  { key: 'role', label: '角色', width: 96 },
-  { key: 'protocol', label: '协议', width: 132 },
   { key: 'providerModel', label: '提供商 / 模型' },
+  { key: 'role', label: '角色', width: 108 },
+  { key: 'protocol', label: '协议', width: 124 },
   { key: 'baseUrl', label: '地址', secondary: true },
   { key: 'apiKey', label: '密钥', width: 132, mono: true, secondary: true },
-  { key: 'priority', label: '优先级', width: 84, align: 'right', mono: true },
-  { key: 'enabled', label: '启用', width: 80 },
+  { key: 'priority', label: '优先级', width: 72, align: 'right', mono: true },
+  { key: 'enabled', label: '状态', width: 64 },
   { key: 'circuit', label: '熔断', width: 96 },
   { key: 'actions', label: '操作', width: 56, align: 'center' }
 ]
@@ -422,18 +420,6 @@ const filteredRows = computed(() => {
   })
 })
 
-function roleLabel(role) {
-  return role || '—'
-}
-
-function roleChipTone(role) {
-  if (role === 'primary') return 'danger'
-  if (role === 'utility') return 'success'
-  if (role === 'judge') return 'warning'
-  if (role === 'embedding') return 'warning'
-  return 'neutral'
-}
-
 function protocolLabel(row) {
   const capability = row.capability === 'EMBEDDING' ? '向量' : '文本'
   const protocol = row.protocol === 'ANTHROPIC' ? 'Anthropic' : 'OpenAI'
@@ -441,14 +427,14 @@ function protocolLabel(row) {
 }
 
 function circuitState(provider) {
-  return healthByProvider.value[provider] || 'CLOSED'
+  return healthByProvider.value[provider] || '未知'
 }
 
 function circuitTone(provider) {
   const state = circuitState(provider)
   if (state === 'OPEN') return 'danger'
   if (state === 'HALF_OPEN') return 'warning'
-  return 'success'
+  return state === 'CLOSED' ? 'success' : 'neutral'
 }
 
 function resetFilters() {
@@ -602,8 +588,9 @@ onMounted(loadData)
   flex-wrap: wrap;
   gap: 8px 12px;
   flex: none;
-  padding: 8px 20px;
+  padding: 14px var(--admin-gutter);
   border-bottom: 1px solid var(--stroke-subtle);
+  overflow-wrap: anywhere;
 }
 
 .models-health__summary,
@@ -630,8 +617,14 @@ onMounted(loadData)
   gap: 8px;
 }
 
-.models-search {
-  width: 280px;
+.models-page :deep(.ui-toolbar) {
+  padding: 16px var(--admin-gutter);
+  border-bottom: none;
+  flex: none;
+}
+
+.models-page :deep(.ui-toolbar__main .ui-field) {
+  width: min(100%, 320px);
 }
 
 .models-filter {
@@ -650,6 +643,7 @@ onMounted(loadData)
   flex: 1;
   min-height: 0;
   gap: 8px;
+  padding: 0 var(--admin-gutter) 24px;
 }
 
 .models-error {
@@ -795,18 +789,35 @@ onMounted(loadData)
 }
 
 @media (max-width: 900px) {
-  .models-search {
+  .models-page :deep(.ui-toolbar__main .ui-field) {
+    width: 100%;
+  }
+
+  .models-page :deep(.ui-toolbar__end) {
     width: 100%;
   }
 
   .models-filter {
-    width: 108px;
+    flex: 1;
+    min-width: 0;
   }
 }
 
 @media (max-width: 720px) {
   .models-health {
-    padding: 8px 12px;
+    padding-block: 12px;
+    max-height: 23dvh;
+    overflow-y: auto;
+  }
+
+  .models-page :deep(.ui-toolbar) {
+    padding-block: 12px;
+  }
+
+  .model-cell span,
+  .cell-ellipsis {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .form-grid {

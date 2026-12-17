@@ -12,6 +12,8 @@ public interface McpProcessManager {
 
     McpProcessStatusResponse stop(String serverId);
 
+    void stopAll();
+
     /**
      * 通过 stdio 发送一个 JSON-RPC 请求并等待响应。
      *

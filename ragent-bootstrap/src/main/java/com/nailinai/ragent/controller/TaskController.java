@@ -54,6 +54,7 @@ public class TaskController {
                 .status(task.getStatus())
                 .progress(task.getProgress())
                 .errorMessage(task.getErrorMessage())
+                .warningMessage(task.getWarningMessage())
                 .createdAt(task.getCreatedAt())
                 .updatedAt(task.getUpdatedAt())
                 .build();

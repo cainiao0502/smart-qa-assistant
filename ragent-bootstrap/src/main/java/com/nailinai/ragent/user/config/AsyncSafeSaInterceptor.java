@@ -103,7 +103,7 @@ public class AsyncSafeSaInterceptor implements AsyncHandlerInterceptor {
                 )
                 .check(r -> StpUtil.checkLogin());
 
-        if (requiresAdmin(request.getRequestURI(), request.getMethod())) {
+        if (requiresAdmin(request.getServletPath(), request.getMethod())) {
             StpUtil.checkRole("admin");
         }
         return true;

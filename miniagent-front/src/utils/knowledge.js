@@ -18,15 +18,25 @@ export function isIndexAnomaly(doc) {
   return String(doc?.status || '').toUpperCase() === 'INDEXED' && Number(doc?.chunkCount || 0) <= 0
 }
 
+export function isKeywordOnlyIndex(doc) {
+  const chunkCount = Number(doc?.chunkCount || 0)
+  const vectorChunkCount = Number(doc?.vectorChunkCount ?? chunkCount)
+  return String(doc?.status || '').toUpperCase() === 'INDEXED'
+    && chunkCount > 0
+    && vectorChunkCount < chunkCount
+}
+
 export function canReindex(doc) {
   const status = String(doc?.status || '').toUpperCase()
   if (status === 'INDEXING') return false
+  if (isKeywordOnlyIndex(doc)) return true
   if (status === 'INDEXED' && Number(doc?.chunkCount || 0) > 0) return false
   return true
 }
 
 export function documentStatusMeta(doc) {
   if (isIndexAnomaly(doc)) return { label: '索引异常', tone: 'warning' }
+  if (isKeywordOnlyIndex(doc)) return { label: '关键词模式', tone: 'warning' }
   const key = String(doc?.status || '').toUpperCase()
   return DOCUMENT_STATUS_META[key] || { label: key || '未知', tone: 'neutral' }
 }

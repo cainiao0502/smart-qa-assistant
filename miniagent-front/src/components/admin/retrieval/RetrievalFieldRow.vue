@@ -3,7 +3,7 @@
     <div class="retrieval-field__copy">
       <div class="retrieval-field__label-line">
         <span class="retrieval-field__label">{{ field.label }}</span>
-        <code class="retrieval-field__key">{{ field.key }}</code>
+        <code v-if="!field.label.includes(field.key)" class="retrieval-field__key">{{ field.key }}</code>
       </div>
       <p class="retrieval-field__desc">{{ field.description }}</p>
     </div>
@@ -91,10 +91,10 @@ function displayNumber(value) {
 <style scoped>
 .retrieval-field {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 12px 2px;
+  padding: 16px 2px;
   border-bottom: 1px solid var(--stroke-subtle);
 }
 
@@ -136,12 +136,12 @@ function displayNumber(value) {
 }
 
 .retrieval-field__side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 24px;
   flex: none;
-  width: 232px;
+  width: 340px;
 }
 
 .retrieval-field__control {
@@ -175,7 +175,9 @@ function displayNumber(value) {
 }
 
 .retrieval-field__meta {
+  grid-column: 1 / -1;
   display: flex;
+  justify-content: flex-end;
   gap: 10px;
   color: var(--content-muted);
   font-size: var(--text-xs);
@@ -189,11 +191,12 @@ function displayNumber(value) {
 @media (max-width: 720px) {
   .retrieval-field {
     flex-direction: column;
+    align-items: stretch;
     gap: 8px;
   }
 
   .retrieval-field__side {
-    align-items: stretch;
+    column-gap: 16px;
     width: 100%;
   }
 
@@ -208,6 +211,7 @@ function displayNumber(value) {
 
   .retrieval-field__inherit,
   .retrieval-field__meta {
+    justify-content: flex-start;
     flex-wrap: wrap;
   }
 }

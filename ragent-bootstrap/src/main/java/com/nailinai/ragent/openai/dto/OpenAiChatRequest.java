@@ -10,7 +10,7 @@ import java.util.List;
  * OpenAI Chat Completions 请求的最小兼容子集。
  *
  * <p>采样参数（temperature/top_p/max_tokens 等）暂不支持，会被 Jackson 忽略；
- * 通过 {@code ragent} 扩展传 KB/检索参数。</p>
+ * 通过 {@code ragent} 扩展传知识库范围与会话参数；检索策略由管理员配置。</p>
  */
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -23,7 +23,7 @@ public class OpenAiChatRequest {
     @JsonProperty("stream_options")
     private StreamOptions streamOptions;
 
-    /** 非标准扩展：KB、会话、检索参数 */
+    /** 非标准扩展：KB、会话与文档范围参数 */
     private RagentOptions ragent;
 
     @Data
@@ -48,8 +48,10 @@ public class OpenAiChatRequest {
         private String sessionId;
         @JsonProperty("kb_id")
         private Long kbId;
+        /** 旧版兼容字段；聊天服务忽略，检索条数由管理员配置。 */
         @JsonProperty("top_k")
         private Integer topK;
+        /** 旧版兼容字段；聊天服务忽略，检索阈值由管理员配置。 */
         @JsonProperty("score_threshold")
         private Double scoreThreshold;
         @JsonProperty("agent_enabled")

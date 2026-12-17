@@ -5,6 +5,7 @@ import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.config.ContextBudgetProperties;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
+import com.nailinai.ragent.feature.FeatureFlagService;
 import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.dto.response.DocumentResponse;
@@ -19,6 +20,7 @@ import com.nailinai.ragent.util.PromptBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -58,6 +60,7 @@ public class FinalAnswerComposer {
     private final ContextBudgetProperties contextBudget;
     /** 可观测性门面：单测直接 new 时为 null */
     private GenAiTelemetry telemetry;
+    private FeatureFlagService featureFlagService;
 
     public FinalAnswerComposer(PromptBuilder promptBuilder,
                                DocumentService documentService,
@@ -69,6 +72,11 @@ public class FinalAnswerComposer {
         this.chatClient = chatClient;
         this.skillRegistry = skillRegistry;
         this.contextBudget = contextBudget;
+    }
+
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
     }
 
     // ------------------------------------------------------------------
@@ -84,7 +92,9 @@ public class FinalAnswerComposer {
         List<Long> kbIds = request.resolvedKbIds();
         String documentCatalog = buildDocumentCatalog(kbIds);
         // 渐进式披露：这里只带技能目录；模型调 load_skill 的正文已随 supplementalContexts 进入
-        String skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
+        String skillContext = featureFlagService == null || featureFlagService.get().skillsEnabled()
+                ? skillRegistry.renderSkillCatalog(request.getSkillNames())
+                : "";
 
         List<PromptBudget.Section> sections = new ArrayList<>(promptBuilder.buildContextSections(
                 history, runtimeResult.getRetrievalResult().getChunks(), documentCatalog, skillContext));

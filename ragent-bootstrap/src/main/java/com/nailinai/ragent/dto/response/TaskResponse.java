@@ -32,6 +32,9 @@ public class TaskResponse {
     /** 失败时的错误信息，前端可据此展示具体失败原因 */
     private String errorMessage;
 
+    /** 任务成功但使用降级能力时的提示信息 */
+    private String warningMessage;
+
     /** 任务创建时间 */
     private LocalDateTime createdAt;
 

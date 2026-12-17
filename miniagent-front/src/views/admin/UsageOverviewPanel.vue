@@ -2,7 +2,7 @@
   <section class="overview-page">
     <AdminPageHeader
       title="运营概览"
-      description="运行量、成功率、成本、延迟与回答反馈"
+      :description="dateRange"
     >
       <template #actions>
         <Segmented
@@ -17,7 +17,7 @@
       </template>
     </AdminPageHeader>
 
-    <div class="overview-body">
+    <div class="overview-body" :aria-busy="loading">
       <div v-if="error" class="ui-error-banner" role="alert">
         <span class="ui-error-banner__text">{{ error }}</span>
         <div class="ui-error-banner__actions">
@@ -25,9 +25,9 @@
         </div>
       </div>
 
-      <Skeleton v-if="loading && !data" :rows="8" />
+      <Skeleton v-if="loading && !showOverview" :rows="8" />
 
-      <template v-else-if="data">
+      <template v-else-if="showOverview">
         <div class="metric-grid">
           <MetricCard
             v-for="card in cards"
@@ -41,40 +41,45 @@
 
         <div class="overview-panels">
           <UsageChart
-            :points="data.series"
+            :points="series"
             :days="rangeDays"
-            :total="data.overview.runs || 0"
-            :caption="`${rangeDays} 天`"
-            title="每日运行量"
-          />
+            :end-date="data.to"
+            :total="totals[metric]"
+            :metric="metric"
+            :metric-label="metricOptions.find((item) => item.value === metric).label"
+            :loading="seriesLoading"
+            :error="seriesError"
+            title="每日趋势"
+            @retry="loadSeries"
+          >
+            <template #actions>
+              <Segmented v-model="metric" :options="metricOptions" label="趋势指标" />
+            </template>
+          </UsageChart>
 
           <section class="feedback-panel">
             <header class="feedback-panel__head">
               <h2>回答反馈</h2>
+              <span>共 {{ totals.feedback }} 条</span>
             </header>
 
-            <ProgressBar
-              :value="(data.overview.positiveRate || 0) * 100"
-              tone="success"
-              label="好评率"
-              show-value
-            />
-
-            <div class="feedback-legend">
-              <span>有帮助 {{ data.overview.positiveFeedback || 0 }}</span>
-              <span>没帮助 {{ data.overview.negativeFeedback || 0 }}</span>
+            <div class="feedback-summary">
+              <div class="feedback-ring" :class="{ 'is-empty': !totals.feedback }" :style="{ '--positive': percent(data.positiveRate) }">
+                <strong>{{ totals.feedback ? percent(data.positiveRate) : '—' }}</strong>
+                <span>好评率</span>
+              </div>
+              <div class="feedback-legend">
+                <span>有帮助 <strong>{{ data.positiveFeedback || 0 }}</strong></span>
+                <span>没帮助 <strong>{{ data.negativeFeedback || 0 }}</strong></span>
+              </div>
             </div>
 
-            <DescriptionList :items="feedbackItems" dense />
-
-            <div class="feedback-actions">
-              <Button variant="secondary" size="sm" @click="openNegativeDrawer">
-                <template #icon>
-                  <Icon name="download" :size="14" />
-                </template>
-                查看 / 导出负反馈样本
-              </Button>
-            </div>
+            <Button variant="secondary" @click="openNegativeDrawer">
+              <template #icon>
+                <Icon name="download" :size="16" />
+              </template>
+              查看与导出负反馈样本
+            </Button>
           </section>
         </div>
       </template>
@@ -86,7 +91,7 @@
       width="620px"
     >
       <template #eyebrow>
-        <span class="negative-eyebrow">汇聚用户踩过的问答，便于下载 JSONL 纳入评估集回流</span>
+        <span class="negative-eyebrow">按时间筛选被标记为「没帮助」的回答，最多导出 200 条。</span>
       </template>
 
       <div class="negative-body">
@@ -143,8 +148,6 @@
 </template>
 
 <script setup>
-import Icon from '@/ui/Icon.vue'
-
 import { computed, ref, watch } from 'vue'
 import { metricsApi } from '@/api'
 import { useToast } from '@/composables/useToast'
@@ -156,59 +159,93 @@ import UsageChart from '@/components/admin/UsageChart.vue'
 import Button from '@/ui/Button.vue'
 import Drawer from '@/ui/Drawer.vue'
 import EmptyState from '@/ui/EmptyState.vue'
+import Icon from '@/ui/Icon.vue'
 import IconButton from '@/ui/IconButton.vue'
 import Segmented from '@/ui/Segmented.vue'
 import SelectMenu from '@/ui/SelectMenu.vue'
 import Skeleton from '@/ui/Skeleton.vue'
 import MetricCard from '@/ui/MetricCard.vue'
-import ProgressBar from '@/ui/ProgressBar.vue'
-import DescriptionList from '@/ui/DescriptionList.vue'
 
-const { options, rangeDays, loading, error, data, load, setRange } = useUsageRange(
-  async ({ from, to }) => {
-    const [overviewResponse, seriesResponse] = await Promise.all([
-      metricsApi.overview({ from, to }),
-      metricsApi.timeseries({ from, to, metric: 'runs', bucket: 'day' })
-    ])
-    return {
-      overview: overviewResponse.data || {},
-      series: (seriesResponse.data || []).map((point) => ({
-        bucket: point.bucket,
-        value: Number(point.value) || 0
-      }))
-    }
+const { options, rangeDays, loading, error, data, load, setRange, rangeParams } = useUsageRange(
+  async ({ days, from, to }) => {
+    const response = await metricsApi.overview({ from, to })
+    return { ...response.data, from, to, days }
   },
   { errorMessage: '加载运营概览失败' }
 )
 
+const showOverview = computed(() => data.value?.days === rangeDays.value)
+const dateRange = computed(() => showOverview.value
+  ? `${formatDate(data.value.from)} 至 ${formatDate(data.value.to, { withTime: true })}`
+  : `最近 ${rangeDays.value} 天`)
+
+const metricOptions = [
+  { value: 'runs', label: '运行量' },
+  { value: 'tokens', label: 'Token' },
+  { value: 'cost', label: '成本' },
+  { value: 'feedback', label: '反馈' }
+]
+const metric = ref('runs')
+const totals = computed(() => ({
+  runs: data.value.runs || 0,
+  tokens: (data.value.inputTokens || 0) + (data.value.outputTokens || 0),
+  cost: Number(data.value.costUsd) || 0,
+  feedback: (data.value.positiveFeedback || 0) + (data.value.negativeFeedback || 0)
+}))
+
+const series = ref([])
+const seriesLoading = ref(false)
+const seriesError = ref('')
+let seriesRequestId = 0
+
+async function loadSeries() {
+  const requestId = ++seriesRequestId
+  const { from, to } = data.value
+  seriesLoading.value = true
+  seriesError.value = ''
+  try {
+    const response = await metricsApi.timeseries({ from, to, metric: metric.value, bucket: 'day' })
+    if (requestId === seriesRequestId) series.value = response.data || []
+  } catch (reason) {
+    if (requestId === seriesRequestId) seriesError.value = reason.message || '加载每日趋势失败'
+  } finally {
+    if (requestId === seriesRequestId) seriesLoading.value = false
+  }
+}
+
+watch([data, metric], loadSeries)
+
 const cards = computed(() => {
-  const overview = data.value?.overview || {}
+  const overview = data.value
   return [
     {
       key: 'runs',
       label: '运行次数',
-      value: overview.runs || 0,
+      value: totals.value.runs.toLocaleString('zh-CN'),
       hint: `完成 ${overview.completed || 0} · 失败 ${overview.failed || 0}`,
       tone: 'neutral'
     },
     {
       key: 'success',
       label: '成功率',
-      value: percent(overview.successRate),
-      tone: (overview.successRate || 0) >= 0.95 ? 'success' : 'accent'
+      value: totals.value.runs ? percent(overview.successRate) : '—',
+      hint: `平均耗时 ${formatMs(overview.avgDurationMs)} · P95 ${formatMs(overview.p95DurationMs)}`,
+      tone: 'neutral'
     },
     {
       key: 'tokens',
       label: 'Token 用量',
-      value: formatTokens((overview.inputTokens || 0) + (overview.outputTokens || 0)),
-      hint: '输入 + 输出',
+      value: formatTokens(totals.value.tokens),
+      hint: `输入 ${formatTokens(overview.inputTokens)} · 输出 ${formatTokens(overview.outputTokens)}`,
       tone: 'neutral'
     },
     {
       key: 'cost',
       label: '估算成本',
-      value: formatCost(overview.costUsd),
-      hint: '未配置单价时为 0',
+      value: `$${formatCost(totals.value.cost)}`,
+      hint: totals.value.cost && totals.value.runs
+        ? `平均每次 $${formatCost(totals.value.cost / totals.value.runs)}`
+        : '未配置单价时为 0',
       tone: 'neutral'
     }
   ]
@@ -217,30 +254,13 @@ const cards = computed(() => {
 const toast = useToast()
 
 const negativeOpen = ref(false)
-const negativeSinceDays = ref('30')
+const negativeSinceDays = ref('7')
 const negativeRows = ref([])
 const negativeLoading = ref(false)
 const negativeError = ref('')
 
-const sinceOptions = [
-  { value: '7', label: '最近 7 天' },
-  { value: '30', label: '最近 30 天' },
-  { value: '90', label: '最近 90 天' }
-]
-
-const feedbackItems = computed(() => {
-  const overview = data.value?.overview || {}
-  return [
-    { label: '平均耗时', value: formatMs(overview.avgDurationMs), mono: true },
-    { label: 'P95 耗时', value: formatMs(overview.p95DurationMs), mono: true }
-  ]
-})
-
-function buildSinceIso(days) {
-  const date = new Date(Date.now() - (Number(days) || 30) * 24 * 60 * 60 * 1000)
-  const pad = (value) => String(value).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-}
+const sinceOptions = options.map(({ days, label }) => ({ value: String(days), label: `最近 ${label}` }))
+let negativeRequestId = 0
 
 function summarizeAnswer(answer) {
   const text = String(answer || '').trim()
@@ -249,24 +269,26 @@ function summarizeAnswer(answer) {
 }
 
 async function loadNegativeFeedback() {
+  const requestId = ++negativeRequestId
   negativeLoading.value = true
   negativeError.value = ''
+  negativeRows.value = []
   try {
     const response = await metricsApi.negativeFeedback({
-      since: buildSinceIso(negativeSinceDays.value),
+      since: rangeParams(Number(negativeSinceDays.value)).from,
       limit: 200
     })
-    negativeRows.value = response.data || []
+    if (requestId === negativeRequestId) negativeRows.value = response.data || []
   } catch (loadError) {
-    negativeError.value = loadError.message || '加载负反馈样本失败'
+    if (requestId === negativeRequestId) negativeError.value = loadError.message || '加载负反馈样本失败'
   } finally {
-    negativeLoading.value = false
+    if (requestId === negativeRequestId) negativeLoading.value = false
   }
 }
 
 function openNegativeDrawer() {
+  negativeSinceDays.value = String(rangeDays.value)
   negativeOpen.value = true
-  loadNegativeFeedback()
 }
 
 function downloadNegativeJsonl() {
@@ -282,7 +304,7 @@ function downloadNegativeJsonl() {
   toast.success(`已导出 ${negativeRows.value.length} 条负反馈样本`)
 }
 
-watch(negativeSinceDays, () => {
+watch([negativeSinceDays, negativeOpen], () => {
   if (negativeOpen.value) {
     loadNegativeFeedback()
   }
@@ -302,47 +324,75 @@ watch(negativeSinceDays, () => {
 .overview-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 28px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 28px 40px;
+  padding: 28px var(--admin-gutter) 40px;
+  font-variant-numeric: tabular-nums;
 }
-
 
 .metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-block: 20px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+
+.metric-grid :deep(.ui-metric-card) {
+  gap: 9px;
+  padding: 0 clamp(12px, 1.5vw, 28px);
+  min-height: 0;
+  border-bottom: none;
+  overflow-wrap: anywhere;
+}
+
+.metric-grid :deep(.ui-metric-card + .ui-metric-card) {
+  border-left: 1px solid var(--stroke-default);
+}
+
+.metric-grid :deep(.ui-metric-card__label) {
+  color: var(--content-secondary);
+  letter-spacing: 0;
+  font-size: var(--text-base);
+}
+
+.metric-grid :deep(.ui-metric-card__value) {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-semibold);
+  font-size: clamp(26px, 2.4vw, 36px);
+  letter-spacing: -0.035em;
 }
 
 .overview-panels {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(260px, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: minmax(0, 2fr) minmax(290px, 1fr);
+  gap: 20px;
 }
 
 .feedback-panel {
+  --feedback-negative: color-mix(in srgb, var(--accent) 25%, var(--surface-sunken));
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-md);
+  gap: 24px;
+  padding: 20px 22px 24px;
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-lg);
   background: var(--surface-1);
 }
 
 .feedback-panel__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  min-height: 34px;
   justify-content: space-between;
   gap: 12px;
 }
 
 .feedback-panel__head h2 {
   color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-semibold);
 }
 
@@ -351,20 +401,70 @@ watch(negativeSinceDays, () => {
   font-size: var(--text-xs);
 }
 
-.feedback-legend {
+.feedback-summary {
+  flex: 1;
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
   color: var(--content-muted);
   font-size: var(--text-xs);
 }
 
-.feedback-panel :deep(.ui-desc) {
-  border-top: 1px solid var(--stroke-subtle);
+.feedback-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  width: clamp(122px, 16vh, 160px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(closest-side, var(--surface-1) 79%, transparent 80%),
+    conic-gradient(var(--accent) var(--positive), var(--feedback-negative) 0);
 }
 
-.feedback-actions {
+.feedback-ring.is-empty {
+  --feedback-negative: var(--surface-sunken);
+}
+
+.feedback-ring strong {
+  color: var(--content-primary);
+  font-size: var(--text-title);
+  line-height: 1.4;
+  letter-spacing: -0.025em;
+}
+
+.feedback-legend {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 24px;
+}
+
+.feedback-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.feedback-legend span::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.feedback-legend span:last-child::before {
+  background: var(--feedback-negative);
+}
+
+.feedback-legend strong {
+  font-size: var(--text-md);
+  color: var(--content-primary);
 }
 
 .negative-eyebrow {
@@ -380,6 +480,7 @@ watch(negativeSinceDays, () => {
 
 .negative-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -410,6 +511,7 @@ watch(negativeSinceDays, () => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   color: var(--content-muted);
   font-size: var(--text-xs);
 }
@@ -432,15 +534,45 @@ watch(negativeSinceDays, () => {
   color: var(--content-primary);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 780px) {
   .overview-panels {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px 0;
+    padding-block: 16px;
+  }
+
+  .metric-grid :deep(.ui-metric-card:nth-child(odd)) {
+    border-left: none;
+  }
+
+  .feedback-panel {
+    gap: 16px;
+    padding: 16px;
+  }
+
+  .feedback-summary {
+    flex-direction: row;
+  }
+
+  .feedback-legend {
+    flex-direction: column;
+    align-items: start;
+  }
+
+  .overview-body {
+    gap: 16px;
+    padding-block: 16px 28px;
   }
 }
 
-@media (max-width: 720px) {
-  .overview-body {
-    padding: 12px;
+@media (max-width: 410px) {
+  .metric-grid :deep(.ui-metric-card__hint) {
+    text-wrap: balance;
   }
 }
 </style>

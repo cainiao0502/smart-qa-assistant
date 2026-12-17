@@ -1,6 +1,6 @@
 <template>
   <footer class="composer-area">
-    <div class="composer">
+    <div class="composer" :class="{ 'is-welcome': welcome }">
       <div v-if="steeringVisible" class="steering-row">
         <span class="steering-label">
           <span class="steering-dot" aria-hidden="true"></span>
@@ -31,7 +31,8 @@
         ref="textareaRef"
         class="chat-textarea"
         :model-value="question"
-        :placeholder="placeholder"
+        :placeholder="placeholder || (isKnowledgeBaseMode ? '向所选知识库提问…' : welcome ? '输入你的问题…' : '继续提问…')"
+        title="Enter 发送，Shift + Enter 换行"
         :max-rows="8"
         aria-label="输入你的问题"
         @update:model-value="$emit('update:question', $event)"
@@ -40,44 +41,80 @@
 
       <div class="composer-bar">
         <div class="composer-left">
+          <SelectMenu
+            class="kb-select"
+            :class="{ 'is-selected': isKnowledgeBaseMode }"
+            :model-value="selectedKbIds"
+            :options="kbOptions"
+            :disabled="isSessionLoading"
+            label="选择知识库"
+            multiple
+            searchable
+            @update:model-value="$emit('update:selectedKbIds', $event)"
+          >
+            <template #value>
+              <Icon name="book" :size="18" />
+              <span class="kb-name" :title="isKnowledgeBaseMode ? kbName : undefined">{{ isKnowledgeBaseMode ? kbName : '知识库' }}</span>
+            </template>
+            <template #empty>暂无可用的知识库</template>
+          </SelectMenu>
           <button
+            v-if="agentAvailable"
             type="button"
-            class="context-chip"
-            :class="{ 'is-kb': isKnowledgeBaseMode }"
-            :title="`打开上下文设置 · ${kbName}`"
+            class="agent-btn"
+            :aria-pressed="agentEnabled"
+            title="启用 Agent 模式，让助手分步规划并调用工具"
+            @click="$emit('update:agentEnabled', !agentEnabled)"
+          >
+            <Icon name="workflow" :size="17" />
+            Agent
+          </button>
+          <button
+            v-if="contextSummary"
+            type="button"
+            class="composer-summary"
+            :aria-label="'对话设置，' + contextSummary"
+            :title="contextSummary"
             @click="$emit('open-context')"
           >
-            <span class="context-dot" aria-hidden="true"></span>
-            <span class="context-name">{{ kbName }}</span>
-            <span v-if="contextSummary" class="context-summary">{{ contextSummary }}</span>
-            <Icon name="chevron-down" :size="12" />
+            <Icon name="filter" :size="16" />
+            <span>{{ contextSummary }}</span>
           </button>
         </div>
 
         <div class="composer-right">
-          <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
-          <Button
+          <button
+            v-if="editing"
+            type="button"
+            class="cancel-edit"
+            aria-label="取消编辑"
+            title="取消编辑并恢复草稿"
+            @click="$emit('cancel-edit')"
+          >
+            <Icon name="close" :size="17" />
+            <span>取消编辑</span>
+          </button>
+          <button
             v-if="isLoading"
-            variant="danger"
-            size="sm"
+            type="button"
+            aria-label="停止生成"
+            title="停止生成"
             class="send-btn stop"
             @click="$emit('stop')"
           >
-            停止
-          </Button>
-          <Button
+            <Icon name="stop" :size="22" />
+          </button>
+          <button
             v-else
-            variant="primary"
-            size="sm"
+            type="button"
+            aria-label="发送"
+            title="发送 (Enter)"
             class="send-btn"
             :disabled="!question.trim() || isSessionLoading"
             @click="$emit('send')"
           >
-            <template #icon>
-              <Icon name="send" :size="14" />
-            </template>
-            发送
-          </Button>
+            <Icon name="arrow-up" :size="22" :stroke-width="1.9" />
+          </button>
         </div>
       </div>
     </div>
@@ -85,9 +122,9 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import TextArea from '@/ui/TextArea.vue'
-import Button from '@/ui/Button.vue'
+import SelectMenu from '@/ui/SelectMenu.vue'
 import Icon from '@/ui/Icon.vue'
 
 const props = defineProps({
@@ -95,28 +132,44 @@ const props = defineProps({
   isLoading: Boolean,
   isSessionLoading: Boolean,
   isKnowledgeBaseMode: Boolean,
+  agentEnabled: Boolean,
+  agentAvailable: Boolean,
+  welcome: Boolean,
+  editing: Boolean,
+  selectedKbIds: { type: Array, default: () => [] },
+  knowledgeBases: { type: Array, default: () => [] },
   kbName: { type: String, default: '通用助手' },
   contextSummary: { type: String, default: '' },
   steering: { type: String, default: '' },
   steeringSending: Boolean,
   steeringVisible: Boolean,
-  placeholder: { type: String, default: '输入你的问题' }
+  placeholder: { type: String, default: '' }
 })
 
 const emit = defineEmits([
   'update:question',
+  'update:agentEnabled',
+  'update:selectedKbIds',
   'update:steering',
   'send',
   'send-steering',
   'stop',
+  'cancel-edit',
   'open-context'
 ])
 
 const textareaRef = ref(null)
+watch(() => props.welcome, () => textareaRef.value?.resize(), { flush: 'post' })
+const kbOptions = computed(() => props.knowledgeBases.map(kb => ({ value: kb.id, label: kb.name })))
 
 function onKeydown(event) {
-  if (event.key !== 'Enter' || event.shiftKey) return
   if (event.isComposing || event.keyCode === 229) return
+  if (props.editing && event.key === 'Escape') {
+    event.preventDefault()
+    emit('cancel-edit')
+    return
+  }
+  if (event.key !== 'Enter' || event.shiftKey) return
   event.preventDefault()
   if (!props.question.trim() || props.isLoading || props.isSessionLoading) return
   emit('send')
@@ -156,28 +209,17 @@ defineExpose({ focus })
 </script>
 
 <style scoped>
-.composer-area {
-  flex: none;
-  padding: 10px 28px 20px;
-  background: var(--surface-1);
-}
-
 .composer {
-  width: min(var(--content-max), 100%);
-  margin: 0 auto;
-  border: 1px solid var(--stroke-default);
-  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--stroke-default));
   background: var(--surface-3);
   box-shadow: var(--elevation-1);
-  overflow: hidden;
-  transition:
-    border-color var(--dur-hover) var(--ease-standard),
-    box-shadow var(--dur-hover) var(--ease-standard);
+  transition: border-color var(--dur-hover), box-shadow var(--dur-hover);
 }
 
-.composer:focus-within {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--stroke-default));
-  box-shadow: var(--elevation-2);
+.composer.is-welcome {
+  box-shadow: var(--elevation-2), 0 16px 38px -24px var(--accent-soft-hover);
 }
 
 .steering-row {
@@ -256,131 +298,185 @@ defineExpose({ focus })
   cursor: not-allowed;
 }
 
-.composer :deep(.chat-textarea) {
-  min-height: 56px;
-  padding: 14px 16px 6px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  font-size: var(--text-md);
-  line-height: 1.65;
+.composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--stroke-default));
+  box-shadow: var(--elevation-2), 0 0 0 3px var(--accent-soft);
 }
 
-.composer :deep(.chat-textarea:focus) {
-  border: 0;
+.composer :deep(.chat-textarea) {
+  min-height: 42px;
+  max-height: max(42px, 30dvh);
+  padding: 12px 16px 6px;
+  background: transparent;
+  border: none;
   box-shadow: none;
+  font-size: var(--text-lg);
+  line-height: 24px;
+  caret-color: var(--accent);
+  scrollbar-width: thin;
+}
+
+.composer.is-welcome :deep(.chat-textarea) {
+  min-height: 50px;
+  padding: 15px 18px 11px;
+}
+
+.composer-bar,
+.composer-left,
+.composer-right,
+.agent-btn,
+.send-btn,
+.composer-summary {
+  display: flex;
+  align-items: center;
 }
 
 .composer-bar {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 4px 8px 8px 10px;
+  gap: 10px;
+  padding: 2px 11px 10px 12px;
+}
+
+.is-welcome .composer-bar {
+  padding: 2px 13px 12px 14px;
 }
 
 .composer-left {
-  display: flex;
-  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
-.context-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 340px;
-  height: 30px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+.kb-select {
+  min-width: 0;
+  max-width: 236px;
+}
+
+.composer-summary,
+.agent-btn,
+.kb-select :deep(.ui-select__trigger) {
+  width: auto;
+  max-width: 100%;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--stroke-default);
+  border-radius: 9px;
   background: transparent;
-  color: var(--content-muted);
-  font-size: var(--text-sm);
+  color: var(--content-secondary);
   cursor: pointer;
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    border-color var(--dur-hover) var(--ease-standard);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition: background var(--dur-hover), color var(--dur-hover), border-color var(--dur-hover);
 }
 
-.context-chip:hover {
-  border-color: var(--stroke-subtle);
-  background: var(--surface-2);
-}
-
-.context-dot {
+.agent-btn,
+.composer-summary {
   flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--content-muted);
 }
 
-.context-chip.is-kb .context-dot {
-  background: var(--status-success);
+.composer-summary,
+.agent-btn[aria-pressed="true"],
+.kb-select.is-selected :deep(.ui-select__trigger) {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-hover);
+  color: var(--accent-strong);
 }
 
-.context-name {
-  min-width: 0;
+.composer-summary:hover,
+.agent-btn:hover,
+.kb-select :deep(.ui-select__trigger:hover) {
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--stroke-default));
+  color: var(--accent-strong);
+}
+
+.kb-select :deep(.ui-select__value) {
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.kb-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--content-secondary);
-  font-weight: var(--weight-medium);
-}
-
-.context-summary {
-  flex: none;
-  color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: 0.02em;
 }
 
 .composer-right {
-  display: flex;
-  align-items: center;
-  gap: 12px;
   flex: none;
+  gap: 6px;
 }
 
-.composer-hint {
-  color: var(--content-muted);
-  font-size: var(--text-xs);
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-}
-
-.composer-right :deep(.send-btn) {
-  height: 32px;
-  padding: 0 14px;
+.cancel-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  min-width: 34px;
+  gap: 3px;
+  border: 0;
   border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--content-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
 }
 
-@media (max-width: 720px) {
-  .composer-area {
-    padding: 8px 10px 10px;
-  }
+.cancel-edit:hover {
+  background: var(--surface-2);
+  color: var(--content-primary);
+}
 
+.send-btn {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  cursor: pointer;
+  transition: background var(--dur-hover), box-shadow var(--dur-hover), transform var(--dur-press);
+}
+
+.send-btn:disabled {
+  background: var(--surface-sunken);
+  color: var(--content-muted);
+  cursor: not-allowed;
+}
+
+.send-btn:hover:not(:disabled) {
+  background: var(--accent-strong);
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .send-btn:active:not(:disabled) { transform: scale(.94); }
+}
+
+.stop :deep(path) {
+  fill: currentColor;
+}
+
+@media (max-width: 680px) {
+  .composer-bar, .is-welcome .composer-bar { padding: 2px 9px 9px 10px; }
+  .steering-label { display: none; }
+  .composer-left { gap: 6px; }
+  .composer-summary span, .cancel-edit span { display: none; }
+  .composer-summary,
+  .agent-btn,
+  .kb-select :deep(.ui-select__trigger) { min-height: 36px; padding: 0 8px; gap: 4px; }
+
+  .composer.is-welcome :deep(.chat-textarea),
   .composer :deep(.chat-textarea) {
-    font-size: var(--text-lg); /* 防止 iOS 聚焦缩放 */
+    font-size: 16px;
+    padding: 12px 14px 6px;
+    min-height: 42px;
   }
 
-  .composer-hint {
-    display: none;
-  }
+  .composer.is-welcome :deep(.chat-textarea) { min-height: 46px; }
+}
 
-  .context-summary {
-    display: none;
-  }
-
-  .steering-label {
-    display: none;
-  }
-
-  .composer-right :deep(.send-btn) {
-    height: 34px;
-  }
+@media (max-width: 420px) {
+  .composer-bar:has(.composer-summary):has(.cancel-edit) .kb-select :deep(.ui-select__value svg) { display: none; }
+  .composer-bar:has(.composer-summary):has(.cancel-edit) .agent-btn :deep(svg) { display: none; }
 }
 </style>

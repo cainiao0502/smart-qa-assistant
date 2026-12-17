@@ -5,6 +5,7 @@ import UsageChart from '@/components/admin/UsageChart.vue'
 import FileDrop from '@/ui/FileDrop.vue'
 import { useDocumentIndexing } from '@/composables/useDocumentIndexing'
 import { useKnowledgeBaseOverview } from '@/composables/useKnowledgeBaseOverview'
+import { tokenStore } from '@/utils/auth'
 import { localDateKey } from '@/utils/metricsFormat'
 
 const apiMocks = vi.hoisted(() => ({
@@ -26,6 +27,7 @@ afterEach(() => {
 
 describe('useKnowledgeBaseOverview', () => {
   it('文档规模并发不超过 6，且全部知识库都保留', async () => {
+    tokenStore.setUser({ role: 'admin' })
     const kbs = Array.from({ length: 10 }, (_, index) => ({ id: index + 1, name: `KB${index + 1}` }))
     apiMocks.kbApi.list.mockResolvedValue({ data: kbs })
     let inFlight = 0
@@ -48,6 +50,7 @@ describe('useKnowledgeBaseOverview', () => {
   })
 
   it('单个知识库规模失败只标记该行', async () => {
+    tokenStore.setUser({ role: 'admin' })
     apiMocks.kbApi.list.mockResolvedValue({
       data: [
         { id: 1, name: 'A' },

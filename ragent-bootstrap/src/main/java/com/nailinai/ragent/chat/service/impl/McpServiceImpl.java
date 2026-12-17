@@ -1,6 +1,8 @@
 package com.nailinai.ragent.chat.service.impl;
 
 import com.nailinai.ragent.config.McpProperties;
+import com.nailinai.ragent.feature.FeatureFlagService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
 import com.nailinai.ragent.dto.request.McpServerUpsertRequest;
@@ -29,6 +31,7 @@ public class McpServiceImpl implements McpService {
     private final McpClient mcpClient;
     private final McpProcessManager mcpProcessManager;
     private final McpServerRegistry mcpServerRegistry;
+    private FeatureFlagService featureFlagService;
 
     public McpServiceImpl(McpProperties properties,
                           McpClient mcpClient,
@@ -40,12 +43,17 @@ public class McpServiceImpl implements McpService {
         this.mcpServerRegistry = mcpServerRegistry;
     }
 
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
+    }
+
     @Override
     public McpOverviewResponse overview() {
         List<McpServerStatusResponse> servers = inspectServers();
 
         return McpOverviewResponse.builder()
-                .enabled(properties.isEnabled())
+                .enabled(isEnabled())
                 .requestTimeoutMs(properties.getRequestTimeoutMs())
                 .toolCacheSeconds(properties.getToolCacheSeconds())
                 .serverCount(servers.size())
@@ -54,6 +62,11 @@ public class McpServiceImpl implements McpService {
                 .totalToolCount(servers.stream().mapToInt(McpServerStatusResponse::getToolCount).sum())
                 .servers(servers)
                 .build();
+    }
+
+    private boolean isEnabled() {
+        return properties.isEnabled()
+                && (featureFlagService == null || featureFlagService.get().mcpEnabled());
     }
 
     @Override
@@ -86,6 +99,9 @@ public class McpServiceImpl implements McpService {
 
     @Override
     public McpServerStatusResponse startServer(String serverId) {
+        if (!isEnabled()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "MCP tool integrations are disabled");
+        }
         McpProperties.ServerProperties server = getServer(serverId);
         mcpClient.resetSession(serverId);
         mcpProcessManager.start(serverId, server);
@@ -190,7 +206,7 @@ public class McpServiceImpl implements McpService {
     }
 
     private String resolveStatus(boolean enabled, boolean configured) {
-        if (!properties.isEnabled()) {
+        if (!isEnabled()) {
             return "DISABLED_GLOBAL";
         }
         if (!enabled) {

@@ -21,18 +21,20 @@ public interface ApiKeyMapper {
     int insert(ApiKey apiKey);
 
     @Select("""
-            SELECT id,
-                   user_id AS userId,
-                   name,
-                   key_prefix AS keyPrefix,
-                   key_hash AS keyHash,
-                   scopes,
-                   last_used_at AS lastUsedAt,
-                   expires_at AS expiresAt,
-                   revoked_at AS revokedAt,
-                   created_at AS createdAt
-            FROM api_key
-            WHERE key_hash = #{keyHash}
+            SELECT k.id,
+                   k.user_id AS userId,
+                   k.name,
+                   k.key_prefix AS keyPrefix,
+                   k.key_hash AS keyHash,
+                   k.scopes,
+                   k.last_used_at AS lastUsedAt,
+                   k.expires_at AS expiresAt,
+                   k.revoked_at AS revokedAt,
+                   k.created_at AS createdAt
+            FROM api_key k
+            JOIN t_user u ON u.id = k.user_id
+            WHERE k.key_hash = #{keyHash}
+              AND COALESCE(u.enabled, TRUE) = TRUE
             """)
     ApiKey selectByHash(@Param("keyHash") String keyHash);
 
@@ -59,6 +61,14 @@ public interface ApiKeyMapper {
             WHERE id = #{id} AND user_id = #{userId} AND revoked_at IS NULL
             """)
     int revoke(@Param("id") Long id, @Param("userId") Long userId);
+
+    /** 停用账号时吊销该用户名下全部未撤销的 Key，避免停用后仍可程序化接入。 */
+    @Update("""
+            UPDATE api_key
+            SET revoked_at = CURRENT_TIMESTAMP
+            WHERE user_id = #{userId} AND revoked_at IS NULL
+            """)
+    int revokeAllByUser(@Param("userId") Long userId);
 
     @Update("""
             UPDATE api_key

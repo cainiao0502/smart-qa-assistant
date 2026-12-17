@@ -2,7 +2,7 @@
   <section class="retrieval-page">
     <AdminPageHeader
       title="检索配置"
-      description="按知识库覆盖全局检索参数，未覆盖字段继承全局"
+      description="选择一个知识库，可单独调整它的召回、检索和重排参数。"
     >
       <template #actions>
         <SelectMenu
@@ -65,7 +65,7 @@
                 :label="overrideCount ? `已覆盖 ${overrideCount} 项` : '全部继承全局'"
               />
               <span class="retrieval-status__text">
-                共 {{ fields.length }} 项 · 未覆盖字段继承全局（app.rag.*）；请求显式 topK / scoreThreshold 仍会优先。
+                共 {{ fields.length }} 项。单知识库对话采用此处生效值，多知识库联合检索使用全局配置。
               </span>
             </div>
             <span v-if="config.overrides?.updatedAt" class="retrieval-status__time">
@@ -509,9 +509,8 @@ async function reset() {
 
 .retrieval-inner {
   width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 20px 28px 32px;
+  max-width: 1100px;
+  padding: 20px var(--admin-gutter) 32px;
 }
 
 .retrieval-loading {
@@ -524,8 +523,9 @@ async function reset() {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding: 14px 16px;
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
 }
 
 .retrieval-status__main {
@@ -564,9 +564,8 @@ async function reset() {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 10px 20px;
+  max-width: 1100px;
+  padding: 12px var(--admin-gutter);
 }
 
 .retrieval-save__state {
@@ -590,11 +589,11 @@ async function reset() {
 
 @media (max-width: 720px) {
   .retrieval-kb-select {
-    width: 100%;
+    width: clamp(130px, 43vw, 200px);
   }
 
   .retrieval-inner {
-    padding: 12px;
+    padding-block: 14px;
   }
 
   .retrieval-status {
@@ -603,7 +602,7 @@ async function reset() {
 
   .retrieval-save__inner {
     flex-wrap: wrap;
-    padding: 10px 12px;
+    padding-block: 10px;
   }
 
   .retrieval-save__actions {

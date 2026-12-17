@@ -137,7 +137,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
      * 被 @Async("documentTaskExecutor") 标注，Spring 会将此方法提交到虚拟线程池执行，
      * Controller 调用后立即返回，方法体在独立线程中运行。
      *
-     * 执行流程：解析(PARSING) → 切分(CHUNKING) → 向量化(EMBEDDING) → 写入(INDEXING)
+     * 执行流程：解析(PARSING) → 切分(CHUNKING) → 向量化(可降级) → 写入(INDEXING)
      * 每个步骤完成后更新 document_task 表的 progress 字段，前端可据此展示进度。
      * 成功时标记 status=SUCCESS，失败时标记 status=FAILED 并记录 error_message。
      */
@@ -165,6 +165,7 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             return;
         }
 
+        boolean wasIndexed = DocumentStatus.INDEXED.equals(document.getStatus());
         // 标记文档为 INDEXING，任务为 RUNNING + PARSING。
         // 注意保留已有 content：DocumentMapper.update 是无条件覆盖写，
         // 若此处置 null 而后续解析失败，原本详情页可读的全文会被永久清空。
@@ -214,36 +215,54 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             // 步骤3：调用 embedding 模型为每个 chunk 生成向量（最耗时步骤）
             updateTask(taskId, TaskStatus.RUNNING, TaskProgress.EMBEDDING, null, parseDurationMs, chunkDurationMs, null, null);
             long embedStart = System.currentTimeMillis();
-            List<List<Float>> embeddings = embeddingClient.embedBatch(embeddingInputs);
-            embedDurationMs = System.currentTimeMillis() - embedStart;
-            if (embeddings.size() != chunks.size()) {
-                throw new BusinessException(ErrorCode.INTERNAL_ERROR, "embedding size does not match chunk size");
+            List<List<Float>> embeddings;
+            boolean embeddingUnavailable = false;
+            try {
+                embeddings = embeddingClient.embedBatch(embeddingInputs);
+                if (embeddings == null || embeddings.size() != chunks.size()
+                        || embeddings.stream().anyMatch(vector -> vector == null || vector.isEmpty()
+                        || vector.size() != embeddingDim)) {
+                    throw new IllegalStateException("embedding result is missing or has an unexpected dimension");
+                }
+                log.info("Document {} embedded {} chunks", docId, embeddings.size());
+            } catch (RuntimeException ex) {
+                // Keyword tokens are generated locally and remain searchable without vectors.
+                // Keep indexing new documents available during temporary embedding outages.
+                embeddings = java.util.Collections.nCopies(chunks.size(), null);
+                embeddingUnavailable = true;
+                log.warn("Document {} indexed without vectors; keyword retrieval remains available: {}",
+                        docId, ex.getMessage());
+            } finally {
+                embedDurationMs = System.currentTimeMillis() - embedStart;
             }
-            // 维度守卫：document_chunk.embedding 是固定维度向量列。换 embedding 模型导致
-            // 维度不符时，与其让批量插入抛裸 SQL 错误（还被重试 3 次白白烧掉配额），
-            // 不如在此快速失败并给出可操作提示。
-            int actualDim = embeddings.get(0).size();
-            if (actualDim != embeddingDim) {
-                throw new BusinessException(ErrorCode.INTERNAL_ERROR,
-                        "embedding dimension mismatch: model returned " + actualDim
-                                + " but document_chunk.embedding expects " + embeddingDim
-                                + ". Switch the embedding model back, or migrate the column and re-index all documents.");
+            log.info("Document {} embedding step finished in {}ms", docId, embedDurationMs);
+
+            if (embeddingUnavailable && wasIndexed) {
+                String message = "向量模型暂不可用，已保留原有索引。本次没有重建，恢复模型后可再次索引。";
+                updateDocumentStatus(document, document.getContent(), DocumentStatus.INDEXED);
+                completeTask(taskId, parseDurationMs, chunkDurationMs, embedDurationMs, indexDurationMs, message);
+                return;
             }
-            log.info("Document {} embedded {} chunks, took {}ms", docId, embeddings.size(), embedDurationMs);
 
             // 步骤4：在事务中删除旧 chunk 并批量插入新 chunk，最后更新文档状态为 INDEXED
             updateTask(taskId, TaskStatus.RUNNING, TaskProgress.INDEXING, null, parseDurationMs, chunkDurationMs, embedDurationMs, null);
             long indexStart = System.currentTimeMillis();
             String finalContent = content;
+            List<List<Float>> finalEmbeddings = embeddings;
             transactionTemplate.executeWithoutResult(status -> {
                 documentChunkMapper.deleteByDocId(docId);
-                documentChunkMapper.batchInsert(buildChunks(document, chunks, embeddings, contextHeaders, metadataJson));
+                documentChunkMapper.batchInsert(buildChunks(document, chunks, finalEmbeddings, contextHeaders, metadataJson));
                 updateDocumentStatus(document, finalContent, DocumentStatus.INDEXED);
             });
             indexDurationMs = System.currentTimeMillis() - indexStart;
             log.info("Document {} indexed successfully, took {}ms", docId, indexDurationMs);
 
-            completeTask(taskId, parseDurationMs, chunkDurationMs, embedDurationMs, indexDurationMs);
+            if (embeddingUnavailable) {
+                completeTask(taskId, parseDurationMs, chunkDurationMs, embedDurationMs, indexDurationMs,
+                        "向量模型暂不可用，已建立关键词索引。恢复向量模型后可重建索引以启用语义检索。");
+            } else {
+                completeTask(taskId, parseDurationMs, chunkDurationMs, embedDurationMs, indexDurationMs);
+            }
         } catch (Exception ex) {
             // 异步方法中异常无法传递到 Controller，改为写入 error_message 供前端读取
             log.error("Document {} indexing failed", docId, ex);
@@ -282,6 +301,20 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
     private void completeTask(Long taskId, long parseDurationMs, long chunkDurationMs, long embedDurationMs, long indexDurationMs) {
         updateTask(taskId, TaskStatus.SUCCESS, TaskProgress.INDEXING, null,
                 parseDurationMs, chunkDurationMs, embedDurationMs, indexDurationMs);
+    }
+
+    private void completeTask(Long taskId, long parseDurationMs, long chunkDurationMs,
+                              long embedDurationMs, long indexDurationMs, String warningMessage) {
+        DocumentTask task = new DocumentTask();
+        task.setId(taskId);
+        task.setStatus(TaskStatus.SUCCESS);
+        task.setProgress(TaskProgress.INDEXING);
+        task.setWarningMessage(warningMessage);
+        task.setParseDurationMs(parseDurationMs);
+        task.setChunkDurationMs(chunkDurationMs);
+        task.setEmbedDurationMs(embedDurationMs);
+        task.setIndexDurationMs(indexDurationMs);
+        documentTaskMapper.update(task);
     }
 
     /** 标记任务失败，progress 重置为 PENDING，记录错误信息 */
@@ -339,7 +372,8 @@ public class DocumentTaskServiceImpl implements DocumentTaskService {
             chunk.setChunkTokens(KeywordTokenizer.toTokenString(keywordInput));
             chunk.setTokenEstimate(TokenEstimateUtils.estimate(chunks.get(i)));
             chunk.setParagraphIndex(paragraphCounter);
-            chunk.setEmbeddingLiteral(toVectorLiteral(embeddings.get(i)));
+            List<Float> embedding = embeddings != null && i < embeddings.size() ? embeddings.get(i) : null;
+            chunk.setEmbeddingLiteral(embedding == null || embedding.isEmpty() ? null : toVectorLiteral(embedding));
             results.add(chunk);
             paragraphCounter += countParagraphs(chunks.get(i));
         }

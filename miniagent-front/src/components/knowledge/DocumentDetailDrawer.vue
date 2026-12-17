@@ -23,12 +23,36 @@
     </div>
 
     <div v-else-if="detail" class="detail-body">
-      <DescriptionList :items="metaItems" />
+      <DescriptionList :items="metaItems" class="detail-meta" />
 
-      <Segmented v-model="activeTab" :options="tabs" label="文档详情视图" class="detail-tabs" />
+      <div class="detail-toolbar">
+        <Segmented v-model="activeTab" :options="tabs" label="文档详情视图" />
+        <IconButton
+          v-if="activeTab === 'content' && detail.content"
+          label="复制原文"
+          @click="copyMessage(detail.content)"
+        >
+          <Icon name="copy" :size="18" />
+        </IconButton>
+        <div v-if="activeTab === 'chunks' && detail.chunks?.length" class="chunk-search">
+          <Icon name="search" :size="18" />
+          <TextField
+            ref="searchRef"
+            v-model="chunkQuery"
+            placeholder="搜索切片内容或章节"
+            aria-label="搜索切片"
+            clearable
+            @keydown.esc="onSearchEscape"
+          >
+            <template v-if="chunkQuery.trim()" #suffix>
+              <span class="chunk-count" role="status">{{ filteredChunks.length }} 条</span>
+            </template>
+          </TextField>
+        </div>
+      </div>
 
       <section v-if="activeTab === 'content'" class="detail-panel">
-        <pre v-if="detail.content" class="detail-text">{{ detail.content }}</pre>
+        <pre v-if="detail.content" class="detail-text" tabindex="0" aria-label="文档原文">{{ detail.content }}</pre>
         <EmptyState
           v-else
           title="暂无原文内容"
@@ -36,10 +60,10 @@
         />
       </section>
 
-      <section v-else-if="activeTab === 'chunks'" ref="chunkListRef" class="detail-panel">
-        <div v-if="detail.chunks?.length" class="chunk-list">
+      <section v-else-if="activeTab === 'chunks'" class="detail-panel">
+        <div v-if="filteredChunks.length" ref="chunkListRef" class="chunk-list" tabindex="0" aria-label="文档切片">
           <article
-            v-for="chunk in detail.chunks"
+            v-for="chunk in filteredChunks"
             :key="chunk.chunkIndex"
             :data-chunk-index="chunk.chunkIndex"
             class="chunk-card"
@@ -47,14 +71,43 @@
           >
             <header class="chunk-head">
               <span class="chunk-index">#{{ chunk.chunkIndex }}</span>
-              <span v-if="chunk.page" class="chunk-meta">第 {{ chunk.page }} 页</span>
-              <span v-if="chunk.section" class="chunk-meta" :title="chunk.section">{{ chunk.section }}</span>
-              <span v-if="chunk.paragraphIndex" class="chunk-meta">段落 {{ chunk.paragraphIndex }}</span>
+              <button
+                v-if="isPdf && chunk.page"
+                type="button"
+                class="chunk-page"
+                :aria-label="`预览第 ${chunk.page} 页`"
+                @click="previewChunk(chunk.page)"
+              >
+                第 {{ chunk.page }} 页<Icon name="external" :size="13" />
+              </button>
+              <span v-else-if="chunk.page" class="chunk-meta">第 {{ chunk.page }} 页</span>
+              <span v-if="chunk.section" class="chunk-meta" :title="chunk.section">
+                <HighlightedText :text="chunk.section" />
+              </span>
+              <span v-if="chunk.paragraphIndex != null" class="chunk-meta">段落 {{ chunk.paragraphIndex }}</span>
               <span v-if="chunk.tokenEstimate" class="chunk-tokens">~{{ chunk.tokenEstimate }} tokens</span>
+              <IconButton
+                v-if="chunk.chunkText"
+                :label="`复制切片 #${chunk.chunkIndex}`"
+                class="chunk-copy"
+                size="sm"
+                @click="copyMessage(chunk.chunkText)"
+              >
+                <Icon name="copy" :size="16" />
+              </IconButton>
             </header>
-            <p class="chunk-text">{{ chunk.chunkText }}</p>
+            <p class="chunk-text"><HighlightedText :text="chunk.chunkText" /></p>
           </article>
         </div>
+        <EmptyState
+          v-else-if="chunkQuery.trim()"
+          :illustration="searchArt"
+          title="没有匹配的切片"
+        >
+          <template #action>
+            <Button variant="secondary" size="sm" @click="clearSearch">清空搜索</Button>
+          </template>
+        </EmptyState>
         <EmptyState
           v-else
           title="暂无切片数据"
@@ -76,10 +129,12 @@
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, h, ref, watch } from 'vue'
 import { docApi } from '@/api'
+import searchArt from '@/assets/paper-search.webp'
 import { documentStatusMeta } from '@/utils/knowledge'
 import { formatDate } from '@/utils/format'
+import { copyMessage } from '@/utils/chatActions'
 import Drawer from '@/ui/Drawer.vue'
 import Button from '@/ui/Button.vue'
 import StatusBadge from '@/ui/StatusBadge.vue'
@@ -87,6 +142,9 @@ import DescriptionList from '@/ui/DescriptionList.vue'
 import Segmented from '@/ui/Segmented.vue'
 import Skeleton from '@/ui/Skeleton.vue'
 import EmptyState from '@/ui/EmptyState.vue'
+import Icon from '@/ui/Icon.vue'
+import IconButton from '@/ui/IconButton.vue'
+import TextField from '@/ui/TextField.vue'
 
 const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'))
 
@@ -106,11 +164,46 @@ const loading = ref(false)
 const error = ref('')
 const activeTab = ref('content')
 const chunkListRef = ref(null)
+const searchRef = ref(null)
+const chunkQuery = ref('')
+const previewPage = ref(1)
 
 let loadEpoch = 0
 
 const isPdf = computed(() => String(detail.value?.fileType || '').toLowerCase() === 'pdf')
-const previewPage = computed(() => Math.max(1, Math.trunc(Number(props.initialPage) || 1)))
+const searchPattern = computed(() => {
+  const literal = chunkQuery.value.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return literal ? new RegExp(`(${literal})`, 'i') : null
+})
+
+const filteredChunks = computed(() => {
+  const chunks = detail.value?.chunks || []
+  const pattern = searchPattern.value
+  if (!pattern) return chunks
+  return chunks.filter((chunk) => pattern.test(`${chunk.section || ''} ${chunk.chunkText || ''}`))
+})
+
+function HighlightedText({ text }) {
+  const pattern = searchPattern.value
+  if (!pattern || !text) return text
+  return String(text).split(pattern).map((part, index) => index % 2 ? h('mark', part) : part)
+}
+
+function clearSearch() {
+  chunkQuery.value = ''
+  searchRef.value?.focus()
+}
+
+function onSearchEscape(event) {
+  if (!chunkQuery.value && !event.isComposing) return
+  event.stopPropagation()
+  if (!event.isComposing) clearSearch()
+}
+
+function previewChunk(page) {
+  previewPage.value = Number(page)
+  activeTab.value = 'preview'
+}
 
 function isHighlightedChunk(chunkIndex) {
   return props.highlightChunkIndex !== null
@@ -127,15 +220,6 @@ function resolveInitialTab(docDetail) {
       : 'content'
   }
   return ['content', 'chunks', 'preview'].includes(candidate) ? candidate : 'content'
-}
-
-async function scrollHighlightedChunk() {
-  if (activeTab.value !== 'chunks' || props.highlightChunkIndex === null || props.highlightChunkIndex === undefined) {
-    return
-  }
-  await nextTick()
-  const card = chunkListRef.value?.querySelector(`[data-chunk-index="${props.highlightChunkIndex}"]`)
-  card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
 }
 
 const tabs = computed(() => {
@@ -165,13 +249,14 @@ async function load() {
   error.value = ''
   detail.value = null
   activeTab.value = 'content'
+  chunkQuery.value = ''
+  previewPage.value = props.initialPage
 
   try {
     const response = await docApi.getDetail(props.docId)
     if (current !== loadEpoch) return
     detail.value = response.data
     activeTab.value = resolveInitialTab(response.data)
-    await scrollHighlightedChunk()
   } catch (loadError) {
     if (current === loadEpoch) {
       error.value = loadError.message || '获取文档详情失败'
@@ -184,23 +269,44 @@ async function load() {
 }
 
 watch(
-  () => [props.modelValue, props.docId],
+  [() => props.modelValue, () => props.docId],
   ([open]) => {
     if (open) load()
+    else loadEpoch += 1
+  },
+  { immediate: true }
+)
+
+watch(
+  [() => props.initialTab, () => props.highlightChunkIndex, () => props.initialPage],
+  () => {
+    if (!props.modelValue || !detail.value) return
+    chunkQuery.value = ''
+    previewPage.value = props.initialPage
+    activeTab.value = resolveInitialTab(detail.value)
   }
 )
 
 watch(
-  () => [props.initialTab, props.highlightChunkIndex],
-  () => {
-    if (!props.modelValue || !detail.value) return
-    activeTab.value = resolveInitialTab(detail.value)
-    scrollHighlightedChunk()
-  }
+  [chunkListRef, () => props.highlightChunkIndex, chunkQuery],
+  ([list, index, query]) => {
+    if (!list) return
+    if (index == null || query.trim()) list.scrollTop = 0
+    else list.querySelector(`[data-chunk-index="${index}"]`)?.scrollIntoView({ block: 'center' })
+  },
+  { flush: 'post' }
 )
 </script>
 
 <style scoped>
+:global(.ui-drawer:has(.detail-body) .ui-drawer__title) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
 .detail-loading {
   padding: 8px 0;
 }
@@ -221,29 +327,88 @@ watch(
 .detail-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  height: 100%;
+  gap: 14px;
 }
 
-.detail-tabs {
-  align-self: flex-start;
+.detail-meta {
+  display: grid;
+  grid-template-columns: minmax(72px, 1fr) minmax(96px, 2fr) minmax(100px, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.detail-meta :deep(.ui-desc__row) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+}
+
+.detail-meta :deep(.ui-desc__value) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.chunk-search {
+  position: relative;
+  flex: 1 1 200px;
+  max-width: 320px;
+  min-width: 0;
+}
+
+.chunk-search > .ui-icon {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--content-muted);
+  pointer-events: none;
+}
+
+.chunk-search :deep(.ui-field__input) {
+  padding-left: 34px;
+}
+
+.chunk-count {
+  white-space: nowrap;
+  color: var(--content-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 
 .detail-panel {
-  min-height: 200px;
+  flex: 1;
+  min-height: 180px;
 }
 
 .detail-text {
-  max-height: calc(100vh - 300px);
+  max-height: 100%;
   margin: 0;
-  padding: 16px 18px;
+  padding: 18px clamp(16px, 4vw, 40px);
   overflow: auto;
   border: 1px solid var(--stroke-subtle);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  background: var(--surface-3);
   color: var(--content-primary);
   font-family: var(--font-sans);
-  font-size: var(--text-md);
-  line-height: 1.75;
+  font-size: var(--text-body);
+  line-height: 1.95;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -252,15 +417,17 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: calc(100vh - 300px);
+  max-height: 100%;
   overflow: auto;
+  border-radius: var(--radius-md);
 }
 
 .chunk-card {
-  padding: 12px 14px;
+  padding: 10px 16px 14px;
   border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--surface-1);
+  flex: none;
   content-visibility: auto;
   contain-intrinsic-size: auto 120px;
 }
@@ -268,6 +435,7 @@ watch(
 .chunk-card.is-highlighted {
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--accent-soft);
+  box-shadow: var(--elevation-inset-accent);
 }
 
 .chunk-head {
@@ -278,6 +446,14 @@ watch(
   margin-bottom: 6px;
 }
 
+.chunk-copy {
+  margin-left: auto;
+}
+
+.chunk-tokens + .chunk-copy {
+  margin-left: 0;
+}
+
 .chunk-index {
   color: var(--accent);
   font-family: var(--font-mono);
@@ -285,11 +461,28 @@ watch(
   font-weight: var(--weight-semibold);
 }
 
+.chunk-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 0;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+
+.chunk-page:hover {
+  background: var(--accent-soft-hover);
+}
+
 .chunk-meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 220px;
+  max-width: min(100%, 260px);
   color: var(--content-muted);
   font-size: var(--text-xs);
 }
@@ -302,14 +495,56 @@ watch(
 }
 
 .chunk-text {
-  color: var(--content-secondary);
+  color: var(--content-primary);
   font-size: var(--text-base);
-  line-height: 1.7;
+  line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
 }
 
+.chunk-card :deep(mark) {
+  color: var(--accent-strong);
+  background: var(--accent-soft-hover);
+  border-radius: 3px;
+}
+
 .detail-panel--preview {
-  min-height: 320px;
+  min-height: 240px;
+}
+
+@media (max-width: 540px) {
+  .detail-body {
+    gap: 12px;
+  }
+
+  .detail-meta {
+    grid-template-columns: 46px minmax(0, 1fr) 86px;
+    padding: 12px;
+  }
+
+  .detail-meta :deep(.ui-desc__value) {
+    font-size: var(--text-sm);
+  }
+
+  .detail-toolbar {
+    gap: 10px;
+  }
+
+  .chunk-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .chunk-card {
+    padding: 10px 12px 12px;
+  }
+
+  .chunk-head {
+    gap: 4px 6px;
+  }
+
+  .chunk-copy {
+    --icon-btn-size: 32px;
+  }
 }
 </style>

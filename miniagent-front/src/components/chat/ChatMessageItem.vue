@@ -3,6 +3,8 @@
     v-if="message.role === 'user'"
     :message="message"
     :format-date-time="formatDateTime"
+    @copy="$emit('copy', $event)"
+    @edit="$emit('edit', $event)"
   />
   <AssistantMessage
     v-else
@@ -38,5 +40,5 @@ defineProps({
   feedbackRating: { type: Function, required: true }
 })
 
-defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', 'approval'])
+defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'edit', 'feedback', 'approval'])
 </script>

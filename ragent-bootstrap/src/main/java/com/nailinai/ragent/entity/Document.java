@@ -17,4 +17,5 @@ public class Document extends BaseEntity {
     private DocumentStatus status;
     private String errorMessage;
     private Long chunkCount;
+    private Long vectorChunkCount;
 }

@@ -2,13 +2,13 @@
   <section class="audit-page">
     <AdminPageHeader
       title="审计日志"
-      description="记录管理端变更、API Key 操作与高风险工具调用摘要"
+      description="查看管理端变更、API Key 操作和工具调用记录。"
     >
       <template #actions>
         <TextField
           v-model="filterQuery"
           class="audit-search"
-          placeholder="筛选动作 / 资源 / Trace ID"
+          placeholder="搜索本页记录"
           clearable
           aria-label="筛选审计日志"
         />
@@ -38,7 +38,8 @@
         :rows="filteredRows"
         :loading="loading"
         row-key="id"
-        dense
+        clickable
+        @row-click="showEntry"
       >
         <template #cell-createdAt="{ row }">
           <span>{{ formatDate(row.createdAt, { withTime: true }) }}</span>
@@ -62,7 +63,10 @@
         </template>
 
         <template #cell-detailJson="{ row }">
-          <code class="audit-detail" :title="row.detailJson || ''">{{ summarizeDetail(row.detailJson) }}</code>
+          <div class="audit-summary">
+            <code class="audit-detail">{{ summarizeDetail(row.detailJson) }}</code>
+            <Icon name="chevron-right" :size="16" />
+          </div>
         </template>
 
         <template #empty>
@@ -87,6 +91,11 @@
         </div>
       </div>
     </div>
+
+    <Drawer v-model="detailOpen" title="审计详情" width="500px">
+      <DescriptionList :items="entryFields" />
+      <CodeBlock v-if="activeEntry?.detailJson" class="audit-json" :code="activeEntry.detailJson" language="脱敏摘要" />
+    </Drawer>
   </section>
 </template>
 
@@ -96,7 +105,10 @@ import { auditApi } from '@/api'
 import { formatDate } from '@/utils/format'
 import AdminPageHeader from '@/components/admin/AdminPageHeader.vue'
 import Button from '@/ui/Button.vue'
+import CodeBlock from '@/ui/CodeBlock.vue'
 import DataTable from '@/ui/DataTable.vue'
+import DescriptionList from '@/ui/DescriptionList.vue'
+import Drawer from '@/ui/Drawer.vue'
 import EmptyState from '@/ui/EmptyState.vue'
 import Icon from '@/ui/Icon.vue'
 import IconButton from '@/ui/IconButton.vue'
@@ -110,6 +122,28 @@ const error = ref('')
 const filterQuery = ref('')
 const limitStr = ref('50')
 const offset = ref(0)
+let lastRequest = 0
+
+const activeEntry = ref(null)
+const detailOpen = ref(false)
+const entryFields = computed(() => {
+  const entry = activeEntry.value
+  if (!entry) return []
+  return [
+    { label: '时间', value: formatDate(entry.createdAt, { withTime: true }) },
+    { label: '动作', value: entry.action, mono: true },
+    { label: '结果', value: entry.resultStatus },
+    { label: '资源类型', value: entry.resourceType },
+    { label: '资源 ID', value: entry.resourceId, mono: true },
+    { label: '用户 ID', value: entry.actorUserId },
+    { label: 'Trace ID', value: entry.traceId, mono: true }
+  ]
+})
+
+function showEntry(row) {
+  activeEntry.value = row
+  detailOpen.value = true
+}
 
 const limitOptions = [
   { value: '50', label: '50 条/页' },
@@ -157,15 +191,16 @@ function summarizeDetail(raw) {
 }
 
 async function load() {
+  const request = ++lastRequest
   loading.value = true
   error.value = ''
   try {
     const response = await auditApi.recent({ limit: limit.value, offset: offset.value })
-    rows.value = response.data || []
+    if (request === lastRequest) rows.value = response.data || []
   } catch (loadError) {
-    error.value = loadError.message || '加载审计日志失败'
+    if (request === lastRequest) error.value = loadError.message || '加载审计日志失败'
   } finally {
-    loading.value = false
+    if (request === lastRequest) loading.value = false
   }
 }
 
@@ -214,7 +249,7 @@ onMounted(load)
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 28px 36px;
+  padding: 20px var(--admin-gutter) 32px;
 }
 
 .audit-action-cell {
@@ -234,6 +269,19 @@ onMounted(load)
   font-size: var(--text-xs);
 }
 
+.audit-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  color: var(--content-muted);
+}
+
+.audit-json {
+  margin-top: 20px;
+}
+
 .audit-detail {
   color: var(--content-secondary);
   font-family: var(--font-mono);
@@ -245,6 +293,7 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding-top: 4px;
 }
@@ -261,12 +310,8 @@ onMounted(load)
 }
 
 @media (max-width: 720px) {
-  .audit-search {
-    width: 160px;
-  }
-
   .audit-body {
-    padding: 12px;
+    padding-block: 14px;
   }
 }
 </style>

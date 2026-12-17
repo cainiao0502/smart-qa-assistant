@@ -25,7 +25,10 @@ export function useUsageRange(loader, { errorMessage = '加载用量数据失败
 
   function rangeParams(days = rangeDays.value) {
     const to = new Date()
-    const from = new Date(to.getTime() - days * 24 * 60 * 60 * 1000)
+    // 与按天绘制的趋势图一致，统计时包括今天。
+    const from = new Date(to)
+    from.setDate(to.getDate() - days + 1)
+    from.setHours(0, 0, 0, 0)
     return {
       from: formatLocalDateTime(from),
       to: formatLocalDateTime(to)

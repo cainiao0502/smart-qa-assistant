@@ -66,6 +66,10 @@ export const authApi = {
   me: () => api.get('/auth/me'),
 }
 
+export const featureApi = {
+  get: () => api.get('/features'),
+}
+
 // Knowledge Base APIs
 export const kbApi = {
   list: () => api.get('/kb'),
@@ -204,6 +208,13 @@ export const auditApi = {
   recent: (params) => api.get('/admin/audit', { params }),
 }
 
+export const userAdminApi = {
+  list: (params) => api.get('/admin/users', { params }),
+  updateRole: (id, role) => api.patch(`/admin/users/${id}/role`, { role }),
+  updateStatus: (id, enabled) => api.patch(`/admin/users/${id}/status`, { enabled }),
+  unlock: (id) => api.post(`/admin/users/${id}/unlock`),
+}
+
 export const modelAdminApi = {
   list: () => api.get('/admin/models/candidates'),
   create: (data) => api.post('/admin/models/candidates', data),
@@ -217,6 +228,11 @@ export const kbRetrievalApi = {
   get: (kbId) => api.get(`/admin/kb/${kbId}/retrieval-config`),
   update: (kbId, data) => api.put(`/admin/kb/${kbId}/retrieval-config`, data),
   reset: (kbId) => api.delete(`/admin/kb/${kbId}/retrieval-config`),
+}
+
+export const featureAdminApi = {
+  get: () => api.get('/admin/features'),
+  update: (data) => api.put('/admin/features', data),
 }
 
 export const promptAdminApi = {

@@ -3,6 +3,8 @@
     <button
       v-for="(option, index) in options"
       :key="option.value"
+      :id="option.tabId"
+      :aria-controls="option.panelId"
       type="button"
       role="tab"
       class="ui-segmented__item"
@@ -12,7 +14,7 @@
       @click="$emit('update:modelValue', option.value)"
       @keydown="onKeydown($event, index)"
     >
-      {{ option.label }}
+      <slot :option="option" :selected="option.value === modelValue">{{ option.label }}</slot>
     </button>
   </div>
 </template>

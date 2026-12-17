@@ -73,7 +73,7 @@ class ChatAgentOrchestratorAdaptiveTest {
                 "sess-1".equals(run.getSessionId()) && Long.valueOf(1L).equals(run.getKbId())));
         verify(listener).onRunCreated(any());
 
-        assertThat(result.getAnswerMode()).isEqualTo("rag_fast");
+        assertThat(result.getAnswerMode()).isEqualTo("rag");
         assertThat(result.getRunStatus()).isEqualTo("SUCCESS");
         assertThat(result.getFinalPrompt()).isEqualTo("fast-prompt");
         assertThat(result.getReferences()).hasSize(1);

@@ -43,18 +43,16 @@ class McpToolControllerTest {
     }
 
     @Test
-    @DisplayName("kb_lookup：query/topK/scoreThreshold 进入参数，kbId 进入上下文")
+    @DisplayName("kb_lookup：只传 query，检索配置由服务端管理")
     void lookup_shouldMapArguments() {
         when(lookup.execute(anyMap(), any())).thenReturn(result("hits"));
-        controller.kbLookup(12L, "量子退火", 6, 0.4);
+        controller.kbLookup(12L, "量子退火");
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> argsCaptor = ArgumentCaptor.forClass(Map.class);
         ArgumentCaptor<ToolContext> contextCaptor = ArgumentCaptor.forClass(ToolContext.class);
         verify(lookup).execute(argsCaptor.capture(), contextCaptor.capture());
-        assertThat(argsCaptor.getValue()).containsEntry("query", "量子退火")
-                .containsEntry("topK", 6)
-                .containsEntry("scoreThreshold", 0.4);
+        assertThat(argsCaptor.getValue()).containsOnly(Map.entry("query", "量子退火"));
         assertThat(contextCaptor.getValue().getRequest().getKbId()).isEqualTo(12L);
     }
 

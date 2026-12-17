@@ -30,8 +30,8 @@
       @change="onImportFileChange"
     />
 
-    <SplitPane list-width="280px">
-      <template #list>
+    <SplitPane :selected-label="skillDetail?.title || selectedSkillName">
+      <template #list="{ collapse }">
         <div class="skill-list-toolbar">
           <TextField
             v-model="skillSearchKeyword"
@@ -59,7 +59,8 @@
               type="button"
               class="skill-item"
               :class="{ 'is-selected': selectedSkillName === skill.name }"
-              @click="selectSkill(skill.name)"
+              :aria-pressed="selectedSkillName === skill.name"
+              @click="selectSkill(skill.name); collapse()"
             >
               <span class="skill-item__top">
                 <StatusDot :status="skill.executable ? 'success' : 'idle'" :pulse="false" />
@@ -1028,8 +1029,7 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   flex: none;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding: 18px 16px 8px;
 }
 
 .skill-list-toolbar :deep(.ui-field) {
@@ -1050,7 +1050,7 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px 12px;
 }
 
 .skill-item {
@@ -1058,7 +1058,7 @@ onMounted(async () => {
   flex-direction: column;
   gap: 3px;
   width: 100%;
-  padding: 8px 9px;
+  padding: 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1077,7 +1077,6 @@ onMounted(async () => {
 .skill-item.is-selected {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 18%, transparent);
-  box-shadow: var(--elevation-inset-accent);
 }
 
 .skill-item__top {
@@ -1105,6 +1104,10 @@ onMounted(async () => {
   font-size: var(--text-xs);
 }
 
+.skill-item.is-selected .skill-item__desc {
+  color: var(--content-secondary);
+}
+
 .skill-item__meta {
   display: flex;
   gap: 6px;
@@ -1114,6 +1117,7 @@ onMounted(async () => {
 
 .skill-item__meta code {
   padding: 1px 5px;
+  overflow-wrap: anywhere;
   border-radius: var(--radius-xs);
   background: var(--surface-sunken);
   color: var(--content-secondary);
@@ -1140,7 +1144,8 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 16px;
   flex: none;
-  padding: 14px 20px;
+  padding: 18px var(--admin-gutter);
+  overflow-wrap: anywhere;
   border-bottom: 1px solid var(--stroke-subtle);
 }
 
@@ -1193,7 +1198,8 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  padding: 18px var(--admin-gutter) 24px;
+  overflow-wrap: anywhere;
 }
 
 .skill-schema {

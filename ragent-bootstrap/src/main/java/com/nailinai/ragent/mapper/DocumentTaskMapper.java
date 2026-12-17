@@ -23,8 +23,8 @@ public interface DocumentTaskMapper {
      */
     @Insert("""
             INSERT INTO document_task (doc_id, kb_id, status, progress, error_message,
-                parse_duration_ms, chunk_duration_ms, embed_duration_ms, index_duration_ms, retry_count, force_reindex)
-            VALUES (#{docId}, #{kbId}, #{status}, #{progress}, #{errorMessage},
+                warning_message, parse_duration_ms, chunk_duration_ms, embed_duration_ms, index_duration_ms, retry_count, force_reindex)
+            VALUES (#{docId}, #{kbId}, #{status}, #{progress}, #{errorMessage}, #{warningMessage},
                 #{parseDurationMs}, #{chunkDurationMs}, #{embedDurationMs}, #{indexDurationMs}, #{retryCount},
                 COALESCE(#{forceReindex}, FALSE))
             """)
@@ -37,6 +37,7 @@ public interface DocumentTaskMapper {
     @Select("""
             SELECT id, doc_id AS docId, kb_id AS kbId, status, progress,
                    error_message AS errorMessage,
+                   warning_message AS warningMessage,
                    parse_duration_ms AS parseDurationMs,
                    chunk_duration_ms AS chunkDurationMs,
                    embed_duration_ms AS embedDurationMs,
@@ -59,6 +60,7 @@ public interface DocumentTaskMapper {
     @Select("""
             SELECT id, doc_id AS docId, kb_id AS kbId, status, progress,
                    error_message AS errorMessage,
+                   warning_message AS warningMessage,
                    parse_duration_ms AS parseDurationMs,
                    chunk_duration_ms AS chunkDurationMs,
                    embed_duration_ms AS embedDurationMs,
@@ -85,6 +87,7 @@ public interface DocumentTaskMapper {
     @Select("""
             SELECT id, doc_id AS docId, kb_id AS kbId, status, progress,
                    error_message AS errorMessage,
+                   warning_message AS warningMessage,
                    parse_duration_ms AS parseDurationMs,
                    chunk_duration_ms AS chunkDurationMs,
                    embed_duration_ms AS embedDurationMs,
@@ -116,6 +119,7 @@ public interface DocumentTaskMapper {
             SET status = #{status},
                 progress = #{progress},
                 error_message = #{errorMessage},
+                warning_message = #{warningMessage},
                 parse_duration_ms = #{parseDurationMs},
                 chunk_duration_ms = #{chunkDurationMs},
                 embed_duration_ms = #{embedDurationMs},
@@ -137,6 +141,7 @@ public interface DocumentTaskMapper {
             SET status = 'PENDING',
                 progress = 'PENDING',
                 error_message = null,
+                warning_message = null,
                 retry_count = retry_count + 1,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = #{id}
@@ -179,6 +184,7 @@ public interface DocumentTaskMapper {
             SET status = 'RUNNING',
                 progress = 'PENDING',
                 error_message = NULL,
+                warning_message = NULL,
                 lease_owner = #{leaseOwner},
                 lease_until = #{leaseUntil},
                 attempts = COALESCE(t.attempts, 0) + 1,
@@ -232,6 +238,7 @@ public interface DocumentTaskMapper {
             SET status = 'FAILED',
                 progress = 'PENDING',
                 error_message = #{errorMessage},
+                warning_message = null,
                 lease_owner = NULL,
                 lease_until = NULL,
                 updated_at = CURRENT_TIMESTAMP

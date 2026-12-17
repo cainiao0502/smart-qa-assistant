@@ -1,14 +1,8 @@
 <template>
   <div class="chat-main-wrap">
-    <main ref="containerRef" class="chat-main" aria-label="对话消息">
+    <div ref="containerRef" class="chat-main" role="region" aria-label="对话消息">
       <div class="chat-main-inner">
-        <ChatEmptyState
-          v-if="!messages.length && !isLoading"
-          :prompts="prompts"
-          @select="$emit('select-prompt', $event)"
-        />
-
-        <section v-else class="message-list" role="log" aria-live="off">
+        <section class="message-list" role="log" aria-live="off">
           <button
             v-if="hiddenMessageCount > 0"
             type="button"
@@ -33,6 +27,7 @@
               @open-sources="$emit('open-sources', $event)"
               @open-reference="$emit('open-reference', $event)"
               @copy="$emit('copy', $event)"
+              @edit="$emit('edit', $event)"
               @feedback="(msg, rating) => $emit('feedback', msg, rating)"
               @approval="(msg, approved) => $emit('approval', msg, approved)"
             />
@@ -44,7 +39,7 @@
       </div>
 
       <p class="visually-hidden" aria-live="polite" aria-atomic="true">{{ liveStatus }}</p>
-    </main>
+    </div>
 
     <button
       v-if="showScrollToBottom"
@@ -52,16 +47,17 @@
       class="scroll-to-latest-btn"
       @click="scrollToBottom(true)"
     >
-      回到底部
+      <Icon name="arrow-down" :size="17" />
+      {{ isLoading ? '查看新内容' : '回到底部' }}
     </button>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import ChatEmptyState from './ChatEmptyState.vue'
 import ChatLoadingMessage from './ChatLoadingMessage.vue'
 import ChatMessageItem from './ChatMessageItem.vue'
+import Icon from '@/ui/Icon.vue'
 import { useScrollAnchor } from '@/composables/useScrollAnchor'
 import { groupMessagesForRender, isStreamingMessage, shouldRenderMessage } from '@/utils/chatMessage'
 
@@ -75,11 +71,10 @@ const props = defineProps({
   formatDateTime: { type: Function, required: true },
   renderMarkdown: { type: Function, required: true },
   renderStreamMarkdown: { type: Function, required: true },
-  feedbackRating: { type: Function, required: true },
-  prompts: { type: Array, default: () => [] }
+  feedbackRating: { type: Function, required: true }
 })
 
-defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'feedback', 'approval', 'select-prompt'])
+defineEmits(['open-run', 'open-sources', 'open-reference', 'copy', 'edit', 'feedback', 'approval'])
 
 const PAGE_SIZE = 150
 
@@ -159,14 +154,14 @@ onMounted(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: stable both-edges;
 }
 
 .chat-main-inner {
-  width: min(var(--content-max), 100%);
+  width: min(calc(var(--content-max) + 48px), 100%);
   min-height: 100%;
   margin: 0 auto;
-  padding: 28px 28px 24px;
+  padding: 20px 24px 8px;
   display: flex;
   flex-direction: column;
 }
@@ -200,12 +195,15 @@ onMounted(() => {
 }
 
 .scroll-to-latest-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   position: absolute;
   bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
   z-index: var(--z-sticky);
-  height: 30px;
+  height: 34px;
   padding: 0 14px;
   border: 1px solid var(--stroke-default);
   border-radius: var(--radius-pill);
@@ -220,8 +218,8 @@ onMounted(() => {
 }
 
 .scroll-to-latest-btn:hover {
-  background: var(--surface-3);
-  color: var(--content-primary);
+  color: var(--accent-strong);
+  border-color: var(--accent);
 }
 
 .scroll-to-latest-btn:active {
@@ -229,6 +227,10 @@ onMounted(() => {
 }
 
 @media (max-width: 720px) {
+  .chat-main {
+    scrollbar-gutter: auto;
+  }
+
   .chat-main-inner {
     padding: 18px 14px 16px;
   }

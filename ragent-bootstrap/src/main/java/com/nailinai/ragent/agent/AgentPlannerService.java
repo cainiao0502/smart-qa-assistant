@@ -5,6 +5,7 @@ import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.agent.dto.PlannerCurrentAction;
 import com.nailinai.ragent.agent.dto.PlannerDecision;
 import com.nailinai.ragent.config.ContextBudgetProperties;
+import com.nailinai.ragent.feature.FeatureFlagService;
 import com.nailinai.ragent.dto.request.ChatRequest;
 import com.nailinai.ragent.entity.ChatMessage;
 import com.nailinai.ragent.entity.DocumentChunk;
@@ -14,11 +15,13 @@ import com.nailinai.ragent.framework.util.TokenEstimateUtils;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.observability.GenAiTelemetry;
 import com.nailinai.ragent.memory.UserMemoryService;
+import com.nailinai.ragent.kb.KnowledgeBaseAccessService;
 import com.nailinai.ragent.infra.chat.ChatResponse;
 import com.nailinai.ragent.infra.chat.LlmRequest;
 import com.nailinai.ragent.infra.chat.ToolCall;
 import com.nailinai.ragent.infra.chat.ToolSpec;
 import com.nailinai.ragent.skill.SkillRegistry;
+import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.util.PromptBudget;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -106,6 +109,7 @@ public class AgentPlannerService {
     private final ChatClient chatClient;
     private final ToolExecutorRegistry toolExecutorRegistry;
     private final SkillRegistry skillRegistry;
+    private KnowledgeBaseAccessService knowledgeBaseAccessService;
 
     /**
      * 上下文预算配置。
@@ -119,6 +123,7 @@ public class AgentPlannerService {
     private GenAiTelemetry telemetry;
     /** 长期记忆注入（可选） */
     private UserMemoryService userMemoryService;
+    private FeatureFlagService featureFlagService;
 
     public AgentPlannerService(ChatClient chatClient,
                                ToolExecutorRegistry toolExecutorRegistry,
@@ -126,6 +131,11 @@ public class AgentPlannerService {
         this.chatClient = chatClient;
         this.toolExecutorRegistry = toolExecutorRegistry;
         this.skillRegistry = skillRegistry;
+    }
+
+    @Autowired
+    public void setKnowledgeBaseAccessService(KnowledgeBaseAccessService knowledgeBaseAccessService) {
+        this.knowledgeBaseAccessService = knowledgeBaseAccessService;
     }
 
     @Autowired(required = false)
@@ -141,6 +151,11 @@ public class AgentPlannerService {
     @Autowired(required = false)
     public void setUserMemoryService(UserMemoryService userMemoryService) {
         this.userMemoryService = userMemoryService;
+    }
+
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
     }
 
     /**
@@ -162,9 +177,10 @@ public class AgentPlannerService {
                                   List<ChatMessage> history,
                                   List<DocumentChunk> retrievedChunks,
                                   List<AgentStep> priorSteps) {
-        String systemPrompt = buildSystemPrompt();
+        boolean canReadDocumentContent = canReadDocumentContent(request);
+        String systemPrompt = buildSystemPrompt(canReadDocumentContent);
         // 工具声明也要占窗口：schema 多了以后能占几千 token，漏算会让「预算够用」的判断失真
-        List<ToolSpec> toolSpecs = buildToolSpecs(request);
+        List<ToolSpec> toolSpecs = buildToolSpecs(request, canReadDocumentContent);
         List<Map<String, Object>> messages = buildPlannerMessages(
                 request, history, retrievedChunks, priorSteps, systemPrompt, toolSpecs);
 
@@ -219,7 +235,7 @@ public class AgentPlannerService {
     // 工具声明
     // ------------------------------------------------------------------
 
-    private List<ToolSpec> buildToolSpecs(ChatRequest request) {
+    private List<ToolSpec> buildToolSpecs(ChatRequest request, boolean canReadDocumentContent) {
         List<ToolSpec> specs = new ArrayList<>();
         specs.add(SUBMIT_PLAN_SPEC);
         specs.add(FINISH_SPEC);
@@ -231,9 +247,29 @@ public class AgentPlannerService {
             businessTools = businessTools.stream()
                     .filter(spec -> !isKnowledgeTool(spec.name()))
                     .toList();
+        } else if (!canReadDocumentContent) {
+            businessTools = businessTools.stream()
+                    .filter(spec -> !isDocumentContentTool(spec.name()))
+                    .toList();
         }
         specs.addAll(businessTools);
         return List.copyOf(specs);
+    }
+
+    private boolean canReadDocumentContent(ChatRequest request) {
+        List<Long> kbIds = request.resolvedKbIds();
+        if (kbIds.isEmpty() || knowledgeBaseAccessService == null) {
+            return false;
+        }
+        Long userId = UserIdHolder.get();
+        return kbIds.stream().allMatch(kbId ->
+                knowledgeBaseAccessService.canReadDocumentContent(kbId, userId));
+    }
+
+    private boolean isDocumentContentTool(String toolName) {
+        return "kb_catalog".equals(toolName)
+                || "document_detail".equals(toolName)
+                || "table_query".equals(toolName);
     }
 
     private boolean isKnowledgeTool(String toolName) {
@@ -457,7 +493,15 @@ public class AgentPlannerService {
     // prompt 组装
     // ------------------------------------------------------------------
 
-    private String buildSystemPrompt() {
+    private String buildSystemPrompt(boolean canReadDocumentContent) {
+        String documentToolInstructions = canReadDocumentContent
+                ? """
+                    - Use kb_catalog when the user asks what documents exist in the knowledge base, whether the knowledge base is empty, or when you need an inventory before choosing a document.
+                    - Use document_detail after kb_catalog when you need to inspect one specific document more deeply.
+                    - Use table_query when the knowledge base contains Excel (.xlsx/.xls) or CSV/TSV files and the user asks to inspect columns, filter rows, rank/sort records, or calculate sums/averages/counts.
+                    - For questions like "这个知识库能帮我解决哪些典型问题", "这个库主要覆盖什么内容", or "这个知识库能做什么", do not answer from filenames alone. Inspect 1 to 3 representative documents with document_detail before finishing.
+                    """
+                : "- Do not use kb_catalog, document_detail, or table_query. Use kb_lookup for the selected knowledge base and answer from permitted retrieval results.\n";
         String base = """
                 You are the planner of a lightweight tool-use agent.
                 Decide the single next action for this turn.
@@ -476,10 +520,7 @@ public class AgentPlannerService {
                 - Do not call %s while there are unfinished non-final tasks in the plan.
                 - When calling %s, taskKey must be the final answer task.
                 - Prefer %s only when the retrieved knowledge and previous tool observations are enough for every required task.
-                - Use kb_catalog when the user asks what documents exist in the knowledge base, whether the knowledge base is empty, or when you need an inventory before choosing a document.
-                - Use document_detail after kb_catalog when you need to inspect one specific document more deeply.
-                - Use table_query when the knowledge base contains Excel (.xlsx/.xls) or CSV/TSV files and the user asks to inspect columns, filter rows, rank/sort records, or calculate sums/averages/counts.
-                - For questions like "这个知识库能帮我解决哪些典型问题", "这个库主要覆盖什么内容", or "这个知识库能做什么", do not answer from filenames alone. Inspect 1 to 3 representative documents with document_detail before finishing.
+                %s
                 - Use kb_lookup when the current retrieved context is too broad or still insufficient.
                 - Use an MCP tool only when the user clearly needs external system data or that tool's capability.
                 - If a tool just failed or gave weak results, either try one different tool or call %s with gap=true.
@@ -493,6 +534,7 @@ public class AgentPlannerService {
                 TOOL_FINISH,
                 TOOL_FINISH,
                 TOOL_FINISH,
+                documentToolInstructions,
                 TOOL_FINISH
         );
         String memories = userMemoryService == null ? "" : userMemoryService.promptMemories();
@@ -578,9 +620,12 @@ public class AgentPlannerService {
                 .toList();
 
         // 渐进式披露第一层：只注入技能目录（名称+描述），正文由模型按需调 load_skill 加载。
-        String skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
-        if (!StringUtils.hasText(skillContext)) {
-            skillContext = skillRegistry.renderFullSkillCatalog();
+        String skillContext = "";
+        if (featureFlagService == null || featureFlagService.get().skillsEnabled()) {
+            skillContext = skillRegistry.renderSkillCatalog(request.getSkillNames());
+            if (!StringUtils.hasText(skillContext)) {
+                skillContext = skillRegistry.renderFullSkillCatalog();
+            }
         }
         String modeHint = request.resolvedKbIds().isEmpty()
                 ? "- General assistant mode: no knowledge base is selected, so knowledge-base tools are not available. For direct coding/writing/planning requests, prefer calling " + TOOL_FINISH + " right away instead of inventing prerequisite tasks.\n"

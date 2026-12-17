@@ -1,10 +1,10 @@
 import { ref } from 'vue'
 import { docApi, kbApi } from '@/api'
+import { isAdminRole, tokenStore } from '@/utils/auth'
 import { summarizeDocuments } from '@/utils/knowledge'
 
 /**
- * 知识库列表 + 文档规模聚合。
- * 单个知识库的文档规模拉取失败时保留该行并标记 metricsError，不影响整页。
+ * 知识库列表。管理员额外拉取文档规模，单库失败时保留该行并标记 metricsError。
  */
 async function mapWithConcurrency(items, limit, mapper) {
   const results = new Array(items.length)
@@ -40,6 +40,12 @@ export function useKnowledgeBaseOverview() {
       const response = await kbApi.list()
       if (current !== epoch) return
       const list = response.data || []
+
+      // 文档清单包含文档名和状态，只由管理端读取。普通用户只看知识库并发起问答。
+      if (!isAdminRole(tokenStore.getUser()?.role)) {
+        knowledgeBases.value = list
+        return
+      }
 
       // 限制并发，避免知识库很多时一次性打满文档接口。
       const enriched = await mapWithConcurrency(list, 6, async (kb) => {

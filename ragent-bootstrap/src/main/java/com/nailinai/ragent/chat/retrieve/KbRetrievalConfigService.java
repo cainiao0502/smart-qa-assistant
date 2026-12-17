@@ -22,8 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 每知识库检索配置。
  *
- * <p><b>优先级</b>：请求显式 {@code topK/scoreThreshold} &gt; KB 行 &gt; 全局
- * {@code app.rag.*}。其余开关/阈值 KB 行为 null 时继承全局。</p>
+ * <p><b>普通聊天优先级</b>：KB 行 &gt; 全局 {@code app.rag.*}。普通聊天会清除请求里的
+ * {@code topK/scoreThreshold} 兼容字段。内部调试/评估仍可调用 {@link #resolve} 显式覆盖。</p>
  *
  * <p><b>热路径</b>：{@link #resolve} 只读内存缓存，默认 TTL 60s；DB 异常时使用
  * 上次缓存 → 全局默认，并用短 TTL 负缓存避免数据库故障期间每个请求都撞连接超时。</p>

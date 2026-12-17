@@ -37,11 +37,14 @@ test('管理端页面共用统一页头', async ({ page }) => {
 
   const sections = [
     ['/admin/overview', '运营概览'],
+    ['/admin/users', '用户管理'],
+    ['/admin/audit', '审计日志'],
     ['/admin/mcp', 'MCP 服务'],
     ['/admin/skills', 'Skill'],
     ['/admin/prompts', 'Prompt 模板'],
     ['/admin/retrieval', '检索配置'],
-    ['/admin/models', '模型候选']
+    ['/admin/models', '模型候选'],
+    ['/admin/features', '功能开关']
   ]
 
   for (const [path, title] of sections) {
@@ -141,4 +144,75 @@ test('普通用户访问管理端回落到知识库', async ({ page }) => {
   await page.goto('/admin/mcp')
   await expect(page).toHaveURL(/\/knowledge$/)
   await expect(page.locator('.knowledge-page')).toBeVisible()
+  await page.goto('/admin/features')
+  await expect(page).toHaveURL(/\/knowledge$/)
+})
+
+test('管理员功能开关：Skill 依赖 Agent，关闭 Agent 同时关闭关联能力', async ({ page }) => {
+  await login(page, 'e2e_admin')
+  await page.goto('/admin/features')
+  const agent = page.getByRole('switch', { name: '启用 Agent 模式' })
+  const skills = page.getByRole('switch', { name: '启用 Skill', exact: true })
+  const mcp = page.getByRole('switch', { name: '启用 MCP 外部工具' })
+  await expect(agent).toHaveAttribute('aria-checked', 'false')
+  await expect(skills).toBeDisabled()
+  await expect(mcp).toBeDisabled()
+
+  await agent.click()
+  await expect(skills).toBeEnabled()
+  await skills.click()
+  await expect(skills).toHaveAttribute('aria-checked', 'true')
+  await expect(agent).toBeEnabled()
+  const saved = page.waitForResponse(response => response.url().endsWith('/api/admin/features') && response.request().method() === 'PUT')
+  await agent.click()
+  expect((await (await saved).json()).data).toMatchObject({ agentEnabled: false, skillsEnabled: false, mcpEnabled: false })
+  await expect(skills).toHaveAttribute('aria-checked', 'false')
+  await expect(skills).toBeDisabled()
+  await expect(mcp).toBeDisabled()
+})
+test('用户管理：列表、搜索与改角色/启停流程', async ({ page }) => {
+  await login(page, 'e2e_admin')
+  await page.goto('/admin/users')
+
+  await expect(page.locator('.users-page h1')).toHaveText('用户管理')
+  await expect(page.getByRole('link', { name: '用户管理' })).toBeVisible()
+
+  // 当前登录账号不可在控制台修改自己
+  const selfRow = page.locator('.ui-table__row').filter({ hasText: 'e2e_admin' })
+  await expect(selfRow).toContainText('当前账号')
+  await expect(selfRow).toContainText('不可修改自己')
+  await expect(selfRow.getByRole('button')).toHaveCount(0)
+
+  // 锁定 / 停用状态在列表里可见
+  await expect(page.locator('.ui-table__row').filter({ hasText: 'bob_locked' })).toContainText('已锁定')
+  await expect(page.locator('.ui-table__row').filter({ hasText: 'carol_disabled' })).toContainText('已停用')
+
+  // 搜索用户名
+  await page.getByLabel('搜索用户名').fill('alice')
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(page.locator('.ui-table__row')).toHaveCount(1)
+
+  const aliceRow = page.locator('.ui-table__row').filter({ hasText: 'alice' })
+  await expect(aliceRow).toContainText('普通用户')
+
+  // 设为管理员 → 确认 → 角色更新
+  await aliceRow.getByRole('button', { name: '设为管理员' }).click()
+  await page.locator('.ui-confirm').getByRole('button', { name: '设为管理员' }).click()
+  await expect(page.locator('.ui-toast').filter({ hasText: '已更新 alice 的角色' })).toBeVisible()
+  await expect(aliceRow).toContainText('管理员')
+
+  // 再降回普通用户，恢复初始状态
+  await aliceRow.getByRole('button', { name: '设为普通用户' }).click()
+  await page.locator('.ui-confirm').getByRole('button', { name: '降为普通用户' }).click()
+  await expect(aliceRow).toContainText('普通用户')
+
+  // 停用 → 启用，恢复初始状态
+  await aliceRow.getByRole('button', { name: '停用', exact: true }).click()
+  await page.locator('.ui-confirm').getByRole('button', { name: '停用', exact: true }).click()
+  await expect(page.locator('.ui-toast').filter({ hasText: '已停用 alice' })).toBeVisible()
+  await expect(aliceRow).toContainText('已停用')
+
+  await aliceRow.getByRole('button', { name: '启用', exact: true }).click()
+  await expect(page.locator('.ui-toast').filter({ hasText: '已启用 alice' })).toBeVisible()
+  await expect(aliceRow).toContainText('启用')
 })

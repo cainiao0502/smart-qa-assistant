@@ -44,7 +44,8 @@ function onBodyClick(event) {
 
 <style scoped>
 .markdown-body {
-  max-width: 664px;
+  min-width: 0;
+  max-width: 100%;
   font-size: var(--text-body);
   line-height: 1.75;
   color: var(--content-primary);
@@ -129,7 +130,13 @@ function onBodyClick(event) {
 }
 
 .markdown-body :deep(li) {
-  margin: 3px 0;
+  margin: 5px 0;
+  padding-left: 2px;
+}
+
+.markdown-body :deep(li::marker) {
+  color: var(--accent-strong);
+  font-weight: var(--weight-medium);
 }
 
 .markdown-body :deep(li > p) {
@@ -169,8 +176,10 @@ function onBodyClick(event) {
   padding: 12px 14px;
   border: 1px solid var(--stroke-subtle);
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  background: var(--surface-2);
   overflow-x: auto;
+  scrollbar-width: thin;
+  tab-size: 4;
 }
 
 .markdown-body :deep(pre code) {
@@ -184,10 +193,28 @@ function onBodyClick(event) {
   max-width: 100%;
   margin: 12px 0;
   overflow-x: auto;
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-sm);
+  scrollbar-width: thin;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown-body :deep(.md-table-wrap table) {
   margin: 0;
+  border-style: hidden;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body :deep(.md-table-wrap :is(th, td)) {
+  min-width: 6em;
+  padding: 9px 12px;
+  border-color: var(--stroke-subtle);
+  vertical-align: top;
+}
+
+.markdown-body :deep(.md-table-wrap tbody tr:hover) {
+  background: var(--accent-soft);
 }
 
 .markdown-body :deep(table) {
@@ -205,7 +232,7 @@ function onBodyClick(event) {
 }
 
 .markdown-body :deep(th) {
-  background: var(--surface-sunken);
+  background: var(--surface-2);
   font-weight: var(--weight-semibold);
 }
 
@@ -232,9 +259,26 @@ function onBodyClick(event) {
 }
 
 .markdown-body :deep(.hljs) {
+  display: inline;
   padding: 0;
   background: transparent;
   color: var(--content-primary);
+}
+
+:global([data-theme="dark"] .markdown-body .hljs :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag)) {
+  color: #ff9b9b;
+}
+
+:global([data-theme="dark"] .markdown-body .hljs :is(.hljs-string, .hljs-regexp, .hljs-attr)) {
+  color: #9bdec4;
+}
+
+:global([data-theme="dark"] .markdown-body .hljs :is(.hljs-literal, .hljs-number, .hljs-built_in, .hljs-title, .hljs-variable, .hljs-type, .hljs-attribute)) {
+  color: #b5c9ff;
+}
+
+:global([data-theme="dark"] .markdown-body .hljs :is(.hljs-comment, .hljs-quote)) {
+  color: var(--content-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

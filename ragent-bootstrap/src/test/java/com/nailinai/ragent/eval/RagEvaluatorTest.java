@@ -2,6 +2,8 @@ package com.nailinai.ragent.eval;
 
 import com.nailinai.ragent.chat.retrieve.DedupPostProcessor;
 import com.nailinai.ragent.chat.retrieve.SearchChannel;
+import com.nailinai.ragent.chat.retrieve.SearchPostProcessor;
+import com.nailinai.ragent.chat.retrieve.SearchRequest;
 import com.nailinai.ragent.chat.retrieve.SearchResult;
 import com.nailinai.ragent.entity.DocumentChunk;
 import com.nailinai.ragent.infra.chat.ChatClient;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
@@ -23,7 +26,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,6 +48,8 @@ class RagEvaluatorTest {
     private ChatClient chatClient;
     @Mock
     private SearchChannel dummyChannel;
+    @Mock
+    private SearchPostProcessor failingProcessor;
 
     @BeforeEach
     void setUp() {
@@ -224,10 +231,9 @@ class RagEvaluatorTest {
     @Test
     @DisplayName("连续失败达到上限：抛 EvaluationAbortedException 中止整轮（防止系统性故障伪装成召回全零）")
     void consecutiveFailures_shouldAbortWholeRound() {
-        // embedding 是单条查询路径上最靠前的基础设施依赖：它抛出才会绕过
-        // MultiChannelRetriever 的通道隔离，进入 evaluate 的逐条容错
-        when(embeddingClient.embed(anyString())).thenThrow(new RuntimeException("kb not found"));
-        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+        // 通道故障和 embedding 不可用可降级，处理器故障仍会中断整条检索。
+        when(failingProcessor.process(anyList(), any())).thenThrow(new IllegalStateException("retrieval pipeline unavailable"));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(failingProcessor));
         evaluator.setMaxConsecutiveFailures(2);
 
         RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
@@ -243,12 +249,12 @@ class RagEvaluatorTest {
     @Test
     @DisplayName("零星失败未达连续上限：只跳过失败条，评估继续")
     void scatteredFailures_shouldNotAbort() {
-        when(embeddingClient.embed(anyString()))
-                .thenThrow(new RuntimeException("供应商抖动"))
-                .thenReturn(List.of(0.1f))
-                .thenThrow(new RuntimeException("供应商抖动"))
-                .thenReturn(List.of(0.1f));
-        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+        when(failingProcessor.process(anyList(), any()))
+                .thenThrow(new IllegalStateException("temporary pipeline failure"))
+                .thenReturn(List.of(result("aaa.txt")))
+                .thenThrow(new IllegalStateException("temporary pipeline failure"))
+                .thenReturn(List.of(result("aaa.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(failingProcessor));
         evaluator.setMaxConsecutiveFailures(2);
 
         RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
@@ -259,6 +265,30 @@ class RagEvaluatorTest {
         EvaluationReport report = evaluator.evaluate(set, false, true);
 
         assertThat(report.queries()).hasSize(2);
+        assertThat(report.queries()).extracting(query -> query.query().question())
+                .containsExactly("问题2", "问题4");
+        assertThat(report.summary().recallAtK()).isEqualTo(1.0);
+    }
+
+    @Test
+    @DisplayName("embedding 不可用时继续评估关键词召回")
+    void embeddingUnavailable_shouldEvaluateKeywordFallback() {
+        when(embeddingClient.embed(anyString())).thenThrow(new IllegalStateException("embedding unavailable"));
+        when(dummyChannel.name()).thenReturn("keyword");
+        when(dummyChannel.search(any())).thenReturn(List.of(result("aaa.txt")));
+        RagEvaluator evaluator = new RagEvaluator(embeddingClient, chatClient, List.of(dummyChannel), List.of(new DedupPostProcessor()));
+        evaluator.setMaxConsecutiveFailures(1);
+
+        RagEvaluationSet set = new RagEvaluationSet(1L, 4, List.of(
+                new RagEvaluationQuery("问题", List.of("aaa.txt"), null)));
+        EvaluationReport report = evaluator.evaluate(set, false, true);
+
+        assertThat(report.queries()).hasSize(1);
+        assertThat(report.summary().recallAtK()).isEqualTo(1.0);
+        ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(dummyChannel).search(requestCaptor.capture());
+        assertThat(requestCaptor.getValue().embeddingLiteral()).isNull();
+        assertThat(requestCaptor.getValue().options().vectorEnabled()).isFalse();
     }
 
     private SearchResult result(String documentName) {

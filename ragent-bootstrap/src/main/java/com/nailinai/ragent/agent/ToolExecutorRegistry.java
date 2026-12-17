@@ -1,8 +1,10 @@
 package com.nailinai.ragent.agent;
 
 import com.nailinai.ragent.agent.tool.ToolExecutor;
+import com.nailinai.ragent.agent.tool.SkillLoadToolExecutor;
 import com.nailinai.ragent.framework.common.BusinessException;
 import com.nailinai.ragent.framework.common.ErrorCode;
+import com.nailinai.ragent.feature.FeatureFlagService;
 import com.nailinai.ragent.dto.response.ToolCallTraceResponse;
 import com.nailinai.ragent.infra.chat.ToolSpec;
 import com.nailinai.ragent.mcp.McpCallResult;
@@ -14,6 +16,7 @@ import com.nailinai.ragent.skill.SkillToolExecutorFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,6 +50,7 @@ public class ToolExecutorRegistry {
     private final McpToolCatalog mcpToolCatalog;
     private final SkillRegistry skillRegistry;
     private final SkillToolExecutorFactory skillToolExecutorFactory;
+    private FeatureFlagService featureFlagService;
     /** 已经 WARN 过的重名（key = 工具名@被压住的来源），避免每轮对话都刷同一条日志 */
     private final Set<String> warnedConflicts = ConcurrentHashMap.newKeySet();
 
@@ -61,6 +65,11 @@ public class ToolExecutorRegistry {
         warnShadowedSkillTools();
     }
 
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
+    }
+
     /**
      * 按 <b>内置 &gt; Skill &gt; MCP</b> 的优先级查找执行器——与 {@link #listToolSpecs()} 的声明优先级一致，
      * 保证「模型看到的那个工具」就是「实际执行的那个来源」。
@@ -68,6 +77,9 @@ public class ToolExecutorRegistry {
     public ToolExecutor getRequired(String toolName) {
         ToolExecutor executor = executors.get(toolName);
         if (executor != null) {
+            if (SkillLoadToolExecutor.TOOL_NAME.equals(toolName) && !skillsEnabled()) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "skill feature is disabled");
+            }
             return executor;
         }
 
@@ -154,6 +166,9 @@ public class ToolExecutorRegistry {
         Map<String, ToolSpec> specs = new LinkedHashMap<>();
         Map<String, String> claimedBy = new LinkedHashMap<>();
         for (ToolExecutor executor : executors.values()) {
+            if (!skillsEnabled() && SkillLoadToolExecutor.TOOL_NAME.equals(executor.getToolName())) {
+                continue;
+            }
             claim(specs, claimedBy, executor.getToolName(), executor.getSource(), () -> toToolSpec(executor));
         }
         for (SkillDefinition skill : executableSkills()) {
@@ -208,7 +223,11 @@ public class ToolExecutorRegistry {
      */
     public List<ToolNameConflict> listNameConflicts() {
         Map<String, List<String>> sourcesByName = new LinkedHashMap<>();
-        executors.forEach((name, executor) -> addSource(sourcesByName, name, executor.getSource()));
+        executors.forEach((name, executor) -> {
+            if (skillsEnabled() || !SkillLoadToolExecutor.TOOL_NAME.equals(name)) {
+                addSource(sourcesByName, name, executor.getSource());
+            }
+        });
         for (SkillDefinition skill : executableSkills()) {
             addSource(sourcesByName, skill.getToolName(), "skill:" + skill.getName());
         }
@@ -235,9 +254,16 @@ public class ToolExecutorRegistry {
 
     /** 可执行且具备执行器的 Skill（与内置工具同处一张工具表的那部分）。 */
     private List<SkillDefinition> executableSkills() {
+        if (!skillsEnabled()) {
+            return List.of();
+        }
         return skillRegistry.listExecutableSkills().stream()
                 .filter(skillToolExecutorFactory::supports)
                 .toList();
+    }
+
+    private boolean skillsEnabled() {
+        return featureFlagService == null || featureFlagService.get().skillsEnabled();
     }
 
     private static Map<String, ToolExecutor> indexBuiltinExecutors(List<ToolExecutor> executors) {
@@ -292,9 +318,10 @@ public class ToolExecutorRegistry {
     public String describeTools() {
         return java.util.stream.Stream.of(
                         executors.values().stream()
+                                .filter(tool -> skillsEnabled()
+                                        || !SkillLoadToolExecutor.TOOL_NAME.equals(tool.getToolName()))
                                 .map(tool -> "- %s: %s".formatted(tool.getToolName(), tool.getDescription())),
-                        skillRegistry.listExecutableSkills().stream()
-                                .filter(skillToolExecutorFactory::supports)
+                        executableSkills().stream()
                                 .map(skill -> "- %s: %s".formatted(
                                         skill.getToolName(),
                                         skill.getDescription() == null || skill.getDescription().isBlank()

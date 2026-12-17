@@ -24,7 +24,8 @@ public interface DocumentMapper {
             SELECT d.id, d.kb_id AS kbId, d.name, d.file_type AS fileType, d.storage_path AS storagePath,
                    d.content, d.status, d.error_message AS errorMessage,
                    d.created_at AS createdAt, d.updated_at AS updatedAt,
-                   COUNT(dc.id) AS chunkCount
+                   COUNT(dc.id) AS chunkCount,
+                   COUNT(dc.id) FILTER (WHERE dc.embedding IS NOT NULL) AS vectorChunkCount
             FROM document d
             LEFT JOIN document_chunk dc ON dc.doc_id = d.id
             WHERE d.id = #{id}
@@ -36,7 +37,8 @@ public interface DocumentMapper {
             SELECT d.id, d.kb_id AS kbId, d.name, d.file_type AS fileType, d.storage_path AS storagePath,
                    d.content, d.status, d.error_message AS errorMessage,
                    d.created_at AS createdAt, d.updated_at AS updatedAt,
-                   COUNT(dc.id) AS chunkCount
+                   COUNT(dc.id) AS chunkCount,
+                   COUNT(dc.id) FILTER (WHERE dc.embedding IS NOT NULL) AS vectorChunkCount
             FROM document d
             LEFT JOIN document_chunk dc ON dc.doc_id = d.id
             WHERE d.kb_id = #{kbId}

@@ -11,6 +11,7 @@ Answer requirements:
 - Distinguish between supported facts and your own supplementary explanation:
   * Content derived from the supplied knowledge context or supplemental tool context should be presented as supported factual claims.
   * Content not directly supported by either source must be explicitly marked as supplementary explanation.
+- In knowledge-base-only mode, when no supplemental tool context is provided, use the retrieved Knowledge context as the only source of factual claims. If it does not support an answer, say that the available knowledge is insufficient instead of filling gaps from general model knowledge.
 - If the knowledge-base context is insufficient but supplemental tool context is sufficient, answer from the tool context instead of refusing.
 - Only say the available information is insufficient when both the knowledge-base context and the supplemental tool context are insufficient.
 - Always cite the source document name and chunk index when referencing knowledge-base facts. Never cite a document name or chunk index that is not present in the supplied context.

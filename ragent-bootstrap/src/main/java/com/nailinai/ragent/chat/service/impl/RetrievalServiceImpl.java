@@ -5,6 +5,7 @@ import com.nailinai.ragent.chat.retrieve.EffectiveRetrievalConfig;
 import com.nailinai.ragent.chat.retrieve.KbRetrievalConfigService;
 import com.nailinai.ragent.chat.retrieve.MultiChannelRetriever;
 import com.nailinai.ragent.chat.retrieve.NeighborContextExpander;
+import com.nailinai.ragent.chat.retrieve.RetrievalOptions;
 import com.nailinai.ragent.chat.retrieve.SearchContext;
 import com.nailinai.ragent.chat.retrieve.SearchRequest;
 import com.nailinai.ragent.chat.retrieve.SearchResult;
@@ -20,6 +21,8 @@ import com.nailinai.ragent.prompt.PromptTemplateKeys;
 import com.nailinai.ragent.prompt.PromptTemplateService;
 import com.nailinai.ragent.chat.service.RetrievalService;
 import com.nailinai.ragent.user.context.UserIdHolder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -34,6 +37,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class RetrievalServiceImpl implements RetrievalService {
+
+    private static final Logger log = LoggerFactory.getLogger(RetrievalServiceImpl.class);
 
     private final EmbeddingClient embeddingClient;
     private final ChatClient chatClient;
@@ -98,8 +103,29 @@ public class RetrievalServiceImpl implements RetrievalService {
         String effectiveQuery = resolveEffectiveQuery(originalQuery, config);
         boolean queryRewritten = !effectiveQuery.equals(originalQuery);
 
-        List<Float> embedding = embeddingClient.embed(effectiveQuery);
-        String embeddingLiteral = toVectorLiteral(embedding);
+        boolean vectorEnabled = config == null || config.vectorEnabled();
+        String embeddingLiteral = null;
+        String vectorFailure = null;
+        if (vectorEnabled) {
+            try {
+                List<Float> embedding = embeddingClient.embed(effectiveQuery);
+                if (embedding == null || embedding.isEmpty()) {
+                    throw new IllegalStateException("embedding provider returned an empty vector");
+                }
+                embeddingLiteral = toVectorLiteral(embedding);
+            } catch (RuntimeException ex) {
+                vectorFailure = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+                log.warn("Query embedding unavailable, continuing with keyword retrieval for kbIds={}: {}",
+                        kbIds, vectorFailure);
+            }
+        }
+
+        RetrievalOptions retrievalOptions = config == null ? null : config.options();
+        if (vectorFailure != null) {
+            retrievalOptions = new RetrievalOptions(false,
+                    retrievalOptions == null ? null : retrievalOptions.keywordEnabled(),
+                    retrievalOptions == null ? null : retrievalOptions.candidateMultiplier());
+        }
 
         SearchRequest searchRequest = kbIds.size() == 1
                 ? SearchRequest.of(
@@ -111,7 +137,7 @@ public class RetrievalServiceImpl implements RetrievalService {
                         request.getFileTypes(),
                         request.getDocumentNameKeyword(),
                         UserIdHolder.get(),
-                        config == null ? null : config.options())
+                        retrievalOptions)
                 : SearchRequest.ofMulti(
                         kbIds,
                         effectiveQuery,
@@ -121,7 +147,7 @@ public class RetrievalServiceImpl implements RetrievalService {
                         request.getFileTypes(),
                         request.getDocumentNameKeyword(),
                         UserIdHolder.get(),
-                        config == null ? null : config.options());
+                        retrievalOptions);
 
         SearchContext searchContext = SearchContext.of(
                 originalQuery,
@@ -136,9 +162,15 @@ public class RetrievalServiceImpl implements RetrievalService {
                 ? multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses)
                 : telemetry.traceRetrieval(primaryKbId, effectiveQuery,
                         () -> multiChannelRetriever.retrieve(searchRequest, searchContext, channelStatuses));
+        if (vectorFailure != null) {
+            // The vector channel sees the temporary override and returns an empty result normally.
+            // Preserve the embedding failure as a degraded status for clients and the run inspector.
+            channelStatuses.add(ChannelStatus.degraded("vector", vectorFailure));
+        }
         List<String> degradedChannels = channelStatuses.stream()
                 .filter(ChannelStatus::degraded)
                 .map(ChannelStatus::channel)
+                .distinct()
                 .toList();
 
         List<DocumentChunk> chunks = results.stream()
@@ -180,6 +212,7 @@ public class RetrievalServiceImpl implements RetrievalService {
     public void setKbRetrievalConfigService(KbRetrievalConfigService kbRetrievalConfigService) {
         this.kbRetrievalConfigService = kbRetrievalConfigService;
     }
+
 
     private ChatClient rewriteClient() {
         return roleChatClients != null

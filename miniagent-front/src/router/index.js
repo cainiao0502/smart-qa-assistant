@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { tokenStore } from '@/utils/auth'
+import { isAdminRole, tokenStore } from '@/utils/auth'
 
-const isAdmin = () => tokenStore.getUser()?.role === 'admin'
+const isAdmin = () => isAdminRole(tokenStore.getUser()?.role)
 
 function safeRedirect(value) {
   return typeof value === 'string'
@@ -14,12 +14,14 @@ function safeRedirect(value) {
 
 const ADMIN_TAB_ROUTES = Object.freeze({
   overview: '/admin/overview',
+  users: '/admin/users',
   audit: '/admin/audit',
   mcp: '/admin/mcp',
   skills: '/admin/skills',
   prompts: '/admin/prompts',
   retrieval: '/admin/retrieval',
-  models: '/admin/models'
+  models: '/admin/models',
+  features: '/admin/features'
 })
 
 const router = createRouter({
@@ -47,7 +49,7 @@ const router = createRouter({
       path: '/knowledge/:kbId',
       name: 'documents',
       component: () => import('@/views/DocumentView.vue'),
-      meta: { title: '知识库工作台' }
+      meta: { title: '知识库工作台', roles: ['admin'] }
     },
     {
       path: '/usage',
@@ -76,6 +78,12 @@ const router = createRouter({
           name: 'admin-overview',
           component: () => import('@/views/admin/UsageOverviewPanel.vue'),
           meta: { title: '运营概览' }
+        },
+        {
+          path: 'users',
+          name: 'admin-users',
+          component: () => import('@/views/admin/UserAdminPanel.vue'),
+          meta: { title: '用户管理' }
         },
         {
           path: 'audit',
@@ -112,6 +120,12 @@ const router = createRouter({
           name: 'admin-models',
           component: () => import('@/views/manage/ModelCandidatesPanel.vue'),
           meta: { title: '模型候选' }
+        },
+        {
+          path: 'features',
+          name: 'admin-features',
+          component: () => import('@/views/admin/FeatureSettingsPanel.vue'),
+          meta: { title: '功能开关' }
         }
       ]
     },
@@ -181,7 +195,7 @@ router.beforeEach((to, from, next) => {
 
   const requiredRoles = to.meta.roles
   if (Array.isArray(requiredRoles) && requiredRoles.length) {
-    const role = tokenStore.getUser()?.role
+    const role = String(tokenStore.getUser()?.role || '').trim().toLowerCase()
     if (!requiredRoles.includes(role)) {
       next({ name: 'knowledge' })
       return

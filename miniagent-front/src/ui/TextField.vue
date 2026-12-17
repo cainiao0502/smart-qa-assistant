@@ -20,7 +20,7 @@
         type="button"
         class="ui-field__clear"
         aria-label="清空"
-        @click="$emit('update:modelValue', '')"
+        @click="clear"
       >
         <Icon name="close" :size="12" />
       </button>
@@ -48,10 +48,15 @@ defineProps({
   clearable: Boolean
 })
 
-defineEmits(['update:modelValue', 'enter'])
+const emit = defineEmits(['update:modelValue', 'enter'])
 
 const inputId = useId()
 const inputRef = ref(null)
+
+function clear() {
+  emit('update:modelValue', '')
+  inputRef.value?.focus()
+}
 
 defineExpose({
   focus: () => inputRef.value?.focus()

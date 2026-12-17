@@ -57,8 +57,8 @@ public class IntentRouter {
                                 AgentRuntimeListener listener,
                                 AtomicBoolean cancelSignal) {
         return switch (decision.intent()) {
-            case KB -> RoutingOutcome.agent(chatAgentOrchestrator.prepareAdaptive(
-                    request, history, chatAgentOrchestrator.retrieve(request), listener, cancelSignal));
+            case KB -> RoutingOutcome.rag(chatAgentOrchestrator.prepareRag(
+                    request, history, chatAgentOrchestrator.retrieve(request), listener));
             case MCP -> RoutingOutcome.agent(chatAgentOrchestrator.prepare(
                     request, history, chatAgentOrchestrator.retrieve(request), listener, cancelSignal));
             case SYSTEM -> RoutingOutcome.direct(buildDirectPrompt(request, history));
@@ -84,6 +84,10 @@ public class IntentRouter {
             String directPrompt,
             String clarification
     ) {
+        public static RoutingOutcome rag(ChatAgentOrchestrator.ToolOrchestrationResult orchestration) {
+            return new RoutingOutcome(Mode.RAG, orchestration, null, null);
+        }
+
         public static RoutingOutcome agent(ChatAgentOrchestrator.ToolOrchestrationResult orchestration) {
             return new RoutingOutcome(Mode.AGENT, orchestration, null, null);
         }
@@ -98,6 +102,7 @@ public class IntentRouter {
     }
 
     public enum Mode {
+        RAG,
         AGENT,
         DIRECT,
         CLARIFY

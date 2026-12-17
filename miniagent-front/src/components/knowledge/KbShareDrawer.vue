@@ -5,10 +5,7 @@
     width="520px"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <template #eyebrow>
-      <span class="drawer-note">只读成员可提问与查看；可编辑成员还能上传、删除与重建索引</span>
-    </template>
-
+    <p class="drawer-note">成员可以查看文档和提问。上传、删除文档和重建索引需要管理员账号。</p>
     <div class="share-add">
       <TextField
         v-model="form.username"
@@ -23,11 +20,16 @@
         label="成员角色"
         class="role-select"
       />
-      <Button variant="primary" size="sm" :loading="sharing" @click="handleShare">添加</Button>
+      <Button variant="primary" :loading="sharing" @click="handleShare">添加</Button>
     </div>
 
     <div v-if="memberLoading" class="share-loading">
       <Skeleton :rows="4" />
+    </div>
+
+    <div v-else-if="memberError" class="ui-error-banner" role="alert">
+      <span class="ui-error-banner__text">{{ memberError }}</span>
+      <Button variant="secondary" size="sm" @click="loadMembers">重试</Button>
     </div>
 
     <ul v-else-if="members.length" class="share-list">
@@ -85,6 +87,7 @@ const emit = defineEmits(['update:modelValue', 'changed'])
 const toast = useToast()
 const members = ref([])
 const memberLoading = ref(false)
+const memberError = ref('')
 const sharing = ref(false)
 const form = reactive({ username: '', role: 'VIEWER' })
 
@@ -99,13 +102,14 @@ async function loadMembers() {
   if (!props.kb) return
   const current = ++loadEpoch
   memberLoading.value = true
+  memberError.value = ''
   try {
     const response = await kbApi.listMembers(props.kb.id)
     if (current !== loadEpoch) return
     members.value = response.data || []
   } catch (error) {
     if (current === loadEpoch) {
-      toast.error(error.message || '加载成员失败')
+      memberError.value = error.message || '加载成员失败'
     }
   } finally {
     if (current === loadEpoch) {
@@ -117,7 +121,10 @@ async function loadMembers() {
 watch(
   () => [props.modelValue, props.kb?.id],
   ([open]) => {
-    if (!open) return
+    if (!open) {
+      loadEpoch += 1
+      return
+    }
     form.username = ''
     form.role = 'VIEWER'
     members.value = []
@@ -153,7 +160,9 @@ async function handleRemoveMember(member) {
   if (!props.kb) return
   const ok = await confirm({
     title: '移除成员',
-    message: `移除“${member.username}”后，对方将无法再访问该知识库。`,
+    message: props.kb.userRetrievable
+      ? `移除“${member.username}”的成员权限？该知识库允许普通用户检索，对方仍能查看文档和提问。`
+      : `移除“${member.username}”的成员权限？`,
     confirmText: '移除',
     tone: 'danger'
   })
@@ -172,7 +181,8 @@ async function handleRemoveMember(member) {
 
 <style scoped>
 .drawer-note {
-  font-size: var(--text-xs);
+  margin-bottom: 18px;
+  font-size: var(--text-sm);
   color: var(--content-muted);
 }
 
@@ -199,7 +209,7 @@ async function handleRemoveMember(member) {
 .share-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-top: 1px solid var(--stroke-subtle);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -209,10 +219,8 @@ async function handleRemoveMember(member) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-1);
+  padding: 14px 0;
+  border-bottom: 1px solid var(--stroke-subtle);
 }
 
 .share-copy {
@@ -239,6 +247,10 @@ async function handleRemoveMember(member) {
 
   .share-add :deep(.ui-field) {
     flex-basis: 100%;
+  }
+
+  .role-select {
+    flex: 1;
   }
 }
 </style>

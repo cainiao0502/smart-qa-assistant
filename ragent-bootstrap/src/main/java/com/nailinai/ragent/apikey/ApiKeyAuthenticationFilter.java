@@ -9,6 +9,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -31,6 +32,8 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     private final ApiKeyService apiKeyService;
     private final ObjectMapper objectMapper;
+    @Value("${spring.ai.mcp.server.enabled:false}")
+    private boolean inboundMcpEnabled;
     /** filter 阶段限流（MVC 拦截器对 401 之前就被拦下的请求不生效）；单测可为 null */
     private RateLimitInterceptor rateLimitInterceptor;
 
@@ -46,7 +49,7 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String path = request.getRequestURI();
+        String path = request.getServletPath();
         // 预检请求不带 Authorization，交给 CORS 处理
         return !isProtectedPath(path) || "OPTIONS".equalsIgnoreCase(request.getMethod());
     }
@@ -58,15 +61,24 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
      * - `/mcp-tools/**` 工具回放端点（springdoc 会把 MCP 请求的 Authorization 转发到这里）。
      */
     private static boolean isProtectedPath(String path) {
-        return path != null && (path.startsWith("/v1/")
-                || path.equals("/mcp")
+        return path != null && (path.startsWith("/v1/") || isInboundMcpPath(path));
+    }
+
+    private static boolean isInboundMcpPath(String path) {
+        return path != null && (path.equals("/mcp")
                 || path.startsWith("/mcp/")
+                || path.equals("/mcp-tools")
                 || path.startsWith("/mcp-tools/"));
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
+        String path = request.getServletPath();
+        if (isInboundMcpPath(path) && !inboundMcpEnabled) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
         String rawKey = extractBearerToken(request);
         ApiKeyPrincipal principal = apiKeyService.authenticate(rawKey);
         if (principal == null) {
@@ -82,11 +94,8 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
                     "Invalid or expired API key", "invalid_request_error", "invalid_api_key");
             return;
         }
-        String path = request.getRequestURI();
         boolean requiresChatScope = COMPLETIONS_PATH.equals(path)
-                || path.equals("/mcp")
-                || path.startsWith("/mcp/")
-                || path.startsWith("/mcp-tools/");
+                || isInboundMcpPath(path);
         if (requiresChatScope && !principal.hasScope("chat:write")) {
             OpenAiErrors.write(response, 403, objectMapper,
                     "API key does not have chat:write scope", "permission_error", "insufficient_scope");

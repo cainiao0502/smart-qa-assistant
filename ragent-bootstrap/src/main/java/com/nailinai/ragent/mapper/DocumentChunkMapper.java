@@ -98,16 +98,24 @@ public interface DocumentChunkMapper {
             FROM document_chunk dc
             INNER JOIN document d ON d.id = dc.doc_id
             WHERE dc.kb_id = #{kbId}
-            <!-- 归属过滤恒生效（fail-closed）：ownerUserId 由 SearchRequest.of 保证非空，
-                 不再允许 null 跳过过滤——那会把身份传播断链静默降级为跨租户读取 -->
+              AND dc.embedding IS NOT NULL
+            <!-- 访问过滤恒生效（fail-closed）：ownerUserId 由 SearchRequest.of 保证非空。
+                 普通用户仅在管理员打开 user_retrievable 后可检索，否则仅 owner/member 可检索。 -->
             AND EXISTS (
                 SELECT 1 FROM knowledge_base kb
                 WHERE kb.id = dc.kb_id
                   AND (
                       kb.owner_user_id = #{ownerUserId}
+                      OR kb.user_retrievable = TRUE
                       OR EXISTS (
                           SELECT 1 FROM kb_member m
                           WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM t_user u
+                          WHERE u.id = #{ownerUserId}
+                            AND LOWER(BTRIM(u.role)) = 'admin'
+                            AND COALESCE(u.enabled, TRUE) = TRUE
                       )
                   )
             )
@@ -158,15 +166,22 @@ public interface DocumentChunkMapper {
             INNER JOIN document d ON d.id = dc.doc_id
             WHERE dc.kb_id = #{kbId}
               AND dc.tsv @@ to_tsquery('simple', #{tsQuery})
-            <!-- 归属过滤恒生效（fail-closed），同 selectTopKByKbId -->
+            <!-- 访问过滤恒生效，同 selectTopKByKbId -->
             AND EXISTS (
                 SELECT 1 FROM knowledge_base kb
                 WHERE kb.id = dc.kb_id
                   AND (
                       kb.owner_user_id = #{ownerUserId}
+                      OR kb.user_retrievable = TRUE
                       OR EXISTS (
                           SELECT 1 FROM kb_member m
                           WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM t_user u
+                          WHERE u.id = #{ownerUserId}
+                            AND LOWER(BTRIM(u.role)) = 'admin'
+                            AND COALESCE(u.enabled, TRUE) = TRUE
                       )
                   )
             )
@@ -221,14 +236,22 @@ public interface DocumentChunkMapper {
             <foreach collection="kbIds" item="kbId" open="(" separator="," close=")">
                 #{kbId}
             </foreach>
+            AND dc.embedding IS NOT NULL
             AND EXISTS (
                 SELECT 1 FROM knowledge_base kb
                 WHERE kb.id = dc.kb_id
                   AND (
                       kb.owner_user_id = #{ownerUserId}
+                      OR kb.user_retrievable = TRUE
                       OR EXISTS (
                           SELECT 1 FROM kb_member m
                           WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM t_user u
+                          WHERE u.id = #{ownerUserId}
+                            AND LOWER(BTRIM(u.role)) = 'admin'
+                            AND COALESCE(u.enabled, TRUE) = TRUE
                       )
                   )
             )
@@ -288,9 +311,16 @@ public interface DocumentChunkMapper {
                 WHERE kb.id = dc.kb_id
                   AND (
                       kb.owner_user_id = #{ownerUserId}
+                      OR kb.user_retrievable = TRUE
                       OR EXISTS (
                           SELECT 1 FROM kb_member m
                           WHERE m.kb_id = kb.id AND m.user_id = #{ownerUserId}
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM t_user u
+                          WHERE u.id = #{ownerUserId}
+                            AND LOWER(BTRIM(u.role)) = 'admin'
+                            AND COALESCE(u.enabled, TRUE) = TRUE
                       )
                   )
             )

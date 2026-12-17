@@ -2,7 +2,7 @@
   <article class="message-row assistant">
     <div class="message-side" aria-hidden="true">
       <div class="assistant-avatar">
-        <BrandMark variant="ink" :size="18" />
+        <BrandMark :size="28" />
       </div>
     </div>
 
@@ -29,24 +29,19 @@ import BrandMark from '@/components/brand/BrandMark.vue'
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 6px 0 16px;
+  padding: 22px 0 24px;
 }
 
 .message-side {
   flex: none;
-  padding-top: 20px;
 }
 
 .assistant-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-xs);
-  background: var(--surface-2);
-  color: var(--content-muted);
+  width: 30px;
+  height: 30px;
 }
 
 .message-stack.assistant {
@@ -60,9 +55,15 @@ import BrandMark from '@/components/brand/BrandMark.vue'
   display: flex;
   align-items: center;
   gap: 7px;
-  min-height: 20px;
+  min-height: 30px;
   font-size: var(--text-sm);
   color: var(--content-muted);
+}
+
+.message-meta span:first-child {
+  color: var(--content-primary);
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
 }
 
 .loading-bubble {

@@ -130,7 +130,7 @@ public class KnowledgeBaseServiceImpl implements KnowledgeBaseService {
     @Override
     public List<KbMemberResponse> listMembers(Long kbId) {
         Long userId = UserContext.currentUserId();
-        KnowledgeBase knowledgeBase = accessService.requireReadable(kbId, userId);
+        KnowledgeBase knowledgeBase = accessService.requireOwner(kbId, userId);
 
         List<KbMemberResponse> members = new ArrayList<>();
         members.add(toMemberResponse(knowledgeBase.getOwnerUserId(), KbRole.OWNER));

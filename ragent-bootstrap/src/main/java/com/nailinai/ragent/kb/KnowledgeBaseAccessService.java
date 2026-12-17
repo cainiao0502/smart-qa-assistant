@@ -78,6 +78,33 @@ public class KnowledgeBaseAccessService {
         return knowledgeBase;
     }
 
+    /** 文档源内容权限：管理员、知识库所有者或成员可读，普通可检索开关只授权问答。 */
+    public KnowledgeBase requireContentReadable(Long kbId, Long userId) {
+        KnowledgeBase knowledgeBase = kbId == null ? null : knowledgeBaseMapper.selectById(kbId);
+        if (knowledgeBase == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "knowledge base not found");
+        }
+        if (canReadDocumentContent(knowledgeBase, kbId, userId)) {
+            return knowledgeBase;
+        }
+        throw new BusinessException(ErrorCode.NOT_FOUND, "knowledge base not found");
+    }
+
+    /** 判断用户是否能读取知识库文档源内容，不把普通问答检索开关当作文档浏览权限。 */
+    public boolean canReadDocumentContent(Long kbId, Long userId) {
+        if (kbId == null || userId == null) {
+            return false;
+        }
+        KnowledgeBase knowledgeBase = knowledgeBaseMapper.selectById(kbId);
+        return knowledgeBase != null && canReadDocumentContent(knowledgeBase, kbId, userId);
+    }
+
+    private boolean canReadDocumentContent(KnowledgeBase knowledgeBase, Long kbId, Long userId) {
+        return isAdmin(userId)
+                || (userId != null && userId.equals(knowledgeBase.getOwnerUserId()))
+                || (userId != null && kbMemberMapper.selectRole(kbId, userId) != null);
+    }
+
     /** 写权限：管理员；普通用户按 owner / editor。 */
     public KnowledgeBase requireWritable(Long kbId, Long userId) {
         if (isAdmin(userId)) {

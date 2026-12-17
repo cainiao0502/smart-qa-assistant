@@ -47,32 +47,23 @@ public class McpToolController {
     @Operation(operationId = "kb_lookup", summary = "在指定知识库中做聚焦检索，返回相关片段")
     @GetMapping("/kb_lookup")
     public Map<String, Object> kbLookup(
-            @Parameter(description = "知识库 ID（需当前 API Key 用户有读权限）") @RequestParam Long kbId,
-            @Parameter(description = "检索查询语句") @RequestParam String query,
-            @Parameter(description = "返回片段数量上限（1-8）") @RequestParam(required = false) Integer topK,
-            @Parameter(description = "相似度阈值（0-1）") @RequestParam(required = false) Double scoreThreshold) {
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        arguments.put("query", query);
-        if (topK != null) {
-            arguments.put("topK", topK);
-        }
-        if (scoreThreshold != null) {
-            arguments.put("scoreThreshold", scoreThreshold);
-        }
+            @Parameter(description = "知识库 ID（当前 API Key 用户需有问答检索权限）") @RequestParam Long kbId,
+            @Parameter(description = "检索查询语句") @RequestParam String query) {
+        Map<String, Object> arguments = Map.of("query", query);
         return toResult(lookupExecutor.execute(arguments, context(kbId, query)));
     }
 
     @Operation(operationId = "kb_catalog", summary = "列出知识库中的文档目录")
     @GetMapping("/kb_catalog")
     public Map<String, Object> kbCatalog(
-            @Parameter(description = "知识库 ID（需当前 API Key 用户有读权限）") @RequestParam Long kbId) {
+            @Parameter(description = "知识库 ID（当前 API Key 用户需有文档内容权限）") @RequestParam Long kbId) {
         return toResult(catalogExecutor.execute(Map.of(), context(kbId, "list documents")));
     }
 
     @Operation(operationId = "document_detail", summary = "按文档名或 ID 查看文档详情与片段")
     @GetMapping("/document_detail")
     public Map<String, Object> documentDetail(
-            @Parameter(description = "知识库 ID（需当前 API Key 用户有读权限）") @RequestParam Long kbId,
+            @Parameter(description = "知识库 ID（当前 API Key 用户需有文档内容权限）") @RequestParam Long kbId,
             @Parameter(description = "文档 ID（与 documentName 二选一）") @RequestParam(required = false) Long docId,
             @Parameter(description = "文档名（与 docId 二选一）") @RequestParam(required = false) String documentName) {
         Map<String, Object> arguments = new LinkedHashMap<>();

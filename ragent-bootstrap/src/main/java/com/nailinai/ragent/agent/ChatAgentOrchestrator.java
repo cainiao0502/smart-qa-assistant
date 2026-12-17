@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 聊天链路上的 Agent 编排器。
  *
- * <p>职责：检索 → 自适应快路径直答或交给 {@link AgentRuntimeService} 跑多步循环 → 用
- * {@link FinalAnswerComposer} 组装最终回答提示词。</p>
+ * <p>职责：为普通知识库问答准备检索增强回答，或将显式 Agent 请求交给
+ * {@link AgentRuntimeService} 跑多步循环，再用 {@link FinalAnswerComposer} 组装最终回答提示词。</p>
  *
  * <p>历史说明：本类曾包含一条「单轮工具规划」链路（{@code decideToolPlan} 及其年份正则归一逻辑），
  * 那是 v2.1 之前的遗留实现，在引入多步 Agent Runtime 后已无调用方，于本次改造中删除。</p>
@@ -85,8 +85,17 @@ public class ChatAgentOrchestrator {
         return prepare(request, history, retrievalResult, AgentRuntimeListener.NOOP, null);
     }
 
+    /** 普通知识库问答固定走一次检索和一次有证据约束的回答生成。 */
+    public ToolOrchestrationResult prepareRag(ChatRequest request,
+                                               List<ChatMessage> history,
+                                               RetrievalResult retrievalResult,
+                                               AgentRuntimeListener listener) {
+        return prepareRetrievedAnswer(request, history, retrievalResult,
+                listener == null ? AgentRuntimeListener.NOOP : listener);
+    }
+
     /**
-     * 自适应 KB 问答入口：高置信单跳检索命中直接跳过 Planner 循环直出回答；否则进入完整 AgentRuntime 循环。
+     * 兼容的自适应入口：旧调用方仍可选择高置信快路径，正式聊天路由使用 {@link #prepareRag}。
      */
     public ToolOrchestrationResult prepareAdaptive(ChatRequest request,
                                                    List<ChatMessage> history,
@@ -94,16 +103,17 @@ public class ChatAgentOrchestrator {
                                                    AgentRuntimeListener listener,
                                                    AtomicBoolean cancelSignal) {
         if (adaptiveRagPolicy != null && adaptiveRagPolicy.shouldUseFastPath(request, retrievalResult)) {
-            return prepareFastPath(request, history, retrievalResult,
+            return prepareRetrievedAnswer(request, history, retrievalResult,
                     listener == null ? AgentRuntimeListener.NOOP : listener);
         }
         return prepare(request, history, retrievalResult, listener, cancelSignal);
     }
 
-    private ToolOrchestrationResult prepareFastPath(ChatRequest request,
-                                                    List<ChatMessage> history,
-                                                    RetrievalResult retrievalResult,
-                                                    AgentRuntimeListener listener) {
+    private ToolOrchestrationResult prepareRetrievedAnswer(ChatRequest request,
+                                                          List<ChatMessage> history,
+                                                          RetrievalResult retrievalResult,
+                                                          AgentRuntimeListener listener) {
+        RetrievalResult effectiveRetrieval = normalizeRetrievalResult(retrievalResult);
         long startMs = System.currentTimeMillis();
         String runId = "run_" + UUID.randomUUID().toString().replace("-", "");
         LocalDateTime now = LocalDateTime.now();
@@ -131,7 +141,9 @@ public class ChatAgentOrchestrator {
             listener.onRunCreated(initialRun);
 
             List<ReferenceChunkResponse> references = ReferenceUtils.mergeReferences(
-                    retrievalResult.getChunks(), List.of());
+                    effectiveRetrieval.getChunks(), List.of());
+            boolean hasEvidence = effectiveRetrieval.getChunks() != null
+                    && !effectiveRetrieval.getChunks().isEmpty();
             AgentRun finishedRun = AgentRun.builder()
                     .runId(runId)
                     .sessionId(initialRun.getSessionId())
@@ -154,15 +166,16 @@ public class ChatAgentOrchestrator {
                     .steps(List.of())
                     .toolCalls(List.of())
                     .references(references)
-                    .retrievalResult(retrievalResult)
+                    .retrievalResult(effectiveRetrieval)
                     .supplementalContexts(List.of())
-                    .answerMode("rag_fast")
+                    .answerMode(hasEvidence ? "rag" : "no_evidence")
                     .usage(usage)
                     .build();
 
             ToolOrchestrationResult orchestrated = toOrchestrationResult(request, history, fastResult);
-            log.info("Adaptive RAG fast-path activated: runId={}, chunks={}, kbIds={}",
-                    runId, retrievalResult.getChunks().size(), request.resolvedKbIds());
+            log.info("RAG answer path activated: runId={}, chunks={}, kbIds={}",
+                    runId, effectiveRetrieval.getChunks() == null ? 0 : effectiveRetrieval.getChunks().size(),
+                    request.resolvedKbIds());
             return orchestrated;
         } catch (RuntimeException ex) {
             if (runPersisted) {
@@ -214,7 +227,9 @@ public class ChatAgentOrchestrator {
     private ToolOrchestrationResult toOrchestrationResult(ChatRequest request,
                                                           List<ChatMessage> history,
                                                           AgentRuntimeResult runtimeResult) {
-        String finalPrompt = finalAnswerComposer.buildPrompt(request, history, runtimeResult);
+        String finalPrompt = "no_evidence".equals(runtimeResult.getAnswerMode())
+                ? null
+                : finalAnswerComposer.buildPrompt(request, history, runtimeResult);
         return ToolOrchestrationResult.builder()
                 .runId(runtimeResult.getRun().getRunId())
                 .runStatus(runtimeResult.getRun().getStatus())
@@ -229,6 +244,22 @@ public class ChatAgentOrchestrator {
                 .agentSteps(runtimeResult.getSteps())
                 .usage(runtimeResult.getUsage())
                 .traceId(runtimeResult.getRun().getTraceId())
+                .build();
+    }
+
+    private RetrievalResult normalizeRetrievalResult(RetrievalResult retrievalResult) {
+        if (retrievalResult == null) {
+            return RetrievalResult.builder().chunks(List.of()).build();
+        }
+        return RetrievalResult.builder()
+                .originalQuery(retrievalResult.getOriginalQuery())
+                .effectiveQuery(retrievalResult.getEffectiveQuery())
+                .queryRewritten(retrievalResult.isQueryRewritten())
+                .reranked(retrievalResult.isReranked())
+                .degradedChannels(retrievalResult.getDegradedChannels() == null
+                        ? List.of()
+                        : retrievalResult.getDegradedChannels())
+                .chunks(retrievalResult.getChunks() == null ? List.of() : retrievalResult.getChunks())
                 .build();
     }
 

@@ -1,6 +1,8 @@
 package com.nailinai.ragent.mcp;
 
 import com.nailinai.ragent.config.McpProperties;
+import com.nailinai.ragent.feature.FeatureFlagService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -23,6 +25,7 @@ public class McpToolCatalog {
     private final McpProperties properties;
     private final McpClient mcpClient;
     private final McpServerRegistry mcpServerRegistry;
+    private FeatureFlagService featureFlagService;
     private final ConcurrentMap<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public McpToolCatalog(McpProperties properties, McpClient mcpClient, McpServerRegistry mcpServerRegistry) {
@@ -31,9 +34,14 @@ public class McpToolCatalog {
         this.mcpServerRegistry = mcpServerRegistry;
     }
 
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
+    }
+
     public List<McpToolDefinition> listAllTools() {
         Map<String, McpProperties.ServerProperties> servers = mcpServerRegistry.getAllServers();
-        if (!properties.isEnabled() || servers.isEmpty()) {
+        if (!isEnabled() || servers.isEmpty()) {
             return List.of();
         }
 
@@ -84,8 +92,16 @@ public class McpToolCatalog {
     }
 
     public McpCallResult callTool(McpToolDefinition definition, Map<String, Object> arguments) {
+        if (!isEnabled()) {
+            throw new IllegalStateException("MCP tool integrations are disabled");
+        }
         McpProperties.ServerProperties server = mcpServerRegistry.getServer(definition.serverId());
         return mcpClient.callTool(definition.serverId(), server, definition.remoteName(), arguments);
+    }
+
+    public boolean isEnabled() {
+        return properties.isEnabled()
+                && (featureFlagService == null || featureFlagService.get().mcpEnabled());
     }
 
     private List<McpToolDefinition> listServerTools(String serverId, McpProperties.ServerProperties server) {

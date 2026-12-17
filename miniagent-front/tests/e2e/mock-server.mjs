@@ -3,6 +3,7 @@ import http from 'node:http'
 const PORT = Number(process.env.MOCK_PORT || 18090)
 const sessions = new Map()
 const feedback = new Map()
+const featureFlags = { agentEnabled: false, skillsEnabled: false, mcpEnabled: false, mcpConfigured: false }
 
 let nextKbId = 10
 let nextDocId = 100
@@ -44,6 +45,64 @@ const auditLogs = [
     traceId: 'trace-e2e-001',
     detailJson: '{"version":2}',
     createdAt: '2026-10-20T08:00:00'
+  }
+]
+
+const adminUsers = [
+  {
+    id: 1,
+    username: 'e2e',
+    role: 'user',
+    enabled: true,
+    locked: false,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z'
+  },
+  {
+    id: 2,
+    username: 'e2e_admin',
+    role: 'admin',
+    enabled: true,
+    locked: false,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
+    createdAt: '2026-10-01T08:00:00Z',
+    updatedAt: '2026-10-01T08:00:00Z'
+  },
+  {
+    id: 3,
+    username: 'alice',
+    role: 'user',
+    enabled: true,
+    locked: false,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
+    createdAt: '2026-10-02T08:00:00Z',
+    updatedAt: '2026-10-02T08:00:00Z'
+  },
+  {
+    id: 4,
+    username: 'bob_locked',
+    role: 'user',
+    enabled: true,
+    locked: true,
+    failedLoginAttempts: 5,
+    lockedUntil: '2027-01-01T00:00:00Z',
+    createdAt: '2026-10-03T08:00:00Z',
+    updatedAt: '2026-10-03T08:00:00Z'
+  },
+  {
+    id: 5,
+    username: 'carol_disabled',
+    role: 'user',
+    enabled: false,
+    locked: false,
+    failedLoginAttempts: 0,
+    lockedUntil: null,
+    createdAt: '2026-10-04T08:00:00Z',
+    updatedAt: '2026-10-04T08:00:00Z'
   }
 ]
 
@@ -415,6 +474,25 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/api/auth/logout' && req.method === 'POST') {
     ok(res, {})
+    return
+  }
+
+  if (path === '/api/features' && req.method === 'GET') {
+    ok(res, featureFlags)
+    return
+  }
+  if (path === '/api/admin/features') {
+    if (!(req.headers.authorization || '').includes('e2e-admin-token')) {
+      json(res, 403, { code: 'FORBIDDEN', message: '需要管理员权限' })
+      return
+    }
+    if (req.method === 'PUT') {
+      const body = await readBody(req)
+      featureFlags.agentEnabled = body.agentEnabled === true
+      featureFlags.skillsEnabled = featureFlags.agentEnabled && body.skillsEnabled === true
+      featureFlags.mcpEnabled = featureFlags.agentEnabled && featureFlags.mcpConfigured && body.mcpEnabled === true
+    }
+    ok(res, featureFlags)
     return
   }
 
@@ -967,6 +1045,58 @@ const server = http.createServer(async (req, res) => {
   }
   if (path === '/api/admin/audit' && req.method === 'GET') {
     ok(res, auditLogs)
+    return
+  }
+  if (path === '/api/admin/users' && req.method === 'GET') {
+    const query = (url.searchParams.get('query') || '').trim().toLowerCase()
+    const limit = Math.max(1, Math.min(Number(url.searchParams.get('limit')) || 50, 200))
+    const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+    const matched = query
+      ? adminUsers.filter((user) => user.username.toLowerCase().includes(query))
+      : adminUsers
+    ok(res, {
+      items: matched.slice(offset, offset + limit),
+      total: matched.length,
+      limit,
+      offset
+    })
+    return
+  }
+  const adminUserRoleMatch = path.match(/^\/api\/admin\/users\/(\d+)\/role$/)
+  if (adminUserRoleMatch && req.method === 'PATCH') {
+    const target = adminUsers.find((user) => user.id === Number(adminUserRoleMatch[1]))
+    if (!target) {
+      json(res, 404, { code: 'NOT_FOUND', message: '用户不存在' })
+      return
+    }
+    const body = await readBody(req)
+    target.role = String(body.role || '').toLowerCase() === 'admin' ? 'admin' : 'user'
+    ok(res, target)
+    return
+  }
+  const adminUserStatusMatch = path.match(/^\/api\/admin\/users\/(\d+)\/status$/)
+  if (adminUserStatusMatch && req.method === 'PATCH') {
+    const target = adminUsers.find((user) => user.id === Number(adminUserStatusMatch[1]))
+    if (!target) {
+      json(res, 404, { code: 'NOT_FOUND', message: '用户不存在' })
+      return
+    }
+    const body = await readBody(req)
+    target.enabled = Boolean(body.enabled)
+    ok(res, target)
+    return
+  }
+  const adminUserUnlockMatch = path.match(/^\/api\/admin\/users\/(\d+)\/unlock$/)
+  if (adminUserUnlockMatch && req.method === 'POST') {
+    const target = adminUsers.find((user) => user.id === Number(adminUserUnlockMatch[1]))
+    if (!target) {
+      json(res, 404, { code: 'NOT_FOUND', message: '用户不存在' })
+      return
+    }
+    target.locked = false
+    target.failedLoginAttempts = 0
+    target.lockedUntil = null
+    ok(res, target)
     return
   }
   if (path === '/api/retrieval/debug/search' && req.method === 'POST') {

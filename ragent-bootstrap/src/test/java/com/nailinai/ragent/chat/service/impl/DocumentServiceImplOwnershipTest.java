@@ -25,10 +25,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -89,11 +89,18 @@ class DocumentServiceImplOwnershipTest {
         return document;
     }
 
+    private KnowledgeBase knowledgeBase() {
+        KnowledgeBase kb = new KnowledgeBase();
+        kb.setId(KB_ID);
+        kb.setOwnerUserId(OWNER_USER_ID);
+        return kb;
+    }
+
     @Test
     @DisplayName("知识库属于他人时列表返回 NOT_FOUND，且不触碰文档表")
     void list_shouldRejectWhenKnowledgeBaseBelongsToAnotherUser() {
         UserIdHolder.set(OTHER_USER_ID);
-        when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, OTHER_USER_ID)).thenReturn(null);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(knowledgeBase());
 
         assertThatThrownBy(() -> newService().listByKbId(KB_ID))
                 .isInstanceOf(BusinessException.class)
@@ -106,12 +113,12 @@ class DocumentServiceImplOwnershipTest {
     @DisplayName("列表的越权文案与「知识库不存在」一致，不暴露存在性")
     void list_shouldNotLeakKnowledgeBaseExistence() {
         UserIdHolder.set(OTHER_USER_ID);
-        when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, OTHER_USER_ID)).thenReturn(null);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(knowledgeBase());
         String notOwned = messageOf(() -> newService().listByKbId(KB_ID));
 
         // 换成「知识库压根不存在」，对外文案必须一模一样
         UserIdHolder.set(OTHER_USER_ID);
-        when(knowledgeBaseMapper.selectByIdAndAccess(999L, OTHER_USER_ID)).thenReturn(null);
+        when(knowledgeBaseMapper.selectById(999L)).thenReturn(null);
         String notExists = messageOf(() -> newService().listByKbId(999L));
 
         assertThat(notOwned).isEqualTo(notExists);
@@ -121,10 +128,7 @@ class DocumentServiceImplOwnershipTest {
     @DisplayName("知识库属于当前用户时正常返回文档列表")
     void list_shouldReturnDocumentsForOwner() {
         UserIdHolder.set(OWNER_USER_ID);
-        KnowledgeBase owned = new KnowledgeBase();
-        owned.setId(KB_ID);
-        owned.setOwnerUserId(OWNER_USER_ID);
-        when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, OWNER_USER_ID)).thenReturn(owned);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(knowledgeBase());
         when(documentMapper.selectByKbId(KB_ID)).thenReturn(List.of(documentInKb()));
 
         List<DocumentResponse> documents = newService().listByKbId(KB_ID);
@@ -143,7 +147,7 @@ class DocumentServiceImplOwnershipTest {
 
         assertThat(documents).hasSize(1);
         // 离线评估、知识库级联删除等内部路径不应因为缺少登录态被打断
-        verify(knowledgeBaseMapper, never()).selectByIdAndAccess(anyLong(), any());
+        verifyNoInteractions(knowledgeBaseMapper, kbMemberMapper, userMapper);
     }
 
     @Test
@@ -151,12 +155,34 @@ class DocumentServiceImplOwnershipTest {
     void detail_shouldRejectWhenKnowledgeBaseBelongsToAnotherUser() {
         UserIdHolder.set(OTHER_USER_ID);
         when(documentMapper.selectById(100L)).thenReturn(documentInKb());
-        when(knowledgeBaseMapper.selectByIdAndAccess(KB_ID, OTHER_USER_ID)).thenReturn(null);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(knowledgeBase());
 
         assertThatThrownBy(() -> newService().getDetail(100L))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("document not found");
 
+        verify(documentChunkMapper, never()).selectByDocId(anyLong());
+    }
+
+    @Test
+    @DisplayName("仅开放问答检索的知识库不允许普通用户读取文档列表或详情")
+    void queryOnlyUser_shouldNotReadDocumentContent() {
+        UserIdHolder.set(OTHER_USER_ID);
+        KnowledgeBase kb = knowledgeBase();
+        kb.setUserRetrievable(true);
+        when(knowledgeBaseMapper.selectById(KB_ID)).thenReturn(kb);
+        when(documentMapper.selectById(100L)).thenReturn(documentInKb());
+        DocumentServiceImpl service = newService();
+
+        assertThatThrownBy(() -> service.listByKbId(KB_ID))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.NOT_FOUND));
+        assertThatThrownBy(() -> service.getDetail(100L))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("document not found");
+
+        verify(documentMapper, never()).selectByKbId(anyLong());
         verify(documentChunkMapper, never()).selectByDocId(anyLong());
     }
 

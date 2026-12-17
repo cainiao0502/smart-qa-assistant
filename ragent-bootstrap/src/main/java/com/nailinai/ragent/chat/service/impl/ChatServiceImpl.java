@@ -11,6 +11,8 @@ import com.nailinai.ragent.agent.dto.AgentStep;
 import com.nailinai.ragent.agent.dto.RunUsage;
 import com.nailinai.ragent.audit.AuditService;
 import com.nailinai.ragent.entity.AgentRunEntity;
+import com.nailinai.ragent.feature.FeatureFlagService;
+import com.nailinai.ragent.feature.FeatureFlagsResponse;
 import com.nailinai.ragent.user.context.UserIdHolder;
 import com.nailinai.ragent.chat.guardrail.GuardrailManager;
 import com.nailinai.ragent.chat.guardrail.GuardrailResult;
@@ -33,6 +35,8 @@ import com.nailinai.ragent.chat.service.ChunkOptimizer;
 import com.nailinai.ragent.infra.chat.ChatClient;
 import com.nailinai.ragent.infra.chat.LlmRequestTooLongException;
 import com.nailinai.ragent.chat.service.MemoryService;
+import com.nailinai.ragent.chat.retrieve.EffectiveRetrievalConfig;
+import com.nailinai.ragent.chat.retrieve.KbRetrievalConfigService;
 import com.nailinai.ragent.framework.util.JsonUtils;
 import com.nailinai.ragent.util.CitationValidator;
 import com.nailinai.ragent.util.PromptBuilder;
@@ -60,6 +64,8 @@ import java.util.concurrent.TimeUnit;
 public class ChatServiceImpl implements ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatServiceImpl.class);
+    private static final String NO_EVIDENCE_ANSWER =
+            "我暂时没有在所选知识库中找到足够依据回答这个问题。你可以补充关键词，或确认当前选择的知识库。";
 
     private final MemoryService memoryService;
     private final ChatAgentOrchestrator chatAgentOrchestrator;
@@ -102,6 +108,12 @@ public class ChatServiceImpl implements ChatService {
     /** SSE 指标；单测直接 new 时为 null，不记录指标 */
     private com.nailinai.ragent.observability.SseMetrics sseMetrics;
 
+    /** 管理端功能开关；直接构造的离线测试不装配时保持旧行为。 */
+    private FeatureFlagService featureFlagService;
+
+    /** 管理员配置的检索策略，用于记录实际生效的对话配置。 */
+    private KbRetrievalConfigService kbRetrievalConfigService;
+
     @Autowired(required = false)
     public void setApprovalRegistry(ApprovalRegistry approvalRegistry) {
         this.approvalRegistry = approvalRegistry;
@@ -125,6 +137,16 @@ public class ChatServiceImpl implements ChatService {
     @Autowired(required = false)
     public void setSseMetrics(com.nailinai.ragent.observability.SseMetrics sseMetrics) {
         this.sseMetrics = sseMetrics;
+    }
+
+    @Autowired(required = false)
+    public void setFeatureFlagService(FeatureFlagService featureFlagService) {
+        this.featureFlagService = featureFlagService;
+    }
+
+    @Autowired(required = false)
+    public void setKbRetrievalConfigService(KbRetrievalConfigService kbRetrievalConfigService) {
+        this.kbRetrievalConfigService = kbRetrievalConfigService;
     }
 
     @Value("${app.agent.tool-approval.approval-timeout-ms:120000}")
@@ -172,6 +194,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public ChatResponse chat(ChatRequest request) {
+        applyManagedRetrievalSettings(request);
         GuardrailResult guardrail = guardrailManager.validate(request);
         if (!guardrail.allowed()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, guardrail.reason());
@@ -194,7 +217,7 @@ public class ChatServiceImpl implements ChatService {
         memoryService.saveUserMessage(request.getSessionId(), request.primaryKbId(), request.getQuestion());
         List<ChatMessage> history = contextWindowManager.trimHistory(recentMessages, 2);
 
-        IntentDecision decision = intentClassifier.classify(request);
+        IntentDecision decision = resolveIntent(request);
         IntentRouter.RoutingOutcome outcome = intentRouter.route(decision, request, history);
 
         if (outcome.mode() == IntentRouter.Mode.CLARIFY) {
@@ -246,7 +269,9 @@ public class ChatServiceImpl implements ChatService {
             // 引用真实性校验：模型可能编造 references 里不存在的「片段#N」引用，
             // 交给用户前剔除（同步路径的修正对用户完全可见）
             String answer = citationValidator.validateAndFix(
-                    finalAnswerComposer.composeAnswer(orchestration.getFinalPrompt()),
+                    isNoEvidence(orchestration)
+                            ? NO_EVIDENCE_ANSWER
+                            : finalAnswerComposer.composeAnswer(orchestration.getFinalPrompt()),
                     orchestration.getReferences());
             agentRunStore.completeRun(orchestration.getRunId(), orchestration.getRunStatus(), answer,
                     orchestration.getUsage());
@@ -293,6 +318,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public void streamChat(ChatRequest request, ChatStreamSink sink) {
+        applyManagedRetrievalSettings(request);
         GuardrailResult guardrail = guardrailManager.validate(request);
         if (!guardrail.allowed()) {
             send(sink, "error", Map.of("message", guardrail.reason()));
@@ -378,7 +404,7 @@ public class ChatServiceImpl implements ChatService {
 
         try {
 
-            IntentDecision streamDecision = intentClassifier.classify(request);
+            IntentDecision streamDecision = resolveIntent(request);
             AgentRuntimeListener runtimeListener = new AgentRuntimeListener() {
                 @Override
                 public void onRunCreated(com.nailinai.ragent.agent.dto.AgentRun run) {
@@ -551,24 +577,29 @@ public class ChatServiceImpl implements ChatService {
             );
 
             try {
-                finalAnswerComposer.streamAnswer(
-                        orchestration.getFinalPrompt(),
-                        reasoning -> {
-                            if (StringUtils.hasText(reasoning)) {
-                                ensureStreamConnected(streamState, "sse client disconnected while sending reasoning");
-                                if (!send(sink, "thinking", Map.of("delta", reasoning))) {
-                                    streamState.markDisconnected();
-                                    throw new IllegalStateException("sse client disconnected while sending reasoning");
+                if (isNoEvidence(orchestration)) {
+                    answerBuilder.append(NO_EVIDENCE_ANSWER);
+                    messageOptimizer.accept(NO_EVIDENCE_ANSWER);
+                } else {
+                    finalAnswerComposer.streamAnswer(
+                            orchestration.getFinalPrompt(),
+                            reasoning -> {
+                                if (StringUtils.hasText(reasoning)) {
+                                    ensureStreamConnected(streamState, "sse client disconnected while sending reasoning");
+                                    if (!send(sink, "thinking", Map.of("delta", reasoning))) {
+                                        streamState.markDisconnected();
+                                        throw new IllegalStateException("sse client disconnected while sending reasoning");
+                                    }
+                                }
+                            },
+                            chunk -> {
+                                if (chunk != null && !chunk.isEmpty()) {
+                                    answerBuilder.append(chunk);
+                                    messageOptimizer.accept(chunk);
                                 }
                             }
-                        },
-                        chunk -> {
-                            if (chunk != null && !chunk.isEmpty()) {
-                                answerBuilder.append(chunk);
-                                messageOptimizer.accept(chunk);
-                            }
-                        }
-                );
+                    );
+                }
                 messageOptimizer.flush();
             } finally {
                 chunkScheduler.shutdownNow();
@@ -762,6 +793,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public ChatResponse resumeRun(String runId) {
+        requireAgentEnabled();
         if (!StringUtils.hasText(runId)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "runId is required");
         }
@@ -919,6 +951,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public boolean steerRun(String runId, String message) {
+        requireAgentEnabled();
         if (!StringUtils.hasText(runId) || !StringUtils.hasText(message)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "runId and message are required");
         }
@@ -973,10 +1006,17 @@ public class ChatServiceImpl implements ChatService {
         // LinkedHashMap 而非 Map.of：键数已到 10 个（Map.of 的上限），后续加键不再受限
         Map<String, Object> config = new java.util.LinkedHashMap<>();
         config.put("kbIds", request.resolvedKbIds());
-        config.put("topK", request.getTopK() == null ? topK : Math.max(1, Math.min(request.getTopK(), 20)));
-        config.put("scoreThreshold", request.getScoreThreshold() == null
-                ? Double.valueOf(String.format(Locale.ROOT, "%.3f", defaultScoreThreshold))
-                : Double.valueOf(String.format(Locale.ROOT, "%.3f", Math.max(0.0, Math.min(request.getScoreThreshold(), 1.0)))));
+        EffectiveRetrievalConfig effective = kbRetrievalConfigService == null
+                ? null
+                : kbRetrievalConfigService.resolve(
+                        request.resolvedKbIds().size() == 1 ? request.resolvedKbIds().get(0) : null,
+                        null,
+                        null,
+                        topK,
+                        defaultScoreThreshold);
+        config.put("topK", effective == null ? topK : effective.topK());
+        double effectiveThreshold = effective == null ? defaultScoreThreshold : effective.scoreThreshold();
+        config.put("scoreThreshold", Double.valueOf(String.format(Locale.ROOT, "%.3f", effectiveThreshold)));
         config.put("documentIds", request.getDocumentIds() == null ? List.of() : request.getDocumentIds());
         config.put("fileTypes", request.getFileTypes() == null ? List.of() : request.getFileTypes());
         config.put("documentNameKeyword", request.getDocumentNameKeyword() == null ? "" : request.getDocumentNameKeyword());
@@ -990,6 +1030,48 @@ public class ChatServiceImpl implements ChatService {
                 ? List.of()
                 : retrievalResult.getDegradedChannels());
         return config;
+    }
+
+    /**
+     * 普通聊天只使用管理员配置的检索参数。请求 DTO 保留旧字段以兼容现有客户端，
+     * 但这些字段不能覆盖全局或知识库级策略。检索调试与评估直接调用 RetrievalService，
+     * 不经过此入口，仍可显式调整参数。
+     */
+    private void applyManagedRetrievalSettings(ChatRequest request) {
+        request.setTopK(null);
+        request.setScoreThreshold(null);
+    }
+
+    private boolean isNoEvidence(ChatAgentOrchestrator.ToolOrchestrationResult orchestration) {
+        return orchestration != null && "no_evidence".equals(orchestration.getAnswerMode());
+    }
+
+    private IntentDecision resolveIntent(ChatRequest request) {
+        if (request == null) {
+            return IntentDecision.system();
+        }
+        FeatureFlagsResponse flags = featureFlagService == null
+                ? new FeatureFlagsResponse(true, true, true, true)
+                : featureFlagService.get();
+        if (!flags.agentEnabled()) {
+            // Server-side enforcement means a caller cannot re-enable the advanced path
+            // by posting agentEnabled=true or skillNames directly.
+            request.setAgentEnabled(false);
+            request.setSkillNames(List.of());
+        } else if (!flags.skillsEnabled()) {
+            request.setSkillNames(List.of());
+        }
+        if (Boolean.TRUE.equals(request.getAgentEnabled())
+                || (request.getSkillNames() != null && !request.getSkillNames().isEmpty())) {
+            return IntentDecision.mcp();
+        }
+        return intentClassifier.classify(request);
+    }
+
+    private void requireAgentEnabled() {
+        if (featureFlagService != null && !featureFlagService.get().agentEnabled()) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Agent feature is disabled");
+        }
     }
 
     private void streamClarify(ChatRequest request,
@@ -1135,6 +1217,7 @@ public class ChatServiceImpl implements ChatService {
 
     @Override
     public boolean decideApproval(String approvalId, boolean approved) {
+        requireAgentEnabled();
         if (approvalRegistry == null || !StringUtils.hasText(approvalId)) {
             return false;
         }

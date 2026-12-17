@@ -3,7 +3,10 @@ package com.nailinai.ragent.user.mapper;
 import com.nailinai.ragent.user.entity.User;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
 
 @Mapper
 public interface UserMapper {
@@ -16,7 +19,7 @@ public interface UserMapper {
     int insert(User user);
 
     @Select("""
-            SELECT id, username, password_hash AS passwordHash, role,
+            SELECT id, username, password_hash AS passwordHash, role, enabled,
                    failed_login_attempts AS failedLoginAttempts, locked_until AS lockedUntil,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM t_user
@@ -25,13 +28,83 @@ public interface UserMapper {
     User selectByUsername(String username);
 
     @Select("""
-            SELECT id, username, password_hash AS passwordHash, role,
+            SELECT id, username, password_hash AS passwordHash, role, enabled,
                    failed_login_attempts AS failedLoginAttempts, locked_until AS lockedUntil,
                    created_at AS createdAt, updated_at AS updatedAt
             FROM t_user
             WHERE id = #{id}
             """)
     User selectById(Long id);
+
+    /** 管理端用户列表：按用户名模糊搜索，按 id 升序分页。query 为空表示不过滤。 */
+    @Select("""
+            <script>
+            SELECT id, username, password_hash AS passwordHash, role, enabled,
+                   failed_login_attempts AS failedLoginAttempts, locked_until AS lockedUntil,
+                   created_at AS createdAt, updated_at AS updatedAt
+            FROM t_user
+            <where>
+                <if test="query != null and query != ''">
+                    LOWER(username) LIKE CONCAT('%', LOWER(#{query}), '%')
+                </if>
+            </where>
+            ORDER BY id ASC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    List<User> selectPage(@Param("query") String query,
+                          @Param("limit") int limit,
+                          @Param("offset") int offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM t_user
+            <where>
+                <if test="query != null and query != ''">
+                    LOWER(username) LIKE CONCAT('%', LOWER(#{query}), '%')
+                </if>
+            </where>
+            </script>
+            """)
+    long countByQuery(@Param("query") String query);
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE t_user
+            SET role = #{role}, updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int updateRole(@Param("id") Long id, @Param("role") String role);
+
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE t_user
+            SET enabled = #{enabled}, updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int updateEnabled(@Param("id") Long id, @Param("enabled") boolean enabled);
+
+    /** 解除登录失败锁定并清零计数。 */
+    @org.apache.ibatis.annotations.Update("""
+            UPDATE t_user
+            SET failed_login_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = #{id}
+            """)
+    int unlock(@Param("id") Long id);
+
+    /** 启用的管理员数量：用于阻止降级/停用最后一个管理员。 */
+    @Select("""
+            SELECT COUNT(*) FROM t_user
+            WHERE LOWER(BTRIM(role)) = 'admin' AND enabled = TRUE
+            """)
+    long countEnabledAdmins();
+
+    /** 在事务中按固定顺序锁定启用管理员，避免并发降级或停用导致管理员数量归零。 */
+    @Select("""
+            SELECT id FROM t_user
+            WHERE LOWER(BTRIM(role)) = 'admin' AND COALESCE(enabled, TRUE) = TRUE
+            ORDER BY id ASC
+            FOR UPDATE
+            """)
+    List<Long> lockEnabledAdminIds();
 
     /**
      * 记录一次失败登录；达到阈值时在同一条 UPDATE 里写入锁定截止时间。

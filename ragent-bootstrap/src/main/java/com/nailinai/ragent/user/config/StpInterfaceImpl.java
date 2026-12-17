@@ -3,6 +3,7 @@ package com.nailinai.ragent.user.config;
 import cn.dev33.satoken.stp.StpInterface;
 import com.nailinai.ragent.user.entity.User;
 import com.nailinai.ragent.user.mapper.UserMapper;
+import com.nailinai.ragent.user.service.UserService;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -30,10 +31,11 @@ public class StpInterfaceImpl implements StpInterface {
     @Override
     public List<String> getRoleList(Object loginId, String loginType) {
         User user = userMapper.selectById(Long.parseLong(loginId.toString()));
-        if (user == null || user.getRole() == null) {
+        if (user == null || user.getRole() == null || user.getRole().isBlank()) {
             return List.of();
         }
-        return List.of(user.getRole());
+        // 统一小写，保证 checkRole("admin") 与历史大写数据、管理端写入值一致
+        return List.of(UserService.normalizeRole(user.getRole()));
     }
 
     @Override

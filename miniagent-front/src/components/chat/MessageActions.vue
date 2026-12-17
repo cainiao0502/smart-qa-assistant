@@ -1,26 +1,27 @@
 <template>
-  <div class="message-actions" :class="{ 'has-rating': feedbackRating(message) !== 0 }">
-    <button
-      v-if="showRunDetail"
-      type="button"
-      class="action-btn"
-      @click="$emit('open-run', message)"
-    >
-      <Icon name="list" :size="13" />
-      运行详情
-    </button>
+  <div class="message-actions">
     <button
       v-if="message.references?.length"
       type="button"
-      class="action-btn"
+      class="action-btn source-btn"
       @click="$emit('open-sources', message)"
     >
-      <Icon name="link" :size="13" />
-      来源 {{ message.references.length }}
+      <Icon name="book" :size="16" />
+      来源 <span>{{ message.references.length }}</span>
     </button>
-    <button type="button" class="action-btn" @click="$emit('copy', message.content)">
-      <Icon name="copy" :size="13" />
-      复制
+    <button
+      v-if="showRunDetail"
+      type="button"
+      class="action-btn run-btn"
+      aria-label="运行详情"
+      title="运行详情"
+      @click="$emit('open-run', message)"
+    >
+      <Icon name="list" :size="16" />
+      <span>运行详情</span>
+    </button>
+    <button type="button" class="action-btn" aria-label="复制" title="复制" @click="$emit('copy', message.content)">
+      <Icon name="copy" :size="17" />
     </button>
     <button
       v-if="message.runId"
@@ -28,9 +29,11 @@
       class="action-btn"
       :class="{ active: feedbackRating(message) === 1 }"
       :aria-pressed="feedbackRating(message) === 1"
+      aria-label="有帮助"
+      title="有帮助"
       @click="$emit('feedback', message, 1)"
     >
-      有帮助
+      <Icon name="thumb-up" :size="17" />
     </button>
     <button
       v-if="message.runId"
@@ -38,9 +41,11 @@
       class="action-btn"
       :class="{ active: feedbackRating(message) === -1 }"
       :aria-pressed="feedbackRating(message) === -1"
+      aria-label="没帮助"
+      title="没帮助"
       @click="$emit('feedback', message, -1)"
     >
-      没帮助
+      <Icon name="thumb-up" class="thumb-down" :size="17" />
     </button>
   </div>
 </template>
@@ -78,23 +83,22 @@ const showRunDetail = computed(() => {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-top: 8px;
-  opacity: 0;
-  transition: opacity var(--dur-hover) var(--ease-standard);
+  margin: 12px 0 0;
+  flex-wrap: wrap;
 }
 
-.message-row:hover .message-actions,
-.message-actions:focus-within,
-.message-actions.has-rating {
-  opacity: 1;
+.thumb-down {
+  transform: rotate(180deg);
 }
 
 .action-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 32px;
   gap: 4px;
-  height: 26px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;
@@ -104,6 +108,21 @@ const showRunDetail = computed(() => {
   transition:
     background var(--dur-hover) var(--ease-standard),
     color var(--dur-hover) var(--ease-standard);
+}
+
+.source-btn {
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  padding-inline: 9px;
+  margin-right: 4px;
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.source-btn:hover {
+  background: var(--accent-soft-hover);
+  color: var(--accent-strong);
 }
 
 .action-btn:hover {
@@ -117,12 +136,11 @@ const showRunDetail = computed(() => {
 }
 
 @media (max-width: 600px) {
-  .message-actions {
-    opacity: 1;
+  .action-btn {
+    height: 36px;
+    min-width: 36px;
   }
 
-  .action-btn {
-    height: 30px;
-  }
+  .run-btn span { display: none; }
 }
 </style>

@@ -60,6 +60,15 @@ class AsyncSafeSaInterceptorTest {
     }
 
     @Test
+    @DisplayName("用户管理接口在管理员墙内")
+    void userAdminPathsRequireAdmin() {
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/admin/users", "GET")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/admin/users/1/role", "PATCH")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/admin/users/1/status", "PATCH")).isTrue();
+        assertThat(AsyncSafeSaInterceptor.requiresAdmin("/api/admin/users/1/unlock", "POST")).isTrue();
+    }
+
+    @Test
     @DisplayName("用户域接口不受管理员墙影响")
     void userScopedPathsAreNotAdminOnly() {
         assertThat(AsyncSafeSaInterceptor.isAdminOnlyPath("/api/chat/stream")).isFalse();

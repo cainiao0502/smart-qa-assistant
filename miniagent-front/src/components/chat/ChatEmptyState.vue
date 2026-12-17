@@ -1,42 +1,44 @@
 <template>
-  <section class="chat-empty">
-    <div class="empty-brand" aria-hidden="true">
-      <BrandMark :size="52" />
-    </div>
+  <div :class="visible ? 'chat-empty' : 'chat-footer'">
+    <div class="chat-center">
+      <header v-if="visible" class="welcome">
+        <img class="welcome-plane" src="@/assets/paper-plane.webp" alt="" width="198" height="86" />
+        <h2 class="empty-title">今天想查点什么？</h2>
+        <p>{{ hasKnowledge ? '已接入所选知识库，回答中的引用可以打开原文。' : '直接提问，或选择知识库，从文档中查找答案。' }}</p>
+      </header>
 
-    <h2 class="empty-title">今天想查点什么？</h2>
-    <p class="empty-desc">
-      从知识库检索、多步 Agent 执行到最终回答，都在同一个对话里完成。
-    </p>
+      <slot />
 
-    <div v-if="prompts.length" class="quick-prompts">
-      <button
-        v-for="(prompt, index) in prompts"
-        :key="prompt.title"
-        type="button"
-        class="prompt-card"
-        @click="$emit('select', prompt.text)"
-      >
-        <span class="prompt-index mono" aria-hidden="true">{{ String(index + 1).padStart(2, '0') }}</span>
-        <span class="prompt-copy">
-          <span class="prompt-title">{{ prompt.title }}</span>
-          <span class="prompt-text">{{ prompt.text }}</span>
-        </span>
-        <Icon class="prompt-arrow" name="arrow-right" :size="15" />
-      </button>
+      <div v-if="visible && prompts.length" class="quick-prompts">
+        <button
+          v-for="prompt in prompts"
+          :key="prompt.title"
+          type="button"
+          class="prompt-card"
+          :aria-pressed="selectedPrompt === prompt.text"
+          :title="prompt.text"
+          @click="$emit('select', prompt.text)"
+        >
+          <span class="prompt-icon" :class="prompt.icon"><Icon :name="prompt.icon || 'message'" :size="21" /></span>
+          <span class="prompt-copy">
+            <span class="prompt-title">{{ prompt.title }}</span>
+            <span class="prompt-hint">{{ prompt.hint || prompt.text }}</span>
+          </span>
+          <Icon class="prompt-arrow" :name="selectedPrompt === prompt.text ? 'check' : 'arrow-right'" :size="16" />
+        </button>
+      </div>
     </div>
-  </section>
+  </div>
 </template>
 
 <script setup>
-import BrandMark from '@/components/brand/BrandMark.vue'
 import Icon from '@/ui/Icon.vue'
 
 defineProps({
-  prompts: {
-    type: Array,
-    default: () => []
-  }
+  prompts: { type: Array, default: () => [] },
+  selectedPrompt: { type: String, default: '' },
+  hasKnowledge: Boolean,
+  visible: { type: Boolean, default: true }
 })
 
 defineEmits(['select'])
@@ -45,150 +47,204 @@ defineEmits(['select'])
 <style scoped>
 .chat-empty {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: min(560px, 72vh);
-  padding: 40px 16px 48px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 40px 32px clamp(55px, 14vh, 180px);
+  background: radial-gradient(ellipse 75% 50% at 50% 28%, color-mix(in srgb, var(--accent) 4%, transparent), transparent);
+}
+
+.chat-footer {
+  flex: none;
+  padding: 6px 32px 20px;
+}
+
+@media (min-width: 861px) {
+  :global(body:has(#__vue-devtools-container__ .vue-devtools__panel) .chat-footer) {
+    padding-bottom: 42px;
+  }
+}
+
+.chat-center {
+  width: min(100%, var(--content-max));
+  margin: auto;
+}
+
+.welcome {
+  margin-bottom: 28px;
   text-align: center;
 }
 
-.empty-brand {
-  margin-bottom: 22px;
-  color: var(--accent);
+.welcome-plane {
+  display: block;
+  margin: 0 auto 14px;
+  height: auto;
+  width: clamp(162px, 23vh, 215px);
+  animation: takeoff 500ms var(--spring-soft) both;
+}
+
+@keyframes takeoff {
+  from { opacity: 0; transform: translate(-12px, 8px) rotate(3deg); }
 }
 
 .empty-title {
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-  color: var(--content-primary);
+  font-size: var(--text-display);
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1.4;
+  padding-left: .5em;
 }
 
-.empty-desc {
-  max-width: 460px;
+.welcome p {
   margin-top: 10px;
-  font-size: var(--text-md);
-  line-height: 1.7;
+  font-size: var(--text-body);
   color: var(--content-muted);
+  text-wrap: balance;
 }
 
 .quick-prompts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  width: min(720px, 100%);
-  margin-top: 32px;
+  gap: 12px;
+  margin-top: 18px;
 }
 
 .prompt-card {
-  position: relative;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  min-height: 132px;
-  padding: 14px 16px 16px;
-  border: 1px solid var(--stroke-default);
-  border-radius: var(--radius-md);
-  background: var(--surface-3);
-  color: var(--content-secondary);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid var(--stroke-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
   text-align: left;
   cursor: pointer;
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    border-color var(--dur-hover) var(--ease-standard),
-    transform var(--dur-press) var(--ease-standard);
+  transition: background var(--dur-hover), border-color var(--dur-hover), box-shadow var(--dur-hover);
 }
 
 .prompt-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--stroke-default));
-  background: var(--surface-2);
+  border-color: var(--stroke-default);
+  box-shadow: var(--elevation-1);
 }
 
-.prompt-card:active {
-  transform: scale(0.985);
+.prompt-card[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 38%, transparent);
+  background: var(--accent-soft);
 }
 
-.prompt-index {
-  color: var(--content-muted);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.08em;
+.prompt-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 11px;
+}
+
+.prompt-icon.layers {
+  color: light-dark(#8153d8, #c4a5ff);
+  background: light-dark(#f1ecff, #362e55);
+}
+
+.prompt-icon.idea {
+  color: light-dark(#cb720b, #fec071);
+  background: light-dark(#fff3de, #412e20);
 }
 
 .prompt-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  gap: 3px;
   min-width: 0;
 }
 
 .prompt-title {
-  color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: var(--weight-semibold);
-  line-height: 1.4;
 }
 
-.prompt-text {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.prompt-hint {
   color: var(--content-muted);
-  font-size: var(--text-sm);
-  line-height: 1.6;
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prompt-arrow {
-  margin-top: auto;
+  margin-left: auto;
   color: var(--content-muted);
-  transition:
-    color var(--dur-hover) var(--ease-standard),
-    transform var(--dur-hover) var(--ease-standard);
+  transform: rotate(-45deg);
+}
+
+.prompt-card[aria-pressed="true"] .prompt-arrow {
+  color: var(--accent);
+  transform: none;
 }
 
 .prompt-card:hover .prompt-arrow {
   color: var(--accent);
-  transform: translateX(2px);
 }
 
-@media (max-width: 720px) {
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .prompt-arrow { transition: transform var(--dur-pop) var(--ease-standard); }
+  .prompt-card[aria-pressed="false"]:hover .prompt-arrow { transform: translate(2px, -2px) rotate(-45deg); }
+}
+
+@media (min-width: 861px) and (max-width: 1030px), (min-width: 681px) and (max-width: 795px) {
+  .prompt-card { padding: 14px 12px; gap: 8px; }
+  .prompt-arrow { display: none; }
+}
+
+@media (max-width: 680px) {
   .chat-empty {
-    min-height: auto;
-    padding: 28px 4px 24px;
-    align-items: flex-start;
-    text-align: left;
+    padding: 20px 16px 48px;
   }
 
-  .empty-brand {
-    margin-bottom: 16px;
+  .chat-footer {
+    padding: 6px 12px 12px;
   }
 
-  .empty-title {
-    font-size: var(--text-title);
+  .welcome {
+    margin-bottom: 24px;
   }
+
+  .welcome-plane {
+    width: 155px;
+    margin-bottom: 10px;
+  }
+
+  .empty-title { font-size: 26px; }
+  .welcome p { font-size: var(--text-sm); }
 
   .quick-prompts {
-    grid-template-columns: minmax(0, 1fr);
-    margin-top: 22px;
+    gap: 6px;
+    margin-top: 14px;
   }
 
   .prompt-card {
-    min-height: 0;
-    padding: 12px 14px;
+    padding: 9px 0;
+    gap: 6px;
+    flex-direction: column;
+    background: transparent;
+    border-color: transparent;
   }
 
-  .prompt-arrow {
-    display: none;
-  }
+  .prompt-title { font-size: var(--text-sm); font-weight: var(--weight-medium); }
+  .prompt-hint, .prompt-arrow { display: none; }
+}
+
+@media (max-height: 580px) {
+  .welcome-plane,
+  .welcome p { display: none; }
+  .chat-empty { padding-block: 20px; }
+  .welcome { margin-bottom: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .prompt-card:active {
-    transform: none;
-  }
+  .welcome-plane { animation: none; }
 }
 </style>

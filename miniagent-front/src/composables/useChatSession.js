@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { chatApi, docApi, kbApi, skillApi } from '@/api'
+import { chatApi, docApi, featureApi, kbApi, skillApi } from '@/api'
 import { useToast } from '@/composables/useToast'
 import {
   extractSessionPreview,
@@ -12,8 +12,6 @@ export const NO_KB = '__none__'
 const SESSION_SYNC_DELAY_MS = 180
 
 export const DEFAULT_RETRIEVAL_OPTIONS = () => ({
-  topK: 4,
-  scoreThreshold: 0.6,
   documentIds: [],
   fileTypes: [],
   documentNameKeyword: ''
@@ -46,6 +44,8 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
   const selectedKbId = computed(() => (selectedKbIds.value.length ? selectedKbIds.value[0] : null))
 
   const selectedSkillNames = ref([])
+  const agentEnabled = ref(false)
+  const featureFlags = ref({ agentEnabled: false, skillsEnabled: false, mcpEnabled: false, mcpConfigured: false })
   const availableSkills = ref([])
   const knowledgeBases = ref([])
   const availableDocuments = ref([])
@@ -62,11 +62,13 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
     const ids = selectedKbIds.value
     if (!ids.length) return '通用助手'
     const first = knowledgeBases.value.find((item) => item.id === ids[0])?.name
-    if (ids.length === 1) return first || '通用助手'
+    if (ids.length === 1) return first || `知识库 #${ids[0]}`
     return first ? `${first} 等 ${ids.length} 个库` : `已选 ${ids.length} 个知识库`
   })
 
   const isKnowledgeBaseMode = computed(() => selectedKbIds.value.length > 0)
+  const agentAvailable = computed(() => featureFlags.value.agentEnabled)
+  const skillsAvailable = computed(() => featureFlags.value.agentEnabled && featureFlags.value.skillsEnabled)
 
   function syncSessionSummary() {
     if (!sessionId.value || !messages.value.length) {
@@ -75,18 +77,7 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
     if (sessionSyncTimer) {
       window.clearTimeout(sessionSyncTimer)
     }
-    sessionSyncTimer = window.setTimeout(() => {
-      upsertRecentSession({
-        id: sessionId.value,
-        title: extractSessionTitle(messages.value),
-        preview: extractSessionPreview(messages.value),
-        kbId: selectedKbId.value,
-        kbIds: [...selectedKbIds.value],
-        kbName: currentKnowledgeBaseName.value,
-        updatedAt: new Date().toISOString()
-      })
-      sessionSyncTimer = 0
-    }, SESSION_SYNC_DELAY_MS)
+    sessionSyncTimer = window.setTimeout(flushSessionSummary, SESSION_SYNC_DELAY_MS)
   }
 
   function flushSessionSummary() {
@@ -117,7 +108,26 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
     }
   }
 
+  async function fetchFeatureFlags() {
+    try {
+      const response = await featureApi.get()
+      featureFlags.value = response.data || featureFlags.value
+    } catch {
+      featureFlags.value = { agentEnabled: false, skillsEnabled: false, mcpEnabled: false, mcpConfigured: false }
+    }
+    if (!agentAvailable.value) agentEnabled.value = false
+    if (!skillsAvailable.value) {
+      selectedSkillNames.value = []
+      availableSkills.value = []
+    }
+  }
+
   async function fetchSkills() {
+    if (!skillsAvailable.value) {
+      availableSkills.value = []
+      selectedSkillNames.value = []
+      return
+    }
     try {
       // 走用户端目录接口：/api/skills 是管理端接口，普通用户拿 403
       const response = await skillApi.listAvailable()
@@ -130,14 +140,18 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
     }
   }
 
+  function setAvailableDocuments(documents) {
+    availableDocuments.value = documents
+    const validIds = new Set(documents.map(doc => doc.id))
+    retrievalOptions.value.documentIds = retrievalOptions.value.documentIds.filter(id => validIds.has(id))
+  }
+
   async function fetchDocuments(kbInput) {
     const ids = normalizeKbIds(kbInput)
     const epoch = ++docsFetchEpoch
-    if (!ids.length) {
-      availableDocuments.value = []
-      retrievalOptions.value.documentIds = []
-      return
-    }
+    // 先移除已取消的库及其筛选，再等待新库的文档，避免请求携带旧文档 ID。
+    setAvailableDocuments(availableDocuments.value.filter(doc => ids.includes(doc.kbId)))
+    if (!ids.length) return
 
     const settled = await Promise.allSettled(ids.map((id) => docApi.list(id)))
     // 快速切换知识库时，慢请求不能覆盖新库的文档列表
@@ -164,9 +178,7 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
       throw firstFailure
     }
 
-    availableDocuments.value = mergedDocs
-    const validDocIds = new Set(mergedDocs.map((item) => item.id))
-    retrievalOptions.value.documentIds = retrievalOptions.value.documentIds.filter((id) => validDocIds.has(id))
+    setAvailableDocuments(mergedDocs)
   }
 
   function invalidateSessionLoad() {
@@ -196,7 +208,7 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
       resetFeedback()
       loadFeedbackForMessages(historyMessages)
 
-      const matchedKbId = response.data?.[0]?.kbId
+      const matchedKbId = historyMessages.findLast(item => item.role === 'user')?.kbId
       const cachedSession = listRecentSessions().find((item) => item.id === targetSessionId)
       if (Array.isArray(cachedSession?.kbIds) && cachedSession.kbIds.length
           && (matchedKbId === null || matchedKbId === undefined || cachedSession.kbIds.includes(matchedKbId))) {
@@ -206,6 +218,8 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
       }
 
       syncSessionSummary()
+      // 历史列表在加载结束后挂载，先解除等待状态再定位到最新消息。
+      isSessionLoading.value = false
       await scrollToBottom(true)
     } catch (error) {
       if (epoch !== sessionLoadEpoch) {
@@ -232,10 +246,12 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
       }
     }
 
-    invalidateSessionLoad()
-    sessionId.value = ''
-    messages.value = []
-    selectedKbIds.value = []
+    clearSessionState()
+    if (typeof route.query.kb === 'string' && route.query.kb) {
+      const target = knowledgeBases.value.find(kb => String(kb.id) === route.query.kb)
+      if (target) selectedKbIds.value = [target.id]
+      else toast.warning('无法访问该知识库，请重新选择')
+    }
   }
 
   function buildChatPayload(content) {
@@ -250,13 +266,11 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
       kbIds: hasKnowledgeBase ? [...selectedKbIds.value] : [],
       sessionId: sessionId.value,
       question: content,
-      topK: hasKnowledgeBase ? retrievalOptions.value.topK : null,
-      scoreThreshold: hasKnowledgeBase ? Number(retrievalOptions.value.scoreThreshold.toFixed(2)) : null,
       documentIds,
       fileTypes,
       documentNameKeyword: hasKnowledgeBase ? (retrievalOptions.value.documentNameKeyword.trim() || null) : null,
-      skillNames: selectedSkillNames.value.length ? selectedSkillNames.value : null,
-      agentEnabled: false
+      skillNames: skillsAvailable.value && selectedSkillNames.value.length ? selectedSkillNames.value : null,
+      agentEnabled: agentAvailable.value && agentEnabled.value
     }
   }
 
@@ -267,6 +281,10 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
 
   function clearSessionState() {
     invalidateSessionLoad()
+    if (sessionSyncTimer) {
+      window.clearTimeout(sessionSyncTimer)
+      sessionSyncTimer = 0
+    }
     messages.value = []
     sessionId.value = ''
     selectedKbIds.value = []
@@ -287,8 +305,7 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
         if (snapshot.join(',') !== selectedKbIds.value.join(',')) {
           return
         }
-        availableDocuments.value = []
-        retrievalOptions.value.documentIds = []
+        setAvailableDocuments([])
         toast.error(error.message || '加载文档列表失败')
       }
 
@@ -296,12 +313,15 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
         syncSessionSummary()
       }
     },
-    { immediate: true }
+    { immediate: true, flush: 'sync' }
   )
 
   return {
     selectedKbId,
     selectedKbIds,
+    agentEnabled,
+    agentAvailable,
+    skillsAvailable,
     selectedSkillNames,
     availableSkills,
     knowledgeBases,
@@ -315,6 +335,7 @@ export function useChatSession({ route, router, scrollToBottom, feedback }) {
     syncSessionSummary,
     flushSessionSummary,
     fetchKnowledgeBases,
+    fetchFeatureFlags,
     fetchSkills,
     fetchDocuments,
     loadSessionMessages,

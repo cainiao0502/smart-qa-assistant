@@ -15,7 +15,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 })
 @MapperScan({
         "com.nailinai.ragent.mapper",
-        "com.nailinai.ragent.user.mapper"
+        "com.nailinai.ragent.user.mapper",
+        "com.nailinai.ragent.feature"
 })
 public class RagentApplication {
 

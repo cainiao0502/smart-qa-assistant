@@ -27,8 +27,8 @@ import java.util.Set;
 public class UserService {
 
     private static final Logger log = LoggerFactory.getLogger(UserService.class);
-    private static final String DEFAULT_ROLE = "user";
-    private static final String ADMIN_ROLE = "admin";
+    static final String DEFAULT_ROLE = "user";
+    static final String ADMIN_ROLE = "admin";
 
     /** 口令最小长度；BCrypt 只处理前 72 字节，超出部分静默失效，因此上限按字节校验。 */
     static final int MIN_PASSWORD_LENGTH = 8;
@@ -162,13 +162,28 @@ public class UserService {
         if (user.getLockedUntil() != null && user.getLockedUntil().isAfter(LocalDateTime.now())) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录失败次数过多，账号已临时锁定，请稍后再试");
         }
+        if (Boolean.FALSE.equals(user.getEnabled())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "账号已停用，请联系管理员");
+        }
         userMapper.resetLoginFailures(user.getId());
         StpUtil.login(user.getId());
         // 角色写入登录会话：UserContext.currentRole() 与前端按角色渲染菜单都从这里取
-        StpUtil.getSession().set("role", user.getRole() == null ? DEFAULT_ROLE : user.getRole());
+        String role = normalizeRole(user.getRole());
+        StpUtil.getSession().set("role", role);
         String token = StpUtil.getTokenValue();
         log.info("User login: id={}, username={}", user.getId(), user.getUsername());
-        return new LoginResponse(token, user.getId(), user.getUsername(), user.getRole());
+        return new LoginResponse(token, user.getId(), user.getUsername(), role);
+    }
+
+    /**
+     * 角色统一小写（trim 后）：兼容历史大写数据（V1/V2 默认值 'USER'）与
+     * Sa-Token {@code checkRole("admin")} 的精确匹配。空值回落到普通用户。
+     */
+    public static String normalizeRole(String role) {
+        if (role == null || role.isBlank()) {
+            return DEFAULT_ROLE;
+        }
+        return role.trim().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -213,7 +228,7 @@ public class UserService {
         UserInfoResponse resp = new UserInfoResponse();
         resp.setUserId(user.getId());
         resp.setUsername(user.getUsername());
-        resp.setRole(user.getRole());
+        resp.setRole(normalizeRole(user.getRole()));
         return resp;
     }
 

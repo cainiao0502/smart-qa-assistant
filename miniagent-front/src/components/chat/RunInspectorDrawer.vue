@@ -44,7 +44,7 @@
             <strong>{{ progress.headline }}</strong>
             <span>{{ progress.subline }}</span>
           </div>
-          <div class="progress-bar" role="progressbar" :aria-valuenow="progress.ratio" aria-valuemin="0" aria-valuemax="100">
+          <div class="progress-bar" role="progressbar" aria-label="执行进度" :aria-valuenow="progress.ratio" aria-valuemin="0" aria-valuemax="100">
             <span class="progress-fill" :style="{ width: `${progress.ratio}%` }"></span>
           </div>
         </div>
@@ -361,6 +361,13 @@ async function copyRunId() {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.run-body :deep(.ui-segmented__item) {
+  flex: 1;
+  padding: 0 5px;
+  height: 34px;
+  white-space: nowrap;
 }
 
 .run-headline {

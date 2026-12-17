@@ -14,7 +14,6 @@ import org.springframework.util.StringUtils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 @Component
@@ -51,8 +50,6 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
     public Map<String, Object> getParametersSchema() {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("query", Map.of("type", "string", "description", "检索查询语句，应具体描述要找的信息"));
-        properties.put("topK", Map.of("type", "integer", "description", "返回片段数量上限（1-8）", "minimum", 1, "maximum", 8));
-        properties.put("scoreThreshold", Map.of("type", "number", "description", "相似度阈值（0-1），越高越严格", "minimum", 0, "maximum", 1));
         return ToolExecutor.objectSchema(properties, List.of("query"));
     }
 
@@ -69,8 +66,6 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
         toolRequest.setKbIds(context.getRequest().resolvedKbIds());
         toolRequest.setSessionId(context.getRequest().getSessionId());
         toolRequest.setQuestion(normalizedQuery);
-        toolRequest.setTopK(resolveTopK(arguments.get("topK")));
-        toolRequest.setScoreThreshold(resolveScoreThreshold(arguments.get("scoreThreshold")));
         toolRequest.setDocumentIds(context.getRequest().getDocumentIds());
         toolRequest.setFileTypes(context.getRequest().getFileTypes());
         toolRequest.setDocumentNameKeyword(context.getRequest().getDocumentNameKeyword());
@@ -99,8 +94,6 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
 
         Map<String, Object> traceArguments = new LinkedHashMap<>();
         traceArguments.put("query", normalizedQuery);
-        traceArguments.put("topK", toolRequest.getTopK());
-        traceArguments.put("scoreThreshold", Double.valueOf(String.format(Locale.ROOT, "%.2f", toolRequest.getScoreThreshold())));
 
         return ToolExecutionResult.builder()
                 .trace(ToolCallTraceResponse.builder()
@@ -119,20 +112,6 @@ public class KnowledgeBaseLookupToolExecutor implements ToolExecutor {
                 .rawResult(retrievalResult)
                 .observation(summary)
                 .build();
-    }
-
-    private Integer resolveTopK(Object value) {
-        if (value instanceof Number number) {
-            return Math.max(1, Math.min(number.intValue(), 8));
-        }
-        return Math.min(Math.max(defaultTopK, 1), 8);
-    }
-
-    private Double resolveScoreThreshold(Object value) {
-        if (value instanceof Number number) {
-            return Math.max(0.0, Math.min(number.doubleValue(), 1.0));
-        }
-        return defaultScoreThreshold;
     }
 
     private String valueAsString(Object value) {

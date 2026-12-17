@@ -5,31 +5,29 @@
     width="460px"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <template #eyebrow>
-      <span class="drawer-note">按主题组织文档，后续可共享给其他成员</span>
-    </template>
-
     <form class="kb-form" @submit.prevent="submit">
-      <label class="kb-field">
-        <span class="kb-label">名称</span>
+      <div class="kb-field">
         <TextField
+          ref="nameField"
           v-model="form.name"
-          placeholder="例如：项目文档、产品 FAQ、研发规范"
+          label="知识库名称"
+          placeholder="如产品手册、研发规范"
           maxlength="128"
           aria-label="知识库名称"
-          autofocus
+          :disabled="creating"
         />
         <span class="kb-counter">{{ form.name.length }} / 128</span>
-      </label>
+      </div>
 
       <label class="kb-field">
-        <span class="kb-label">描述</span>
+        <span class="kb-label">描述（选填）</span>
         <TextArea
           v-model="form.description"
-          placeholder="说明这个知识库覆盖的主题、适用对象与使用边界。"
+          placeholder="这个知识库包含哪些内容？适合谁使用？"
           maxlength="5000"
           :rows="6"
           :max-rows="12"
+          :disabled="creating"
           aria-label="知识库描述"
         />
         <span class="kb-counter">{{ form.description.length }} / 5000</span>
@@ -37,8 +35,8 @@
     </form>
 
     <template #footer>
-      <Button variant="ghost" size="sm" @click="$emit('update:modelValue', false)">取消</Button>
-      <Button variant="primary" size="sm" :loading="creating" @click="submit">
+      <Button variant="ghost" @click="$emit('update:modelValue', false)">取消</Button>
+      <Button variant="primary" :loading="creating" @click="submit">
         创建知识库
       </Button>
     </template>
@@ -46,7 +44,7 @@
 </template>
 
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { nextTick, reactive, ref, watch } from 'vue'
 import { kbApi } from '@/api'
 import { useToast } from '@/composables/useToast'
 import Drawer from '@/ui/Drawer.vue'
@@ -62,6 +60,7 @@ const emit = defineEmits(['update:modelValue', 'created'])
 
 const toast = useToast()
 const creating = ref(false)
+const nameField = ref(null)
 const form = reactive({ name: '', description: '' })
 
 watch(
@@ -70,14 +69,17 @@ watch(
     if (open) {
       form.name = ''
       form.description = ''
+      nextTick(() => nameField.value?.focus())
     }
-  }
+  },
+  { flush: 'post' }
 )
 
 async function submit() {
   if (creating.value) return
   if (!form.name.trim()) {
     toast.warning('请输入知识库名称')
+    nameField.value?.focus()
     return
   }
 
@@ -99,11 +101,6 @@ async function submit() {
 </script>
 
 <style scoped>
-.drawer-note {
-  font-size: var(--text-xs);
-  color: var(--content-muted);
-}
-
 .kb-form {
   display: flex;
   flex-direction: column;
@@ -111,6 +108,7 @@ async function submit() {
 }
 
 .kb-field {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -123,8 +121,11 @@ async function submit() {
 }
 
 .kb-counter {
+  position: absolute;
+  right: 0;
+  top: 0;
   color: var(--content-muted);
   font-size: var(--text-xs);
-  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 </style>

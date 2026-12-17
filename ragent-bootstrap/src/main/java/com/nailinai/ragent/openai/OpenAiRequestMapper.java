@@ -59,8 +59,6 @@ public class OpenAiRequestMapper {
         chatRequest.setSessionId(sessionId);
         chatRequest.setQuestion(question);
         if (options != null) {
-            chatRequest.setTopK(options.getTopK());
-            chatRequest.setScoreThreshold(options.getScoreThreshold());
             chatRequest.setDocumentIds(options.getDocumentIds());
             chatRequest.setFileTypes(options.getFileTypes());
             chatRequest.setAgentEnabled(options.getAgentEnabled());

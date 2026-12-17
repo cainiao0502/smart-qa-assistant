@@ -1,5 +1,5 @@
 /* ============================================================
-   Ragent Design Tokens v5 · 纯白工作台
+   Ragent · 语义色与工作台尺寸
    亮色为默认；[data-theme="dark"] 覆盖全部语义令牌。
    主题由首屏脚本 / useTheme 始终解析为 light|dark，不再保留媒体查询副本。
    规则：组件只引用语义令牌，不写具体色值。
@@ -9,30 +9,30 @@
   color-scheme: light;
 
   /* ---------- 表面层级：白为主，靠细线分层 ---------- */
-  --surface-0: #f4f7f7;        /* 应用画布：极淡青灰，透气 */
+  --surface-0: #f5f7fb;        /* 导航与应用画布 */
   --surface-1: #ffffff;        /* 页面 */
-  --surface-2: #f4f8f8;        /* 次级面：hover、分组底 */
+  --surface-2: #f3f5fa;        /* 次级面：hover、分组底 */
   --surface-3: #ffffff;        /* 浮起面：卡片、输入 */
   --surface-4: #ffffff;        /* 最高面：弹层 */
-  --surface-sunken: #e9f0ef;   /* 凹陷：代码、轨道 */
+  --surface-sunken: #e9edf5;   /* 凹陷：代码、轨道 */
 
   /* ---------- 文字 ---------- */
-  --content-primary: #171a1f;
-  --content-secondary: #4b515a;
-  --content-muted: #666d78;
+  --content-primary: #161e32;
+  --content-secondary: #414c62;
+  --content-muted: #626d83;
   --content-inverse: #ffffff;
 
   /* ---------- 边框 ---------- */
-  --stroke-subtle: rgba(23, 26, 31, 0.08);
-  --stroke-default: rgba(23, 26, 31, 0.14);
-  --stroke-strong: rgba(23, 26, 31, 0.26);
+  --stroke-subtle: rgba(32, 55, 105, 0.09);
+  --stroke-default: rgba(32, 55, 105, 0.17);
+  --stroke-strong: rgba(32, 55, 105, 0.32);
 
-  /* ---------- 强调：青绿（通透、清新） ---------- */
-  --accent: #0f766e;
-  --accent-strong: #115e59;
-  --accent-pressed: #134e4a;
-  --accent-soft: rgba(15, 118, 110, 0.07);
-  --accent-soft-hover: rgba(15, 118, 110, 0.13);
+  /* ---------- 强调 ---------- */
+  --accent: #3459e6;
+  --accent-strong: #2448ce;
+  --accent-pressed: #203aa7;
+  --accent-soft: rgba(52, 89, 230, 0.08);
+  --accent-soft-hover: rgba(52, 89, 230, 0.14);
   --accent-contrast: #ffffff;
 
   /* ---------- 状态 ---------- */
@@ -52,21 +52,21 @@
   --media-page: #ffffff;
 
   /* ---------- 阴影：中性、短程，只在浮起时出现 ---------- */
-  --elevation-1: 0 1px 2px rgba(16, 18, 23, 0.06);
-  --elevation-2: 0 2px 8px rgba(16, 18, 23, 0.07);
-  --elevation-3: 0 12px 32px rgba(16, 18, 23, 0.14);
+  --elevation-1: 0 1px 3px rgba(26, 43, 90, 0.06);
+  --elevation-2: 0 3px 8px rgba(26, 43, 90, 0.05), 0 8px 24px rgba(26, 43, 90, 0.05);
+  --elevation-3: 0 4px 16px rgba(24, 39, 78, 0.06), 0 18px 52px rgba(24, 39, 78, 0.12);
   --elevation-inset-accent: inset 2px 0 0 var(--accent);
 
   /* ---------- 字体 ---------- */
-  --font-sans: "MiSans", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", "Segoe UI", -apple-system, "PingFang SC", "Noto Sans SC",
+    "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
 
   /* ---------- 字阶 ---------- */
   --text-2xs: 11px;      /* 仅等宽数字、时间戳 */
   --text-xs: 12px;       /* 辅助说明、表头、标签 */
-  --text-sm: 12px;       /* 兼容旧引用 */
-  --text-base: 13px;     /* UI 正文：导航、列表、按钮、表格 */
+  --text-sm: 13px;
+  --text-base: 14px;     /* UI 正文：导航、列表、按钮、表格 */
   --text-md: 14px;       /* 阅读正文：聊天气泡、表单长文 */
   --text-body: 15px;
   --text-lg: 16px;       /* 小节标题 */
@@ -96,11 +96,11 @@
   --space-12: 64px;
 
   /* ---------- 圆角：工作台尺度，克制 ---------- */
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
   --radius-pill: 999px;
 
   /* ---------- 动效 ---------- */
@@ -126,13 +126,12 @@
 
   /* ---------- 布局 ---------- */
   --rail-width: 68px;
-  --sidebar-width: var(--rail-width);
-  --flyout-width: 288px;
+  --sidebar-width: clamp(232px, 18vw, 268px);
   --shell-gap: 0px;
   --content-padding: 24px;
   --content-max: 780px;
   --header-height: 56px;
-  --focus-ring: 0 0 0 2px var(--surface-1), 0 0 0 4px rgba(15, 118, 110, 0.38);
+  --focus-ring: 0 0 0 3px var(--accent-soft-hover);
 }
 
 /* ============================================================
@@ -141,28 +140,28 @@
 [data-theme="dark"] {
   color-scheme: dark;
 
-  --surface-0: #0e1014;
-  --surface-1: #14171c;
-  --surface-2: #191d23;
-  --surface-3: #1d2128;
-  --surface-4: #24282f;
-  --surface-sunken: #0a0c0f;
+  --surface-0: #10131c;
+  --surface-1: #151924;
+  --surface-2: #1e2431;
+  --surface-3: #1e2331;
+  --surface-4: #232938;
+  --surface-sunken: #0d111b;
 
   --content-primary: #f1f3f6;
   --content-secondary: #b6bdc7;
-  --content-muted: #8a919b;
+  --content-muted: #a3adc4;
   --content-inverse: #14171c;
 
   --stroke-subtle: rgba(241, 243, 246, 0.08);
   --stroke-default: rgba(241, 243, 246, 0.14);
   --stroke-strong: rgba(241, 243, 246, 0.24);
 
-  --accent: #2dd4bf;
-  --accent-strong: #5eead4;
-  --accent-pressed: #14b8a6;
-  --accent-soft: rgba(45, 212, 191, 0.1);
-  --accent-soft-hover: rgba(45, 212, 191, 0.17);
-  --accent-contrast: #06201d;
+  --accent: #96b0ff;
+  --accent-strong: #b6c9ff;
+  --accent-pressed: #7b9af5;
+  --accent-soft: rgba(127, 158, 255, 0.13);
+  --accent-soft-hover: rgba(127, 158, 255, 0.21);
+  --accent-contrast: #101831;
 
   --status-success: #6fbf95;
   --status-success-soft: rgba(111, 191, 149, 0.12);
@@ -181,5 +180,4 @@
   --elevation-2: 0 2px 10px rgba(0, 0, 0, 0.36);
   --elevation-3: 0 14px 36px rgba(0, 0, 0, 0.5);
 
-  --focus-ring: 0 0 0 2px var(--surface-1), 0 0 0 4px rgba(45, 212, 191, 0.42);
 }

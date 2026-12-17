@@ -2,71 +2,68 @@
   <section class="workspace-page">
     <FileDrop
       ref="fileDropRef"
+      :disabled="!isAdmin || uploading"
       accept=".pdf,.txt,.md,.doc,.docx"
       multiple
       @files="uploadFiles"
       @reject="onRejectFiles"
     >
+      <router-link class="workspace-back" to="/knowledge" aria-label="返回知识库">
+        <Icon name="chevron-left" :size="16" />知识库
+      </router-link>
       <PageHeader :title="kbName" :description="summaryLine">
-        <template #back>
-          <IconButton label="返回知识库" @click="goBack">
-            <Icon name="chevron-left" :size="15" />
-          </IconButton>
-        </template>
-
         <template #actions>
           <Button
             v-if="isAdmin"
-            variant="secondary"
+            variant="ghost"
             @click="debugOpen = true"
           >
             <template #icon>
-              <Icon name="zoom-in" :size="14" />
+              <Icon name="zoom-in" :size="17" />
             </template>
             召回测试
           </Button>
-          <Button variant="primary" @click="fileDropRef?.openPicker()">
+          <Button
+            v-if="indexedCount"
+            :variant="isAdmin ? 'secondary' : 'primary'"
+            @click="router.push({ path: '/', query: { kb: kbId } })"
+          >
+            <template #icon><Icon name="message" :size="17" /></template>
+            开始提问
+          </Button>
+          <Button v-if="isAdmin" variant="primary" :loading="uploading" @click="fileDropRef?.openPicker()">
             <template #icon>
-              <Icon name="upload" :size="14" />
+              <Icon name="upload" :size="17" />
             </template>
             上传文档
           </Button>
         </template>
       </PageHeader>
 
-      <Toolbar>
-        <template #start>
-          <TextField
-            v-model="searchQuery"
-            class="workspace-search"
-            placeholder="搜索文档名称"
-            clearable
-            aria-label="搜索文档"
-          />
-        </template>
-        <template #end>
-          <SelectMenu
-            v-model="statusFilter"
-            :options="statusOptions"
-            label="文档状态筛选"
-            class="workspace-filter"
-          />
-          <IconButton label="刷新文档列表" @click="loadData">
-            <Icon name="refresh" :size="15" />
-          </IconButton>
-          <span class="workspace-count">{{ filteredDocuments.length }} / {{ documents.length }}</span>
-        </template>
-      </Toolbar>
+      <LibraryToolbar
+        ref="toolbarRef"
+        v-model:query="searchQuery"
+        v-model:filter="statusFilter"
+        noun="文档"
+        filter-label="文档状态筛选"
+        :options="statusOptions"
+        :count="filteredDocuments.length"
+        :loading="loading"
+        @refresh="loadData"
+      />
 
-      <div v-if="uploadState.active" class="upload-strip" :class="{ 'is-error': uploadState.failed }">
+      <div v-if="uploadState.active" class="upload-strip" :class="{ 'is-error': uploadState.failed }" role="status">
         <div class="upload-strip__copy">
           <strong :title="uploadState.name">{{ uploadState.name }}</strong>
           <span>{{ uploadState.label }}</span>
         </div>
+        <IconButton v-if="uploadState.failed" label="关闭上传提示" @click="uploadState.active = false">
+          <Icon name="close" :size="16" />
+        </IconButton>
         <ProgressBar
+          v-else
           class="upload-strip__progress"
           :value="uploadState.percent"
-          :tone="uploadState.failed ? 'danger' : 'accent'"
           :indeterminate="uploadState.indeterminate"
           :show-value="!uploadState.indeterminate"
         />
@@ -84,26 +81,28 @@
           v-if="!error || documents.length"
           :columns="columns"
           :rows="filteredDocuments"
-          :loading="loading"
+          :loading="loading && !documents.length"
+          :aria-busy="loading"
           row-key="id"
           clickable
           @row-click="openDetail"
         >
           <template #cell-doc="{ row }">
             <div class="doc-cell">
-              <span class="doc-icon" :class="`is-${fileTypeTone(row.fileType)}`" aria-hidden="true">
-                <Icon name="file" :size="16" />
+              <span class="doc-icon" :data-type="row.fileType?.toLowerCase()" aria-hidden="true">
+                <span v-if="row.fileType && row.fileType.length <= 4" class="doc-icon__label">{{ row.fileType.toUpperCase() }}</span>
+                <Icon v-else name="file" :size="16" />
               </span>
               <span class="doc-copy">
                 <strong :title="row.name">{{ row.name }}</strong>
-                <span>{{ (row.fileType || 'unknown').toUpperCase() }}</span>
+                <span class="doc-mobile-meta">{{ formatNumber(row.chunkCount || 0) }} 个切片</span>
               </span>
             </div>
           </template>
 
           <template #cell-status="{ row }">
             <div class="doc-status">
-              <template v-if="indexingDocId === row.id && taskProgress[row.id]">
+              <template v-if="indexingDocId === row.id">
                 <StatusBadge
                   :label="TASK_PROGRESS_META[taskProgress[row.id]]?.label || '处理中'"
                   tone="warning"
@@ -119,6 +118,7 @@
                 v-else
                 :label="documentStatusMeta(row).label"
                 :tone="documentStatusMeta(row).tone"
+                :title="isIndexAnomaly(row) ? '文档已完成索引，但没有生成切片' : undefined"
               />
             </div>
           </template>
@@ -132,26 +132,39 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <KebabMenu
-              v-if="menuItems(row).length"
-              :items="menuItems(row)"
-              label="文档操作"
-              @select="(key) => handleMenu(key, row)"
-            />
+            <div v-if="isAdmin" class="doc-actions" @keydown.stop>
+              <Button
+                v-if="canReindex(row) && row.id !== indexingDocId"
+                variant="ghost"
+                class="doc-index"
+                size="sm"
+                :loading="submittingIndex === row.id"
+                :disabled="indexBusy"
+                @click="handleIndex(row)"
+              >
+                {{ indexLabel(row) }}
+              </Button>
+              <KebabMenu
+                :items="menuItems(row)"
+                label="文档操作"
+                @select="(key) => handleMenu(key, row)"
+              />
+            </div>
+            <Icon v-else class="doc-open" name="chevron-right" :size="17" />
           </template>
 
           <template #empty>
             <EmptyState
+              :illustration="documents.length ? searchArt : libraryArt"
               :title="documents.length ? '没有匹配的文档' : '还没有文档'"
-              :description="documents.length
-                ? '换个关键词或状态筛选试试。'
-                : '把 PDF、TXT、MD、DOC、DOCX 拖进这个页面，或点击右上角上传。'"
+              :description="!documents.length && isAdmin ? '可拖入 PDF、TXT、MD、DOC 或 DOCX 文件' : ''"
             >
-              <template #icon>
-                <Icon name="file" :size="20" />
-              </template>
-              <template v-if="documents.length" #action>
-                <Button variant="ghost" size="sm" @click="resetFilters">清空筛选</Button>
+              <template v-if="documents.length || isAdmin" #action>
+                <Button v-if="documents.length" variant="secondary" size="sm" @click="toolbarRef?.reset()">清空筛选</Button>
+                <Button v-else variant="secondary" :loading="uploading" @click="fileDropRef?.openPicker()">
+                  <template #icon><Icon name="upload" :size="16" /></template>
+                  选择文件
+                </Button>
               </template>
             </EmptyState>
           </template>
@@ -169,6 +182,7 @@
 
     <RetrievalDebugDrawer
       v-if="isAdmin"
+      :key="kbId"
       v-model="debugOpen"
       :kb-id="kbId"
       :kb-name="kbName"
@@ -188,17 +202,17 @@ import {
   TASK_PROGRESS_META,
   canReindex,
   documentStatusMeta,
-  fileTypeTone,
-  isIndexAnomaly
+  isIndexAnomaly,
+  isKeywordOnlyIndex
 } from '@/utils/knowledge'
 import { formatDate, formatNumber } from '@/utils/format'
 import Button from '@/ui/Button.vue'
 import IconButton from '@/ui/IconButton.vue'
 import Icon from '@/ui/Icon.vue'
 import PageHeader from '@/ui/PageHeader.vue'
-import TextField from '@/ui/TextField.vue'
-import SelectMenu from '@/ui/SelectMenu.vue'
-import Toolbar from '@/ui/Toolbar.vue'
+import LibraryToolbar from '@/components/knowledge/LibraryToolbar.vue'
+import libraryArt from '@/assets/paper-library.webp'
+import searchArt from '@/assets/paper-search.webp'
 import DataTable from '@/ui/DataTable.vue'
 import KebabMenu from '@/ui/KebabMenu.vue'
 import StatusBadge from '@/ui/StatusBadge.vue'
@@ -207,24 +221,24 @@ import EmptyState from '@/ui/EmptyState.vue'
 import FileDrop from '@/ui/FileDrop.vue'
 import DocumentDetailDrawer from '@/components/knowledge/DocumentDetailDrawer.vue'
 import RetrievalDebugDrawer from '@/components/knowledge/RetrievalDebugDrawer.vue'
-import { tokenStore } from '@/utils/auth'
+import { isAdminRole, tokenStore } from '@/utils/auth'
 
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
 const kbId = computed(() => route.params.kbId)
-const isAdmin = computed(() => {
-  void route.fullPath
-  return tokenStore.getUser()?.role === 'admin'
-})
+const isAdmin = isAdminRole(tokenStore.getUser()?.role)
 const kbName = ref('知识库')
 const documents = ref([])
 const loading = ref(false)
 const error = ref('')
 const searchQuery = ref('')
+const toolbarRef = ref(null)
 const statusFilter = ref('ALL')
 const fileDropRef = ref(null)
+const uploading = ref(false)
+const submittingIndex = ref(null)
 
 const detailOpen = ref(false)
 const detailDocId = ref(null)
@@ -243,11 +257,11 @@ const statusOptions = [
 ]
 
 const columns = [
-  { key: 'doc', label: '文档' },
-  { key: 'status', label: '状态', width: 170 },
-  { key: 'chunks', label: '切片', width: 72, align: 'right', mono: true, secondary: true },
-  { key: 'createdAt', label: '创建时间', width: 120, secondary: true },
-  { key: 'actions', label: '', width: 52, align: 'center' }
+  { key: 'doc', label: '文档名称' },
+  { key: 'status', label: '状态' },
+  { key: 'chunks', label: '切片数', width: 96, secondary: true },
+  { key: 'createdAt', label: '创建日期', width: 146, secondary: true },
+  { key: 'actions', label: isAdmin ? '操作' : '查看', align: 'right' }
 ]
 
 const uploadState = reactive({
@@ -268,19 +282,24 @@ let uploadAbortController = null
 const filteredDocuments = computed(() => {
   const keyword = searchQuery.value.trim().toLowerCase()
   return documents.value.filter((doc) => {
-    if (statusFilter.value === 'ANOMALY') {
-      if (!isIndexAnomaly(doc)) return false
-    } else if (statusFilter.value !== 'ALL' && doc.status !== statusFilter.value) {
-      return false
-    }
+    const status = isIndexAnomaly(doc) ? 'ANOMALY' : doc.status
+    if (statusFilter.value !== 'ALL' && status !== statusFilter.value) return false
     if (!keyword) return true
     return String(doc.name || '').toLowerCase().includes(keyword)
   })
 })
 
+const indexedCount = computed(() => {
+  return documents.value.filter((doc) => doc.status === 'INDEXED' && !isIndexAnomaly(doc)).length
+})
+
 const summaryLine = computed(() => {
+  if (loading.value && !documents.value.length) return '正在读取文档…'
+  if (error.value && !documents.value.length) return ''
   const chunks = documents.value.reduce((sum, doc) => sum + Number(doc.chunkCount || 0), 0)
-  return `${formatNumber(chunks)} 个切片`
+  const count = `共 ${formatNumber(documents.value.length)} 份文档`
+  if (!documents.value.length) return count
+  return `${count}，${formatNumber(indexedCount.value)} 份已索引，${formatNumber(chunks)} 个切片`
 })
 
 const {
@@ -292,7 +311,8 @@ const {
   onComplete: async (task) => {
     await refreshDocuments()
     if (task.status === 'SUCCESS') {
-      toast.success('文档索引成功')
+      if (task.warningMessage) toast.warning(task.warningMessage, { duration: 7000 })
+      else toast.success('文档索引成功')
     } else {
       toast.error(task.errorMessage || '文档索引失败')
     }
@@ -308,12 +328,9 @@ function resetFilters() {
   statusFilter.value = 'ALL'
 }
 
-function goBack() {
-  router.push('/knowledge')
-}
-
 async function loadData() {
   const current = ++loadEpoch
+  const listRequest = ++docsEpoch
   loading.value = true
   error.value = ''
 
@@ -331,6 +348,7 @@ async function loadData() {
       kbName.value = target?.name || '知识库'
     }
 
+    if (listRequest !== docsEpoch) return
     if (docsResult.status === 'fulfilled') {
       documents.value = docsResult.value.data || []
     } else {
@@ -349,20 +367,34 @@ async function refreshDocuments() {
     const response = await docApi.list(kbId.value)
     if (current !== docsEpoch) return
     documents.value = response.data || []
-  } catch {
-    /* 后台刷新失败时保留现有列表，用户可手动刷新 */
+    error.value = ''
+  } catch (refreshError) {
+    if (current === docsEpoch) error.value = refreshError.message || '刷新文档列表失败'
   }
 }
 
+const indexBusy = computed(() => submittingIndex.value !== null || indexingDocId.value !== null)
+
+function indexLabel(doc) {
+  if (doc.status === 'UPLOADED') return '开始索引'
+  if (isKeywordOnlyIndex(doc)) return '补齐向量'
+  return isIndexAnomaly(doc) ? '重建索引' : '重新索引'
+}
+
 function menuItems(doc) {
-  if (!isAdmin.value) return []
   return [
     {
       key: 'reindex',
-      label: isIndexAnomaly(doc) ? '重建索引' : '重新索引',
-      disabled: Boolean(indexingDocId.value) || !canReindex(doc)
+      label: indexLabel(doc),
+      disabled: indexBusy.value || !canReindex(doc)
     },
-    { key: 'delete', label: '删除文档', danger: true, separatorBefore: true }
+    {
+      key: 'delete',
+      label: '删除文档',
+      danger: true,
+      separatorBefore: true,
+      disabled: submittingIndex.value === doc.id || indexingDocId.value === doc.id
+    }
   ]
 }
 
@@ -392,8 +424,12 @@ function openDebugChunk(chunk) {
 }
 
 async function handleIndex(doc) {
+  if (!isAdmin || indexBusy.value || !canReindex(doc)) return
+  submittingIndex.value = doc.id
   try {
-    const response = await docApi.index(doc.id, isIndexAnomaly(doc))
+    const response = await docApi.index(doc.id,
+      isIndexAnomaly(doc) || String(doc.status || '').toUpperCase() === 'INDEXED')
+    if (submittingIndex.value !== doc.id) return
     const taskId = response.data?.id
     if (!taskId) {
       toast.error('未获取到任务 ID')
@@ -402,22 +438,27 @@ async function handleIndex(doc) {
     toast.info('已提交索引任务')
     startIndexing(doc.id, taskId)
   } catch (indexError) {
-    toast.error(indexError.message || '启动索引失败')
+    if (submittingIndex.value === doc.id) toast.error(indexError.message || '启动索引失败')
+  } finally {
+    if (submittingIndex.value === doc.id) submittingIndex.value = null
   }
 }
 
 async function deleteDocument(doc) {
+  const currentKb = kbId.value
   const ok = await confirm({
     title: '删除文档',
     message: `确定删除“${doc.name || '未命名文档'}”吗？此操作不可撤销。`,
     confirmText: '删除',
     tone: 'danger'
   })
-  if (!ok) return
+  if (!ok || currentKb !== kbId.value) return
 
   try {
     await docApi.delete(doc.id)
+    if (currentKb !== kbId.value) return
     documents.value = documents.value.filter((item) => item.id !== doc.id)
+    refreshDocuments()
     toast.success('文档已删除')
     if (detailDocId.value === doc.id) {
       detailOpen.value = false
@@ -430,8 +471,9 @@ async function deleteDocument(doc) {
 
 async function uploadFiles(files) {
   const list = Array.from(files || []).filter(Boolean)
-  if (!list.length) return
+  if (!isAdmin || uploading.value || !list.length) return
 
+  uploading.value = true
   const token = ++uploadEpoch
   uploadAbortController?.abort()
   const abortController = new AbortController()
@@ -460,7 +502,7 @@ async function uploadFiles(files) {
     uploadState.label = list.length > 1
       ? `上传中 ${index + 1}/${list.length}…`
       : '上传中…'
-    uploadState.percent = 0
+    uploadState.percent = Math.round(index / list.length * 100)
     uploadState.indeterminate = false
 
     try {
@@ -488,10 +530,14 @@ async function uploadFiles(files) {
   if (token !== uploadEpoch) return
 
   if (succeeded) {
+    resetFilters()
     await refreshDocuments()
+    if (token !== uploadEpoch) return
     toast.success(list.length > 1 ? `${succeeded} 个文档上传成功` : '文档上传成功')
   }
+  uploading.value = false
   if (failures.length) {
+    uploadState.name = failures.map((file) => file.name).join('、')
     uploadState.failed = true
     uploadState.indeterminate = false
     uploadState.label = `${failures.length} 个文件上传失败：${failures[0].message}`
@@ -516,12 +562,15 @@ watch(
   () => route.params.kbId,
   () => {
     stopIndexing()
+    submittingIndex.value = null
     docsEpoch += 1
     uploadEpoch += 1
     uploadAbortController?.abort()
     uploadAbortController = null
     if (uploadHideTimer) window.clearTimeout(uploadHideTimer)
     uploadState.active = false
+    uploading.value = false
+    debugOpen.value = false
     detailOpen.value = false
     detailDocId.value = null
     documents.value = []
@@ -535,6 +584,7 @@ onMounted(loadData)
 
 onBeforeUnmount(() => {
   stopIndexing()
+  submittingIndex.value = null
   loadEpoch += 1
   docsEpoch += 1
   uploadEpoch += 1
@@ -546,40 +596,62 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .workspace-page {
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--surface-1);
+  container-type: inline-size;
+  display: flex;
+  min-height: 100%;
 }
 
-.workspace-search {
-  width: 260px;
+.workspace-page .ui-file-drop {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 30px clamp(20px, 3vw, 44px) 48px;
+  margin: 0 auto;
+  max-width: 1200px;
+  opacity: 1;
 }
 
-.workspace-filter {
-  width: 136px;
-}
-
-.workspace-count {
+.workspace-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin: 0 0 12px -4px;
+  padding: 4px 0;
+  gap: 2px;
   color: var(--content-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
+}
+
+.workspace-back:hover {
+  color: var(--accent);
+}
+
+.page-header {
+  padding: 0 0 30px;
+  border: 0;
+}
+
+.workspace-page :deep(.page-header__title) {
+  font-size: var(--text-title);
+}
+
+.workspace-page :deep(.page-header__desc) {
+  font-size: var(--text-base);
 }
 
 .upload-strip {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 16px;
   flex: none;
-  padding: 9px 28px;
-  border-bottom: 1px solid var(--stroke-subtle);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
 }
 
 .upload-strip.is-error {
   background: var(--status-danger-soft);
-  border-bottom-color: color-mix(in srgb, var(--status-danger) 28%, transparent);
 }
 
 .upload-strip__copy {
@@ -599,60 +671,140 @@ onBeforeUnmount(() => {
 }
 
 .upload-strip__copy span {
-  flex: none;
-  color: var(--content-muted);
+  color: var(--content-secondary);
+  overflow-wrap: anywhere;
   font-size: var(--text-xs);
 }
 
+.upload-strip.is-error .upload-strip__copy {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.upload-strip.is-error .upload-strip__copy span {
+  color: var(--status-danger);
+}
+
 .upload-strip__progress {
-  flex: 1;
+  flex: 1 0 120px;
   max-width: 360px;
 }
 
 .workspace-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
   min-height: 0;
 }
 
 .workspace-error {
-  margin: 16px 28px;
+  margin-bottom: 16px;
+}
+
+.workspace-body .ui-table-wrap {
+  padding: 0;
+  overflow: clip;
+  background: var(--surface-3);
+  border: 1px solid var(--stroke-default);
+  border-radius: var(--radius-lg);
+}
+
+.workspace-body :deep(.ui-table col:nth-child(2)) {
+  width: 156px;
+}
+
+.workspace-body :deep(.ui-table col:last-child) {
+  width: v-bind("isAdmin ? '150px' : '78px'");
+}
+
+.workspace-body :deep(.ui-table__th) {
+  height: 44px;
+  background: var(--surface-2);
+  color: var(--content-secondary);
+  border-bottom-color: var(--stroke-subtle);
+  letter-spacing: normal;
+}
+
+.workspace-body :deep(.ui-table__td) {
+  height: 64px;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-body :deep(.ui-table__th:last-child) {
+  padding-right: 25px;
+}
+
+.workspace-body :deep(.ui-table__empty) {
+  padding: 0;
+}
+
+.workspace-body :deep(.ui-empty) {
+  min-height: min(43vh, 380px);
 }
 
 .doc-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
 }
 
 .doc-icon {
+  --ink: #516582;
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--content-muted);
+  width: 34px;
+  height: 38px;
+  padding-top: 9px;
+  color: var(--ink);
 }
 
-.doc-icon.is-danger {
-  background: var(--status-danger-soft);
-  color: var(--status-danger);
+.doc-icon::before {
+  content: '';
+  position: absolute;
+  inset: 0 1px 0 3px;
+  clip-path: polygon(0 0, 20px 0, 100% 10px, 100% 100%, 0 100%);
+  border-radius: 4px;
+  background:
+    linear-gradient(color-mix(in srgb, var(--ink) 46%, white) 0 0) 5px 7px / 10px 2px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--ink) 32%, white) 0 0) 5px 11px / 14px 2px no-repeat,
+    linear-gradient(145deg, color-mix(in srgb, var(--ink) 7%, white), color-mix(in srgb, var(--ink) 28%, white));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 15%, transparent);
 }
 
-.doc-icon.is-accent {
-  background: var(--accent-soft);
-  color: var(--accent);
+.doc-icon::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 1px;
+  width: 10px;
+  height: 10px;
+  clip-path: polygon(0 0, 100% 100%, 0 100%);
+  border-radius: 0 0 0 3px;
+  background: color-mix(in srgb, var(--ink) 56%, white);
 }
 
-.doc-icon.is-info {
-  background: var(--status-info-soft);
-  color: var(--status-info);
+.doc-icon > * {
+  position: relative;
 }
+
+.doc-icon__label {
+  min-width: 28px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--ink);
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--ink) 20%, transparent);
+  color: white;
+  font: 700 10px/15px var(--font-sans);
+  text-align: center;
+}
+
+.doc-icon[data-type='pdf'] { --ink: #cb3c42; }
+.doc-icon[data-type='md'] { --ink: #634bc6; }
+.doc-icon[data-type='txt'] { --ink: #087e73; }
+.doc-icon[data-type='doc'],
+.doc-icon[data-type='docx'] { --ink: #2661c9; }
 
 .doc-copy {
   display: flex;
@@ -666,19 +818,21 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--content-primary);
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: var(--weight-medium);
 }
 
-.doc-copy span {
+.doc-mobile-meta {
+  display: none;
   color: var(--content-muted);
   font-size: var(--text-xs);
 }
 
 .doc-status {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -687,21 +841,104 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
-.doc-date {
+.doc-date, .doc-open {
   color: var(--content-muted);
-  font-size: var(--text-sm);
 }
 
-@media (max-width: 900px) {
-  .workspace-search {
-    width: 100%;
+.doc-open {
+  margin-left: auto;
+  margin-right: 13px;
+}
+
+.doc-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.doc-index {
+  color: var(--accent);
+}
+
+@container (max-width: 850px) {
+  .workspace-body :deep(.ui-table col:nth-child(2)) {
+    width: 120px;
   }
 
-  .workspace-count {
+  .workspace-body :deep(.ui-table col:last-child) {
+    width: 60px;
+  }
+
+  .workspace-body :deep(.ui-table__th:last-child) {
+    padding-right: 17px;
+  }
+
+  .doc-index {
+    display: none;
+  }
+}
+
+@container (max-width: 700px) {
+  .workspace-body :deep(.ui-table .is-secondary) {
     display: none;
   }
 
-  .upload-strip {
+  .doc-mobile-meta {
+    display: inline;
+  }
+
+  .workspace-page :deep(.page-header__actions) {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+  }
+
+  .workspace-page :deep(.page-header__actions .ui-btn) {
+    flex: 1;
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  .workspace-body :deep(.ui-table col:nth-child(2)) {
+    width: 98px;
+  }
+
+  .workspace-body :deep(.ui-table col:last-child) {
+    width: 48px;
+  }
+
+  .workspace-body :deep(.ui-table__td),
+  .workspace-body :deep(.ui-table__th) {
+    padding-inline: 8px;
+  }
+
+  .workspace-body :deep(.ui-table__th:last-child) {
+    padding-right: 10px;
+  }
+
+  .doc-cell {
+    gap: 8px;
+  }
+
+  .doc-open {
+    margin-right: 7px;
+  }
+}
+
+@media (max-width: 860px) {
+  .doc-mobile-meta {
+    display: inline;
+  }
+
+  .workspace-page .ui-file-drop {
+    padding: 16px 16px 30px;
+  }
+
+  .page-header {
+    padding-bottom: 20px;
+  }
+
+  .upload-strip:not(.is-error) {
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
@@ -709,15 +946,12 @@ onBeforeUnmount(() => {
   }
 
   .upload-strip__progress {
+    flex-basis: auto;
     max-width: none;
   }
 
-  .workspace-error {
-    margin: 10px 12px;
-  }
-
-  .doc-status__bar {
-    display: none;
+  .upload-strip__copy span {
+    flex: none;
   }
 }
 </style>

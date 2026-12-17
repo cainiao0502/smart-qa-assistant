@@ -214,11 +214,18 @@ public class McpProcessManagerImpl implements McpProcessManager {
 
     @PreDestroy
     public void shutdownAll() {
+        stopAll();
+    }
+
+    @Override
+    public void stopAll() {
         for (ManagedProcess managed : processes.values()) {
             if (managed.isRunning()) {
-                managed.process.destroy();
+                managed.process.descendants().forEach(ProcessHandle::destroyForcibly);
+                managed.process.destroyForcibly();
             }
         }
+        processes.clear();
     }
 
     private ManagedProcess ensureStarted(String serverId, McpProperties.ServerProperties server) {

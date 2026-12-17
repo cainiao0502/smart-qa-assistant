@@ -1,9 +1,6 @@
 package com.nailinai.ragent.dto.request;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.validation.constraints.DecimalMax;
-import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
@@ -25,11 +22,10 @@ public class ChatRequest {
     @NotBlank(message = "question is required")
     private String question;
 
-    @Min(value = 1, message = "topK must be greater than 0")
+    /** 旧版兼容字段；普通聊天忽略，由管理员检索配置决定。内部调试/评估可显式设置。 */
     private Integer topK;
 
-    @DecimalMin(value = "0.0", message = "scoreThreshold must be between 0 and 1")
-    @DecimalMax(value = "1.0", message = "scoreThreshold must be between 0 and 1")
+    /** 旧版兼容字段；普通聊天忽略，由管理员检索配置决定。内部调试/评估可显式设置。 */
     private Double scoreThreshold;
 
     private List<Long> documentIds;

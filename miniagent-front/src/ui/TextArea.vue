@@ -12,7 +12,7 @@
 </template>
 
 <script setup>
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 defineOptions({ inheritAttrs: false })
 
@@ -27,6 +27,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const textareaRef = ref(null)
+let observer
 
 function resize() {
   const el = textareaRef.value
@@ -34,24 +35,37 @@ function resize() {
   const style = window.getComputedStyle(el)
   const lineHeight = Number.parseFloat(style.lineHeight) || 22
   const verticalPadding = Number.parseFloat(style.paddingTop) + Number.parseFloat(style.paddingBottom)
+  const borders = Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth)
   const maxHeight = lineHeight * props.maxRows + verticalPadding
+  const previousScroll = el.scrollTop
   el.style.height = 'auto'
+  el.style.overflowY = 'hidden'
   const nextHeight = Math.min(el.scrollHeight, maxHeight)
-  el.style.height = `${nextHeight}px`
-  el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'
+  el.style.height = `${Math.ceil(nextHeight + borders)}px`
+  el.style.overflowY = 'auto'
+  if (previousScroll) el.scrollTop = previousScroll
 }
 
 function handleInput(event) {
   emit('update:modelValue', event.target.value)
-  resize()
 }
 
-watch(
-  () => props.modelValue,
-  () => nextTick(resize)
-)
+watch(() => [props.modelValue, props.rows, props.maxRows], resize, { flush: 'post' })
 
-onMounted(resize)
+onMounted(() => {
+  resize()
+  if (typeof ResizeObserver === 'undefined') return
+  let width = textareaRef.value.offsetWidth
+  observer = new ResizeObserver(() => {
+    const nextWidth = textareaRef.value?.offsetWidth
+    if (!nextWidth || nextWidth === width) return
+    width = nextWidth
+    resize()
+  })
+  observer.observe(textareaRef.value, { box: 'border-box' })
+})
+
+onBeforeUnmount(() => observer?.disconnect())
 
 defineExpose({
   focus: () => textareaRef.value?.focus(),

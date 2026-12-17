@@ -2,6 +2,14 @@
   <article class="message-row user" :class="{ 'msg-enter': message._isNew }">
     <div class="message-stack user">
       <div class="message-meta">
+        <div class="question-tools">
+          <IconButton label="复制问题" size="sm" @click="$emit('copy', message.content)">
+            <Icon name="copy" :size="16" />
+          </IconButton>
+          <IconButton label="重新编辑问题" size="sm" @click="$emit('edit', message.content)">
+            <Icon name="edit" :size="16" />
+          </IconButton>
+        </div>
         <span v-if="message.createdAt">{{ formatDateTime(message.createdAt) }}</span>
         <span>你</span>
       </div>
@@ -11,6 +19,11 @@
 </template>
 
 <script setup>
+import Icon from '@/ui/Icon.vue'
+import IconButton from '@/ui/IconButton.vue'
+
+defineEmits(['copy', 'edit'])
+
 defineProps({
   message: { type: Object, required: true },
   formatDateTime: { type: Function, required: true }
@@ -34,7 +47,7 @@ defineProps({
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 5px;
+  gap: 3px;
   max-width: min(620px, 82%);
   min-width: 0;
 }
@@ -43,17 +56,34 @@ defineProps({
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--content-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.question-tools {
+  display: flex;
+  gap: 2px;
+  transition: opacity var(--dur-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .message-row:not(:hover, :focus-within) .question-tools {
+    opacity: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .question-tools :deep(.ui-icon-btn) { --icon-btn-size: 36px; }
 }
 
 .message-bubble {
-  padding: 9px 14px;
-  border: 1px solid var(--stroke-subtle);
-  border-radius: var(--radius-md) var(--radius-xs) var(--radius-md) var(--radius-md);
-  background: var(--surface-2);
+  max-width: 100%;
+  padding: 9px 15px;
+  border-radius: 17px var(--radius-xs) 17px 17px;
+  background: var(--accent-soft);
   color: var(--content-primary);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;

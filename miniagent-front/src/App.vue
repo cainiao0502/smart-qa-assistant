@@ -4,12 +4,9 @@
       <a class="skip-link" href="#main-content">跳到主要内容</a>
       <AppRail
         :is-admin="isAdmin"
-        :can-history="isChatRoute"
-        :history-open="historyOpen"
-        @toggle-history="toggleHistory"
+        @new-chat="startNewChat"
         @open-palette="paletteOpen = true"
       />
-      <SessionFlyout :open="historyOpen && isChatRoute" @close="historyOpen = false" />
       <main id="main-content" class="app-main" tabindex="-1">
         <router-view />
       </main>
@@ -25,61 +22,37 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { tokenStore } from '@/utils/auth'
+import { isAdminRole, tokenStore } from '@/utils/auth'
 import { useTheme } from '@/composables/useTheme'
 import AppRail from '@/components/shell/AppRail.vue'
-import SessionFlyout from '@/components/shell/SessionFlyout.vue'
 import CommandPalette from '@/ui/CommandPalette.vue'
 import ConfirmDialog from '@/ui/ConfirmDialog.vue'
 import ToastHost from '@/ui/ToastHost.vue'
 
-const HISTORY_KEY = 'ragent.history.open'
 const NEW_CHAT_EVENT = 'ragent:new-chat'
 
 const route = useRoute()
 const router = useRouter()
 const { resolvedTheme, toggleTheme } = useTheme()
 
-const isAuthLayout = computed(() => route.name === 'login')
+const isAuthLayout = computed(() => !route.name || route.name === 'login'
+  || (route.name === 'not-found' && !tokenStore.isLoggedIn()))
 const isChatRoute = computed(() => route.name === 'chat')
-const isAdmin = ref(tokenStore.getUser()?.role === 'admin')
+const isAdmin = ref(isAdminRole(tokenStore.getUser()?.role))
 
 watch(
   () => route.fullPath,
   () => {
-    isAdmin.value = tokenStore.getUser()?.role === 'admin'
+    isAdmin.value = isAdminRole(tokenStore.getUser()?.role)
   },
   { immediate: true }
 )
 
-const defaultHistoryOpen = (() => {
-  try {
-    const saved = window.localStorage.getItem(HISTORY_KEY)
-    if (saved === 'true' || saved === 'false') return saved === 'true'
-  } catch {
-    /* ignore */
-  }
-  return false
-})()
-
-const historyOpen = ref(defaultHistoryOpen)
 const paletteOpen = ref(false)
 
-function toggleHistory() {
-  historyOpen.value = !historyOpen.value
-}
-
-watch(historyOpen, (value) => {
-  try {
-    window.localStorage.setItem(HISTORY_KEY, String(value))
-  } catch {
-    /* ignore */
-  }
-})
-
 function startNewChat() {
-  window.dispatchEvent(new CustomEvent(NEW_CHAT_EVENT))
-  router.push('/')
+  if (isChatRoute.value) window.dispatchEvent(new CustomEvent(NEW_CHAT_EVENT))
+  else router.push('/')
 }
 
 function openContext() {
@@ -93,6 +66,8 @@ const commands = computed(() => {
   const list = [
     {
       id: 'new-chat',
+      group: '快捷操作',
+      icon: 'compose',
       label: '新建对话',
       hint: 'Alt N',
       keywords: ['new', 'chat', '新对话'],
@@ -100,6 +75,8 @@ const commands = computed(() => {
     },
     {
       id: 'context',
+      group: '快捷操作',
+      icon: 'layers',
       label: '打开对话上下文设置',
       hint: 'Ctrl Shift K',
       keywords: ['context', '检索', '知识库', 'skill'],
@@ -107,6 +84,8 @@ const commands = computed(() => {
     },
     {
       id: 'theme',
+      group: '快捷操作',
+      icon: resolvedTheme.value === 'dark' ? 'sun' : 'moon',
       label: resolvedTheme.value === 'dark' ? '切换到亮色主题' : '切换到暗色主题',
       hint: 'Theme',
       keywords: ['theme', 'dark', 'light', '主题'],
@@ -114,6 +93,8 @@ const commands = computed(() => {
     },
     {
       id: 'knowledge',
+      group: '页面导航',
+      icon: 'book',
       label: '打开知识库',
       hint: 'Knowledge',
       keywords: ['kb', '文档', '知识库'],
@@ -121,6 +102,8 @@ const commands = computed(() => {
     },
     {
       id: 'usage',
+      group: '页面导航',
+      icon: 'chart',
       label: '打开用量看板',
       hint: 'Usage',
       keywords: ['dashboard', '用量', '看板'],
@@ -128,6 +111,8 @@ const commands = computed(() => {
     },
     {
       id: 'settings',
+      group: '页面导航',
+      icon: 'user',
       label: '个人设置',
       hint: 'Settings',
       keywords: ['profile', '设置', '账号'],
@@ -138,6 +123,8 @@ const commands = computed(() => {
   if (isAdmin.value) {
     list.push({
       id: 'admin',
+      group: '页面导航',
+      icon: 'shield',
       label: '打开管理控制台',
       hint: 'Admin',
       keywords: ['admin', '管理', 'mcp', 'skill'],
@@ -165,6 +152,7 @@ watch(
 )
 
 function onKeydown(event) {
+  if (isAuthLayout.value || event.isComposing || event.defaultPrevented) return
   const mod = event.metaKey || event.ctrlKey
   const alt = event.altKey
 
@@ -181,11 +169,6 @@ function onKeydown(event) {
   if (alt && event.key.toLowerCase() === 'n') {
     event.preventDefault()
     startNewChat()
-    return
-  }
-
-  if (event.key === 'Escape' && historyOpen.value) {
-    historyOpen.value = false
   }
 }
 
@@ -219,6 +202,10 @@ onBeforeUnmount(() => {
   outline: none;
 }
 
+.app-main:focus-visible {
+  outline: none;
+}
+
 .app-shell.is-auth {
   display: block;
   overflow: auto;
@@ -243,6 +230,11 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 860px) {
+  /* The Vite devtools launcher otherwise intercepts taps on the middle tab. */
+  #__vue-devtools-container__ .vue-devtools__panel {
+    display: none;
+  }
+
   .app-shell {
     flex-direction: column;
   }

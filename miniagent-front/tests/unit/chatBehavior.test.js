@@ -297,6 +297,11 @@ describe('useChatSession & ContextDrawer 多知识库支持', () => {
     const payload = sessionApi.buildChatPayload('怎么配置？')
     expect(payload.kbId).toBe(1)
     expect(payload.kbIds).toEqual([1, 2])
+
+    // 新文档列表还未返回时，也不能把已移除知识库的文档 ID 带到请求里。
+    sessionApi.retrievalOptions.value.documentIds = [100, 200]
+    sessionApi.selectedKbIds.value = [2]
+    expect(sessionApi.buildChatPayload('继续').documentIds).toEqual([200])
     wrapper.unmount()
   })
 

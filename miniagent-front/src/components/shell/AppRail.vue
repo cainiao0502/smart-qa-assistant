@@ -1,378 +1,352 @@
 <template>
-  <aside class="app-rail" aria-label="主导航">
-    <div class="app-rail__top">
-      <router-link to="/" class="app-rail__brand" title="Ragent 首页" aria-label="Ragent 首页">
-        <BrandMark :size="34" />
+  <aside class="app-rail" :class="{ 'is-compact': compact }" aria-label="主导航">
+    <header class="rail-header">
+      <router-link class="rail-brand" to="/" aria-label="Ragent 首页">
+        <BrandMark :size="33" />
+        <span v-if="!compact">Ragent</span>
       </router-link>
+      <IconButton v-if="!adminRoute" :label="compact ? '展开侧栏' : '收起侧栏'" @click="toggleRail">
+        <Icon name="panel-left" :size="21" />
+      </IconButton>
+    </header>
 
+    <button class="rail-action new-chat" title="新建对话 (Alt+N)" aria-label="新建对话" @click="$emit('new-chat')">
+      <Icon name="compose" :size="19" />
+      <span v-if="!compact">新建对话</span>
+    </button>
+
+    <nav class="rail-nav" aria-label="页面">
+      <router-link v-if="mobile" to="/" class="rail-action" :class="{ 'is-active': route.name === 'chat' }">
+        <Icon name="message" :size="21" />
+        <span>对话</span>
+      </router-link>
       <button
-        v-if="canHistory"
-        type="button"
-        class="app-rail__btn app-rail__btn--icon"
-        :class="{ 'is-active': historyOpen }"
-        :aria-pressed="historyOpen"
-        :aria-expanded="historyOpen"
+        v-if="compact || mobile"
+        class="rail-action"
         aria-label="对话记录"
         title="对话记录"
-        @click="$emit('toggle-history')"
+        :aria-expanded="historyOpen"
+        @click="historyOpen = true"
       >
-        <Icon name="history" :size="19" />
+        <Icon name="history" :size="21" />
+        <span v-if="mobile">历史</span>
       </button>
-    </div>
-
-    <nav class="app-rail__nav" aria-label="页面">
+      <button v-if="!mobile" class="rail-action" aria-label="命令面板" title="命令面板 (Ctrl+K)" @click="$emit('open-palette')">
+        <Icon name="command" :size="20" />
+        <template v-if="!compact">
+          快捷指令
+          <kbd>Ctrl K</kbd>
+        </template>
+      </button>
       <router-link
         v-for="item in navItems"
         :key="item.to"
         :to="item.to"
-        class="app-rail__btn"
-        :class="{ 'is-active': isActive(item) }"
-        :aria-current="isActive(item) ? 'page' : undefined"
+        class="rail-action"
+        :class="{ 'is-active': route.path.startsWith(item.to) }"
+        :aria-current="route.path.startsWith(item.to) ? 'page' : undefined"
+        :aria-label="item.label"
         :title="item.label"
       >
-        <Icon :name="item.icon" :size="19" />
-        <span class="app-rail__label">{{ item.label }}</span>
-      </router-link>
-
-      <span class="app-rail__divider" aria-hidden="true"></span>
-
-      <router-link
-        v-if="isAdmin"
-        to="/admin"
-        class="app-rail__btn"
-        :class="{ 'is-active': route.path.startsWith('/admin') }"
-        :aria-current="route.path.startsWith('/admin') ? 'page' : undefined"
-        title="管理控制台"
-      >
-        <Icon name="shield" :size="19" />
-        <span class="app-rail__label">管理</span>
+        <Icon :name="item.icon" :size="21" />
+        <span v-if="mobile || !compact">{{ mobile ? item.short : item.label }}</span>
       </router-link>
     </nav>
 
-    <div class="app-rail__bottom">
-      <button
-        type="button"
-        class="app-rail__btn app-rail__btn--icon"
-        aria-label="命令面板"
-        title="命令面板 (Ctrl+K)"
-        @click="$emit('open-palette')"
-      >
-        <Icon name="command" :size="19" />
-      </button>
+    <SessionFlyout v-if="!compact && !mobile" class="rail-history" />
 
-      <button
-        type="button"
-        class="app-rail__btn app-rail__btn--icon"
-        :aria-label="resolvedTheme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
-        :title="resolvedTheme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
-        @click="toggleTheme"
-      >
-        <Icon :name="resolvedTheme === 'dark' ? 'sun' : 'moon'" :size="19" />
-      </button>
-
+    <div class="rail-user">
       <router-link
         to="/settings"
-        class="app-rail__avatar"
-        :title="username || '个人设置'"
-        :aria-label="username ? `${username} 的个人设置` : '个人设置'"
+        class="rail-profile"
+        :title="`${username} 的个人设置`"
+        :aria-label="`${username} 的个人设置`"
       >
-        {{ initial }}
+        <span class="rail-avatar">{{ username.charAt(0).toUpperCase() }}</span>
+        <span v-if="!compact" class="rail-identity">
+          <strong>{{ username }}</strong>
+          <span>{{ isAdmin ? '管理员' : '个人账户' }}</span>
+        </span>
       </router-link>
+      <IconButton
+        :label="resolvedTheme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
+        @click="toggleTheme"
+      >
+        <Icon :name="resolvedTheme === 'dark' ? 'sun' : 'moon'" :size="20" />
+      </IconButton>
     </div>
   </aside>
+
+  <Drawer v-model="historyOpen" title="对话记录" side="left" width="340px">
+    <SessionFlyout in-drawer @close="historyOpen = false" />
+  </Drawer>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { tokenStore } from '@/utils/auth'
 import { useTheme } from '@/composables/useTheme'
 import BrandMark from '@/components/brand/BrandMark.vue'
+import SessionFlyout from './SessionFlyout.vue'
+import Drawer from '@/ui/Drawer.vue'
+import IconButton from '@/ui/IconButton.vue'
 import Icon from '@/ui/Icon.vue'
 
-defineProps({
-  isAdmin: Boolean,
-  canHistory: Boolean,
-  historyOpen: Boolean
-})
-
-defineEmits(['toggle-history', 'open-palette'])
+const props = defineProps({ isAdmin: Boolean })
+defineEmits(['new-chat', 'open-palette'])
 
 const route = useRoute()
 const { resolvedTheme, toggleTheme } = useTheme()
-
-const user = computed(() => {
-  void route.fullPath
-  return tokenStore.getUser()
-})
-const username = computed(() => user.value?.username || '')
-const initial = computed(() => (username.value || 'U').charAt(0).toUpperCase())
-
-const navItems = [
-  { to: '/', label: '对话', icon: 'message', exact: true },
-  { to: '/knowledge', label: '知识库', icon: 'book' },
-  { to: '/usage', label: '用量', icon: 'chart' }
-]
-
-function isActive(item) {
-  if (item.exact) return route.path === item.to
-  return route.path.startsWith(item.to)
+const mobileQuery = window.matchMedia('(max-width: 860px)')
+const mobile = ref(mobileQuery.matches)
+const historyOpen = ref(false)
+const username = tokenStore.getUser()?.username || '用户'
+const adminRoute = computed(() => route.path.startsWith('/admin'))
+const preferenceKey = 'ragent.sidebar.collapsed'
+const collapsed = ref(false)
+try {
+  collapsed.value = localStorage.getItem(preferenceKey) === 'true'
+} catch {
+  // Browsers with storage disabled can still use the sidebar for this visit.
 }
+const compact = computed(() => !mobile.value && (adminRoute.value || collapsed.value))
+
+function toggleRail() {
+  collapsed.value = !collapsed.value
+  try {
+    localStorage.setItem(preferenceKey, String(collapsed.value))
+  } catch {
+    // The in-memory preference is sufficient.
+  }
+}
+
+const navItems = computed(() => {
+  const items = [
+    { to: '/knowledge', label: '知识库', short: '知识库', icon: 'book' },
+    { to: '/usage', label: '我的用量', short: '用量', icon: 'chart' }
+  ]
+  if (props.isAdmin) items.push({ to: '/admin', label: '管理控制台', short: '管理', icon: 'shield' })
+  if (mobile.value) items.push({ to: '/settings', label: '个人设置', short: '设置', icon: 'user' })
+  return items
+})
+
+function syncMobile(event) {
+  mobile.value = event.matches
+}
+mobileQuery.addEventListener('change', syncMobile)
+onBeforeUnmount(() => mobileQuery.removeEventListener('change', syncMobile))
+watch([mobile, () => route.name], () => { historyOpen.value = false })
 </script>
 
 <style scoped>
 .app-rail {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
   flex: none;
-  width: var(--rail-width);
-  height: 100%;
-  padding: 12px 0 10px;
-  border-right: 1px solid var(--stroke-subtle);
-  background: color-mix(in srgb, var(--surface-0) 72%, transparent);
-  z-index: var(--z-sticky);
-}
-
-.app-rail__top,
-.app-rail__nav,
-.app-rail__bottom {
-  display: flex;
   flex-direction: column;
+  width: var(--sidebar-width);
+  height: 100%;
+  padding: 0 15px;
+  border-right: 1px solid var(--stroke-subtle);
+  background: var(--surface-0);
+  overflow-y: auto;
+}
+
+.rail-header,
+.rail-brand,
+.rail-profile,
+.rail-user,
+.rail-action {
+  display: flex;
   align-items: center;
+  flex: none;
+}
+
+.rail-header {
+  justify-content: space-between;
+  padding: 0 3px 0 8px;
+  height: 83px;
+}
+
+.rail-brand {
+  gap: 9px;
+  color: var(--content-primary);
+  font-weight: 700;
+  font-size: 23px;
+  letter-spacing: -.045em;
+}
+
+.rail-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
   gap: 2px;
-  width: 100%;
+  margin: 16px 0;
 }
 
-.app-rail__top {
-  gap: 10px;
-  padding-bottom: 10px;
+.rail-action {
+  gap: 12px;
+  min-height: 42px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--content-secondary);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition: color var(--dur-hover), background var(--dur-hover);
 }
 
-.app-rail__nav {
+.rail-action kbd {
+  font: inherit;
+  font-weight: 400;
+  font-size: var(--text-xs);
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--stroke-default);
+  color: var(--content-muted);
+}
+
+.rail-profile:hover,
+.rail-action:hover {
+  color: var(--content-primary);
+  background: var(--surface-sunken);
+}
+
+.rail-action.is-active,
+.rail-profile.router-link-active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.new-chat {
+  justify-content: center;
+  gap: 9px;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  box-shadow: inset 0 1px 0 #ffffff30, 0 3px 8px var(--accent-soft-hover);
+}
+
+.new-chat:hover {
+  color: var(--accent-contrast);
+  background: var(--accent-strong);
+}
+
+.rail-history {
   flex: 1;
-  min-height: 0;
-  padding-top: 2px;
-}
-
-.app-rail__bottom {
-  margin-top: auto;
-  gap: 2px;
-  padding-top: 10px;
+  min-height: 132px;
   border-top: 1px solid var(--stroke-subtle);
 }
 
-.app-rail__brand {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
+.rail-user {
+  gap: 5px;
+  margin-top: auto;
+  padding: 12px 2px 14px;
+  border-top: 1px solid var(--stroke-subtle);
+}
+
+.rail-profile {
+  flex: 1;
+  gap: 11px;
+  min-width: 0;
+  padding: 6px;
   border-radius: var(--radius-md);
-  color: var(--accent);
-  transition: transform var(--dur-press) var(--ease-standard);
 }
 
-.app-rail__brand:active {
-  transform: scale(0.96);
+.rail-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 35px;
+  height: 35px;
+  border-radius: 50%;
+  background: var(--accent-soft-hover);
+  color: var(--accent-strong);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
 }
 
-.app-rail__btn {
-  display: flex;
+.rail-identity {
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--content-secondary);
+}
+
+.rail-identity strong {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--content-primary);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
+}
+
+.is-compact {
+  width: var(--rail-width);
+  padding: 0 10px;
+}
+
+.is-compact .rail-header,
+.is-compact .rail-user {
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  width: 52px;
-  min-height: 46px;
-  padding: 5px 0 4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--content-muted);
-  font-size: 11px;
-  line-height: 1.2;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    color var(--dur-hover) var(--ease-standard),
-    transform var(--dur-press) var(--ease-standard);
+  gap: 14px;
+  height: auto;
+  padding: 20px 0 16px;
 }
 
-.app-rail__btn--icon {
-  width: 40px;
-  min-height: 40px;
+.is-compact .rail-action {
+  justify-content: center;
   padding: 0;
 }
 
-.app-rail__label {
-  white-space: nowrap;
-}
-
-.app-rail__btn:hover {
-  background: var(--surface-2);
-  color: var(--content-primary);
-}
-
-.app-rail__btn:active {
-  transform: scale(0.95);
-}
-
-.app-rail__btn.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.app-rail__btn.is-active .app-rail__label {
-  font-weight: var(--weight-medium);
-}
-
-.app-rail__divider {
-  display: block;
-  width: 22px;
-  height: 1px;
-  margin: 6px 0;
-  background: var(--stroke-subtle);
-}
-
-.app-rail__avatar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin-top: 6px;
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--content-secondary);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  transition:
-    background var(--dur-hover) var(--ease-standard),
-    color var(--dur-hover) var(--ease-standard),
-    transform var(--dur-press) var(--ease-standard);
-}
-
-.app-rail__avatar:hover {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.app-rail__avatar:active {
-  transform: scale(0.94);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .app-rail__brand:active,
-  .app-rail__btn:active,
-  .app-rail__avatar:active {
-    transform: none;
-  }
+.is-compact .rail-user {
+  flex-direction: column-reverse;
 }
 
 @media (max-width: 860px) {
   .app-rail {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    flex-direction: row;
-    align-items: center;
+    z-index: var(--z-topbar);
+    inset: auto 0 0;
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
     width: 100%;
-    height: calc(56px + env(safe-area-inset-bottom, 0px));
-    padding: 0 10px env(safe-area-inset-bottom, 0px);
     border-right: 0;
     border-top: 1px solid var(--stroke-subtle);
+    padding: 0 5px env(safe-area-inset-bottom, 0px);
     background: var(--surface-1);
-    box-shadow: 0 -1px 0 rgba(46, 38, 26, 0.02);
-    z-index: var(--z-topbar);
   }
 
-  .app-rail__top,
-  .app-rail__nav,
-  .app-rail__bottom {
+  .rail-nav {
     flex-direction: row;
-    width: auto;
-    gap: 2px;
+    justify-content: space-evenly;
+    align-items: center;
+    margin: 0;
+    height: 100%;
   }
 
-  .app-rail__top {
-    padding-bottom: 0;
+  .rail-header,
+  .new-chat,
+  .rail-user {
+    display: none;
   }
 
-  .app-rail__nav {
+  .rail-action {
     flex: 1;
+    flex-direction: column;
     justify-content: center;
-    padding-top: 0;
-  }
-
-  .app-rail__bottom {
-    margin-top: 0;
-    padding-top: 0;
-    border-top: 0;
-    border-left: 0;
-    padding-left: 0;
-  }
-
-  .app-rail__brand {
-    width: 38px;
-    height: 38px;
-    flex-shrink: 0;
-  }
-
-  .app-rail__nav {
-    min-width: 0;
-  }
-
-  .app-rail__btn {
-    width: 58px;
-    min-height: 44px;
-    padding: 4px 0 2px;
-  }
-
-  .app-rail__nav .app-rail__btn {
-    flex: 1 1 0;
-    width: auto;
-    min-width: 36px;
-    max-width: 58px;
-  }
-
-  .app-rail__btn--icon {
-    width: 40px;
-    flex-shrink: 0;
-  }
-
-  .app-rail__divider {
-    display: none;
-  }
-
-  .app-rail__avatar {
-    width: 30px;
-    height: 30px;
-    margin-top: 0;
-    flex-shrink: 0;
-  }
-
-  /* 移动端把命令面板入口让给导航，命令面板仍可用硬件键盘唤起 */
-  .app-rail__bottom > .app-rail__btn:first-child {
-    display: none;
-  }
-}
-
-@media (max-width: 420px) {
-  .app-rail {
-    padding: 0 6px env(safe-area-inset-bottom, 0px);
-    gap: 4px;
-  }
-
-  .app-rail__nav,
-  .app-rail__bottom {
     gap: 2px;
+    min-height: 48px;
+    padding: 0;
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    color: var(--content-muted);
   }
 
-  .app-rail__btn--icon {
-    width: 36px;
+  .rail-action.is-active {
+    color: var(--accent);
+    background: transparent;
   }
 }
 </style>

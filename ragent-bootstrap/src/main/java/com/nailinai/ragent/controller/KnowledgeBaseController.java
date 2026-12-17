@@ -57,7 +57,7 @@ public class KnowledgeBaseController {
         return Result.success();
     }
 
-    /** 成员列表（owner 在最前，role=OWNER）；读权限即可查看。 */
+    /** 成员列表（owner 在最前，role=OWNER）；仅管理员或知识库所有者可查看。 */
     @GetMapping("/{kbId}/members")
     public Result<List<KbMemberResponse>> listMembers(@PathVariable Long kbId) {
         return Result.success(knowledgeBaseService.listMembers(kbId));

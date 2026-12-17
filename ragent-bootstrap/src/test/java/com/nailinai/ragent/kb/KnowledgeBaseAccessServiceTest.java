@@ -63,6 +63,8 @@ class KnowledgeBaseAccessServiceTest {
     void owner_shouldHaveFullAccess() {
         assertThat(service.roleOf(KB_ID, OWNER_ID)).isEqualTo(KbRole.OWNER);
         assertThat(service.requireReadable(KB_ID, OWNER_ID)).isNotNull();
+        assertThat(service.requireContentReadable(KB_ID, OWNER_ID)).isNotNull();
+        assertThat(service.canReadDocumentContent(KB_ID, OWNER_ID)).isTrue();
         assertThat(service.requireWritable(KB_ID, OWNER_ID)).isNotNull();
         assertThat(service.requireOwner(KB_ID, OWNER_ID)).isNotNull();
     }
@@ -71,6 +73,8 @@ class KnowledgeBaseAccessServiceTest {
     @DisplayName("editor 可读写，但不能管理成员/删库")
     void editor_shouldReadWriteButNotManage() {
         assertThat(service.roleOf(KB_ID, EDITOR_ID)).isEqualTo(KbRole.EDITOR);
+        assertThat(service.requireContentReadable(KB_ID, EDITOR_ID)).isNotNull();
+        assertThat(service.canReadDocumentContent(KB_ID, EDITOR_ID)).isTrue();
         assertThat(service.requireWritable(KB_ID, EDITOR_ID)).isNotNull();
         assertThatThrownBy(() -> service.requireOwner(KB_ID, EDITOR_ID))
                 .isInstanceOf(BusinessException.class)
@@ -82,6 +86,8 @@ class KnowledgeBaseAccessServiceTest {
     @DisplayName("viewer 只读：写操作返回 403（对方已知库存在，无需隐藏）")
     void viewer_shouldBeReadOnly() {
         assertThat(service.requireReadable(KB_ID, VIEWER_ID)).isNotNull();
+        assertThat(service.requireContentReadable(KB_ID, VIEWER_ID)).isNotNull();
+        assertThat(service.canReadDocumentContent(KB_ID, VIEWER_ID)).isTrue();
         assertThatThrownBy(() -> service.requireWritable(KB_ID, VIEWER_ID))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
@@ -115,6 +121,8 @@ class KnowledgeBaseAccessServiceTest {
 
         assertThat(service.roleOf(KB_ID, ADMIN_ID)).isEqualTo(KbRole.OWNER);
         assertThat(service.requireReadable(KB_ID, ADMIN_ID)).isNotNull();
+        assertThat(service.requireContentReadable(KB_ID, ADMIN_ID)).isNotNull();
+        assertThat(service.canReadDocumentContent(KB_ID, ADMIN_ID)).isTrue();
         assertThat(service.requireWritable(KB_ID, ADMIN_ID)).isNotNull();
         assertThat(service.requireOwner(KB_ID, ADMIN_ID)).isNotNull();
     }
@@ -129,6 +137,11 @@ class KnowledgeBaseAccessServiceTest {
 
         assertThat(service.roleOf(KB_ID, STRANGER_ID)).isEqualTo(KbRole.VIEWER);
         assertThat(service.requireReadable(KB_ID, STRANGER_ID)).isNotNull();
+        assertThat(service.canReadDocumentContent(KB_ID, STRANGER_ID)).isFalse();
+        assertThatThrownBy(() -> service.requireContentReadable(KB_ID, STRANGER_ID))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.NOT_FOUND));
         assertThatThrownBy(() -> service.requireWritable(KB_ID, STRANGER_ID))
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
